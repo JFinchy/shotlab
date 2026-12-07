@@ -25,6 +25,22 @@ shots from any launch monitor connector.
 
 ---
 
+## What it does
+
+| | |
+| --- | --- |
+| **Every shot, explained** | Carry, start line and curve with a red / yellow / green grade, the shot shape by name, how you delivered the club (flip, cast, hold-off), where you struck the face, and how many yards that cost. |
+| **What to fix next** | Spots repeat faults across shots and points you at a drill from the built-in Drills Hub. |
+| **Know your bag** | Carry gaps and overlaps for all 14 clubs, plus a wedge yardage card you can print. |
+| **Review a session** | Trends across sessions, strokes gained, where your shots land (with a recommended aim), warm-up and fatigue curves, and which swing feel actually worked. |
+| **Learns your clubs** | Guesses the club from the ball flight, gets better as you confirm, and can switch GSPro's club for you. |
+| **Quiet nights** | A foam-ball mode that grades only what foam balls measure honestly (start line, path, attack angle). |
+| **Play** | A 3D nine-hole course, closest-to-the-pin, a family scramble, Kids Zone games and a short-game suite, all kept out of your practice stats when they should be. |
+| **Swing video** | Down-the-line and face-on replays after each shot, with P1–P10 positions and tempo (needs a companion that records video). |
+| **Stream it** | 11 transparent OBS overlays: tracer, metrics strip, dispersion, club, challenge scorebug and more. |
+
+---
+
 ## Quick start
 
 You need [Node.js](https://nodejs.org/) 20 or newer (the tests are run on Node 22).
@@ -77,48 +93,137 @@ bundled `companion/`. It never reads unrelated folders next to it.
 npm test        # node --test tests/*.test.js
 ```
 
+## Streaming overlays for OBS
+
+While ShotLab is open, it serves **100% transparent, real-time OBS Studio Browser Source widgets** at `http://127.0.0.1:8766` (no chroma-keying needed; no `backdrop-filter` artifacts in OBS CEF).
+
+In OBS Studio: **Sources → + → Browser**, paste a URL below, and set the recommended dimensions:
+
+| Widget | URL | Recommended Size | Best For |
+|---|---|---|---|
+| **Full Broadcast Lower-Third HUD** | `http://127.0.0.1:8766/obs/overlay.html?widget=hud` | `1280 × 156` | Full-width bottom broadcast HUD on stream |
+| **Shot Shape & Flight Badge** | `http://127.0.0.1:8766/obs/overlay.html?widget=shape` | `320 × 170` | Corner curved-flight graphic + shot shape name |
+| **R / Y / G Key Metrics Strip** | `http://127.0.0.1:8766/obs/overlay.html?widget=metrics` | `960 × 105` | Clean 8-tile color-coded metrics bar |
+| **Coach Diagnosis & Miss-Hit Card** | `http://127.0.0.1:8766/obs/overlay.html?widget=diagnosis` | `440 × 190` | Release fault + clubface strike + max carry |
+| **Compact Corner PiP Stack** | `http://127.0.0.1:8766/obs/overlay.html?widget=compact` | `330 × 420` | Stacking beside your Kinovea DTL+FO PiP |
+| **Club Auto-Detector Pill** | `http://127.0.0.1:8766/obs/overlay.html?widget=club` | `280 × 92` | Minimal club + confidence badge |
+| **3D-Perspective Broadcast Shot Tracer** | `http://127.0.0.1:8766/obs/overlay.html?widget=tracer` | `640 × 360` | Animated 3D shot tracer arc + floating Carry/Apex/Curve/Speed pill |
+| **Live Dispersion Radar** | `http://127.0.0.1:8766/obs/overlay.html?widget=dispersion` | `360 × 310` | Live 2D dispersion scatter, 80% ellipse, width & Avg SG |
+| **Session & Active Feel Broadcast Ticker** | `http://127.0.0.1:8766/obs/overlay.html?widget=ticker` | `1280 × 48` | Ultra-clean single-line session stats, active feel/mode & DB total |
+| **Challenge Arena Live Bug** | `http://127.0.0.1:8766/obs/overlay.html?widget=challenge` | `360 × 160` | Live Start Line Gate / 3-Shot Window / Pressure 5 scorebug |
+| **A/B Active Feel Verdict Card** | `http://127.0.0.1:8766/obs/overlay.html?widget=verdict` | `420 × 170` | Real-time Active Feel comparison & shot quality badge |
+
+Add `&autohide=12` to any URL if you want the widget to fade out automatically 12 seconds after each shot.
+
 ---
 
-## Features
+## In depth
 
-### 0. 05 Game Lab (3 Tracks), Kids Zone & P1–P10 Video Replay
+Click a heading to expand it.
+
+<details>
+<summary><b>Game Lab, Kids Zone and video replay</b></summary>
+
 - **Track A (`ShotLab Links 3D Live`):** Nine-hole Three.js WebGL arcade + automatic 2.5D Canvas fallback, shot-axis Chase camera with 600ms landing hold & smooth polar orbital crane turn, 4-player Family Scramble with age-scaled tees, CTP-10, dry drop zones, and SQLite quarantine.
 - **Track B (`Unreal 5.8/5.9 MCP Bridge`):** Live inspector for the companion bridge (`:8765` SSE, shot-source status, GSPro club, rig state) plus a UE5 telemetry frame. The Unreal plugin and course scripts it mentions live in the companion repo, not in ShotLab.
 - **Track C (`GSPro Course OPCD Prep`):** 66-course / 8-category Drills Hub library, 5-stage OPCD v4 build tracker, 40–108y Wedge Matrix hole plan, and schema-validated course draft generator.
 - **Kids Zone (`[K]`) & Short Game ≤100y Suite:** Cooperative *Volcano Rocket Launch / Giant T-Rex / Hungry Monster / Strike Bowling* isolated by a 4-layer Dad-Stats SQLite firewall, plus Putting Gate, Fiberbuilt Mat-Fat Detector, and calibrated 4-clock Wedge Matrix.
 - **P1–P10 Swing Video Replay:** In-app H.264 proxy playback with P1–P10 phase scrubbing/editing and a non-activating `TopMost` Replay Overlay (`http://127.0.0.1:8766`).
 
-### 1. Local SQLite Swing Pattern Database (`data/swings.sqlite`)
+</details>
+
+<details>
+<summary><b>Your shot history (local SQLite)</b></summary>
+
 - Every real and quiet-mode swing is persisted locally in `data/swings.sqlite` (using Node's built-in `node:sqlite`, with automatic JSON fallback if unavailable).
 - Powers **multi-session trend sparklines** (Score, Smash, Carry, Strokes Gained, Fault %), **Warmup & Fatigue Curves** (shots 1–10 vs 11–25 vs 26–45 vs 46–70 vs 71+), and a **14-Club Bag Gapping & Stopping-Power** audit (with overlap and dead-zone gap alerts).
 
-### 2. Context-Aware Club Brain (Markov Stickiness + Partial-Swing Guard)
+</details>
+
+<details>
+<summary><b>How club detection works</b></summary>
+
 - Combines your personal **Empirical Bayes Gaussian bag profile** (`data/state.json`) with **Markov session stickiness** (recognizing block practice on one club) and a **Partial-Swing / Knockdown Guard** so intentional 75% wedge shots or punch outs don't falsely misclassify as a different club or trigger erroneous GSPro club switches.
 
-### 3. Kids-Asleep / Quiet Mode (Almost Golf Balls)
+</details>
+
+<details>
+<summary><b>Quiet / foam-ball mode</b></summary>
+
 - Switch Practice Mode to **Quiet / Foam Ball (`almost`)** for late-night practice without waking the house.
 - Automatically excludes invalid foam-ball carry, ball speed, spin, and smash from grading and Strokes Gained — coaching strictly on the **BLP 1-dot metrics that stay accurate**: **Start Line (HLA ±1.5° gate)**, **Club Path**, **Angle of Attack**, and **Estimated Face-to-Path**.
 
-### 4. Active Feel Lab & Drills Hub Bridge
+</details>
+
+<details>
+<summary><b>Swing feels and the Drills Hub</b></summary>
+
 - Tag shots with your **Active Swing Feel** (from the Drills Hub data, synced with the companion bridge when one is running) and let ShotLab run an **A/B Feel Verdict** proving with real BLP data which feel produces the highest Score, Smash, Strokes Gained, and tightest 80% dispersion width.
 - Automatically detects **fault streaks** (e.g., repeated Flipping Floaters or Over-Hold blocks) and surfaces targeted **Drills Hub** fixes inline.
 
-### 5. Strokes Gained (Broadie) & 2D DECADE Dispersion
+</details>
+
+<details>
+<summary><b>Strokes gained and dispersion</b></summary>
+
 - Computes per-shot **Strokes Gained: Off-the-Tee (OTT)** for woods and **Strokes Gained: Approach (APP)** for hybrids/irons/wedges against your selected tier (`Scratch`, `Low HCP`, `Mid HCP`) and PGA Tour baselines.
 - Renders a **2D Bird's-Eye Dispersion Plot** with rotated **80% confidence ellipse**, score-coded shot dots, mean landing crosshair, **DECADE recommended aim offset** (when lateral bias ≥ 3 yds), and **root-cause stroke-leak rankings** by delivery fault.
 
-### 6. Synced Kinovea Video Compare & My-Go-To Promotion
+</details>
+
+<details>
+<summary><b>Kinovea video compare and My Go-To swings</b></summary>
+
 - Links incoming DTL & Face-On Kinovea clips to each shot record in SQLite (clips come from the companion's `Swings/Sessions/` folders).
 - Side-by-side **Compare vs. Best** playback pairs your current swing against your highest-scoring club benchmark, and lets you promote any pure swing to **My Go-To** for permanent reference.
 
-### 7. Audio Caddie, Tour Tempo Metronome & Mat Glance
+</details>
+
+<details>
+<summary><b>Audio caddie, tempo metronome and Mat Glance</b></summary>
+
 - **Audio Caddie** (`renderer/audio.js`): Zero-dependency **Web Audio R/Y/G grade chimes** plus concise **Web Speech eyes-free callouts** (cancels stale utterances so callouts never back up; adapts automatically to Quiet Mode start-line/path readouts vs. full-flight carry/smash/cue readouts).
 - **Tour Tempo 3-Tone Cadence Metronome**: Built-in Web Audio 3-beat trainer (Takeaway `440 Hz` → Top `660 Hz` → Impact `988 Hz`) with **`24/8` Tour (3:1)**, **`27/9` Smooth (3:1)**, **`21/7` Brisk (3:1)**, and **`18/9` Short Game (2:1)** presets.
 - **Mat Glance**: High-contrast, large-type full-screen view designed to be read from the hitting mat without stepping back to the desk.
 
----
+</details>
 
-## Swing replay & video
+<details>
+<summary><b>Getting club detection to 90%+ and GSPro auto-switch</b></summary>
+
+1. Open **⚙ Settings** and enter your approximate **Baseline Driver Club Speed** (e.g., `98` mph).
+2. Hit 3–5 shots per club in your bag. After each shot, click **✓ Confirm [Club]** if ShotLab guessed right, or click the actual club button in the **Actually hit:** strip.
+3. ShotLab updates your personal **Empirical Bayes Gaussian profile** (`data/state.json`), combines it with **Markov Stickiness** and the **Partial-Swing Guard**, and tracks your rolling **Exact Accuracy**, **±1 Club Accuracy**, and **≥85% Confidence Accuracy**.
+4. Once calibrated (3+ shots per club), click **⇄ Sync GSPro** to test club switching, or check **Auto-Switch** to automatically send GSPro's `I` (club up) / `K` (club down) keys through the companion bridge (`POST /api/gspro/club`; needs a bridge running on the GSPro PC) whenever confidence crosses your threshold (default **90%**). Auto-switch automatically pauses during Quiet Mode and partial/short-game swings.
+
+</details>
+
+<details>
+<summary><b>Measured vs. estimated numbers</b></summary>
+
+Every metric tile is explicitly badged so you always know what came directly off the Launch Pro cameras vs. what ShotLab calculated:
+
+- **`BLP` (Measured):** Ball Speed, VLA, HLA, Backspin, Spin Axis, Club Speed, Smash Factor, Club Path, Angle of Attack.
+- **`PHYS` (3D Aerodynamic Physics):** Carry (when LM omits it), Total Distance, Rollout, Apex, Descent Angle, Curve, Offline, 3D Tracer points, and Center-Strike / Speed-Ceiling counterfactuals.
+- **`EST` (Inferred with Hover Rationale):** Face-to-Target & Face-to-Path (D-Plane ball flight laws), Dynamic Loft & Shaft Lean (vertical D-Plane), Flipping/Casting/Over-Hold diagnosis, and Toe/Heel/Thin/Fat strike map (Smash drop + D-Plane Gear Effect residual).
+
+</details>
+
+<details>
+<summary><b>When the club isn't read</b></summary>
+
+The Launch Pro reads club speed, smash, path and attack angle from the club sticker. When it misses, ShotLab never invents those numbers:
+
+- **Shown as missing:** club speed, smash, path, AoA and face-to-path tiles show `—` (tagged `NO READ`), and a yellow **No club read** notice explains what's estimated. Zero placeholders some connectors send instead are treated as missing, so a fake `0.0°` path never grades green.
+- **Still estimated from ball flight:** carry, apex, curve and shot shape (pure ball physics), face-to-target from start line (`EST`), and delivery faults from launch & spin with the club's typical attack angle assumed. These are labelled **"(ball-flight estimate)"** at reduced confidence.
+- **Not claimed:** "Pure Compression"-style verdicts (shown instead as "Launch & Spin On Window") and a clean strike (shown as **Strike not measured**, with `?` on the clubface map).
+- **Club:** graded against the club selected in GSPro, because guessing the club from ball flight alone can't tell a different club apart from a mishit with this one. GSPro Auto-Switch never fires on these shots.
+- **Session:** the average score uses full reads only, and the session chip shows `Club read N/M`, a quick sign the sticker needs replacing.
+
+</details>
+
+<details>
+<summary><b>Swing replay and video: how it works</b></summary>
 
 This needs a companion bridge that records video (SimWatch does). Kinovea is capture-only; the companion files each swing, makes a browser-playable H.264 **proxy** with the slow
 motion baked in (`Swings/Sessions/<date>/proxy/<same stem>.mp4`) and decides **when** to replay. ShotLab
@@ -153,64 +258,16 @@ motion baked in (`Swings/Sessions/<date>/proxy/<same stem>.mp4`) and decides **w
 - **Media serving:** `/media/<date>/proxy/<name>` (basenames only) and `/refmedia/<pros|goto|sessions>/...` for
   compare references (absolute paths are accepted only inside `Swings/Pros`, `Swings/My-Go-To`, `Swings/Sessions`).
 
-## OBS Studio Transparent Overlays (11 Broadcast Widgets)
+</details>
 
-While ShotLab is open, it serves **100% transparent, real-time OBS Studio Browser Source widgets** at `http://127.0.0.1:8766` (no chroma-keying needed; no `backdrop-filter` artifacts in OBS CEF).
-
-In OBS Studio: **Sources → + → Browser**, paste a URL below, and set the recommended dimensions:
-
-| Widget | URL | Recommended Size | Best For |
-|---|---|---|---|
-| **Full Broadcast Lower-Third HUD** | `http://127.0.0.1:8766/obs/overlay.html?widget=hud` | `1280 × 156` | Full-width bottom broadcast HUD on stream |
-| **Shot Shape & Flight Badge** | `http://127.0.0.1:8766/obs/overlay.html?widget=shape` | `320 × 170` | Corner curved-flight graphic + shot shape name |
-| **R / Y / G Key Metrics Strip** | `http://127.0.0.1:8766/obs/overlay.html?widget=metrics` | `960 × 105` | Clean 8-tile color-coded metrics bar |
-| **Coach Diagnosis & Miss-Hit Card** | `http://127.0.0.1:8766/obs/overlay.html?widget=diagnosis` | `440 × 190` | Release fault + clubface strike + max carry |
-| **Compact Corner PiP Stack** | `http://127.0.0.1:8766/obs/overlay.html?widget=compact` | `330 × 420` | Stacking beside your Kinovea DTL+FO PiP |
-| **Club Auto-Detector Pill** | `http://127.0.0.1:8766/obs/overlay.html?widget=club` | `280 × 92` | Minimal club + confidence badge |
-| **3D-Perspective Broadcast Shot Tracer** | `http://127.0.0.1:8766/obs/overlay.html?widget=tracer` | `640 × 360` | Animated 3D shot tracer arc + floating Carry/Apex/Curve/Speed pill |
-| **Live Dispersion Radar** | `http://127.0.0.1:8766/obs/overlay.html?widget=dispersion` | `360 × 310` | Live 2D dispersion scatter, 80% ellipse, width & Avg SG |
-| **Session & Active Feel Broadcast Ticker** | `http://127.0.0.1:8766/obs/overlay.html?widget=ticker` | `1280 × 48` | Ultra-clean single-line session stats, active feel/mode & DB total |
-| **Challenge Arena Live Bug** | `http://127.0.0.1:8766/obs/overlay.html?widget=challenge` | `360 × 160` | Live Start Line Gate / 3-Shot Window / Pressure 5 scorebug |
-| **A/B Active Feel Verdict Card** | `http://127.0.0.1:8766/obs/overlay.html?widget=verdict` | `420 × 170` | Real-time Active Feel comparison & shot quality badge |
-
-Add `&autohide=12` to any URL if you want the widget to fade out automatically 12 seconds after each shot.
-
----
-
-## Reaching 90%+ Club Auto-Detection & GSPro Auto-Switching
-
-1. Open **⚙ Settings** and enter your approximate **Baseline Driver Club Speed** (e.g., `98` mph).
-2. Hit 3–5 shots per club in your bag. After each shot, click **✓ Confirm [Club]** if ShotLab guessed right, or click the actual club button in the **Actually hit:** strip.
-3. ShotLab updates your personal **Empirical Bayes Gaussian profile** (`data/state.json`), combines it with **Markov Stickiness** and the **Partial-Swing Guard**, and tracks your rolling **Exact Accuracy**, **±1 Club Accuracy**, and **≥85% Confidence Accuracy**.
-4. Once calibrated (3+ shots per club), click **⇄ Sync GSPro** to test club switching, or check **Auto-Switch** to automatically send GSPro's `I` (club up) / `K` (club down) keys through the companion bridge (`POST /api/gspro/club`; needs a bridge running on the GSPro PC) whenever confidence crosses your threshold (default **90%**). Auto-switch automatically pauses during Quiet Mode and partial/short-game swings.
-
----
-
-## Measured vs. Inferred Metrics (Bushnell Launch Pro 1-Dot)
-
-Every metric tile is explicitly badged so you always know what came directly off the Launch Pro cameras vs. what ShotLab calculated:
-
-- **`BLP` (Measured):** Ball Speed, VLA, HLA, Backspin, Spin Axis, Club Speed, Smash Factor, Club Path, Angle of Attack.
-- **`PHYS` (3D Aerodynamic Physics):** Carry (when LM omits it), Total Distance, Rollout, Apex, Descent Angle, Curve, Offline, 3D Tracer points, and Center-Strike / Speed-Ceiling counterfactuals.
-- **`EST` (Inferred with Hover Rationale):** Face-to-Target & Face-to-Path (D-Plane ball flight laws), Dynamic Loft & Shaft Lean (vertical D-Plane), Flipping/Casting/Over-Hold diagnosis, and Toe/Heel/Thin/Fat strike map (Smash drop + D-Plane Gear Effect residual).
-
----
-
-## When the Club Isn't Read (Sticker Missed)
-
-The Launch Pro reads club speed, smash, path and attack angle from the club sticker. When it misses, ShotLab never invents those numbers:
-
-- **Shown as missing:** club speed, smash, path, AoA and face-to-path tiles show `—` (tagged `NO READ`), and a yellow **No club read** notice explains what's estimated. Zero placeholders some connectors send instead are treated as missing, so a fake `0.0°` path never grades green.
-- **Still estimated from ball flight:** carry, apex, curve and shot shape (pure ball physics), face-to-target from start line (`EST`), and delivery faults from launch & spin with the club's typical attack angle assumed. These are labelled **"(ball-flight estimate)"** at reduced confidence.
-- **Not claimed:** "Pure Compression"-style verdicts (shown instead as "Launch & Spin On Window") and a clean strike (shown as **Strike not measured**, with `?` on the clubface map).
-- **Club:** graded against the club selected in GSPro, because guessing the club from ball flight alone can't tell a different club apart from a mishit with this one. GSPro Auto-Switch never fires on these shots.
-- **Session:** the average score uses full reads only, and the session chip shows `Club read N/M`, a quick sign the sticker needs replacing.
-
-## FSX Pro / FSX 2020 CSV Support
+<details>
+<summary><b>FSX Pro / FSX 2020 CSV import</b></summary>
 
 Click **FSX CSV** in the top bar to:
 - **Import** a saved FSX Pro / FSX 2020 CSV session, or
 - **Watch** FSX 2020's `LastShot.csv` / `shots.csv` live for real-time analysis without GSPro running.
+
+</details>
 
 ---
 
