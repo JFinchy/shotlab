@@ -761,7 +761,7 @@
         focus: 'Wedge Matrix & Target Tee Windows',
         drillNote: '6 key scoring holes mapped to your calibrated ShotLab Wedge Clock.',
       };
-      return `// 1. Add to D.courses in drills/drills_data.js\n${JSON.stringify(courseObj, null, 2)},\n\n// 2. Add to D.customPracticeRounds in drills/drills_data.js\n${JSON.stringify(roundObj, null, 2)},\n// Validate: node drills/tools/validate_data.js`;
+      return `// 1. Add to D.courses in drills_data.js (SimWatch repo: drills/; standalone ShotLab: companion/drills/)\n${JSON.stringify(courseObj, null, 2)},\n\n// 2. Add to D.customPracticeRounds in the same drills_data.js\n${JSON.stringify(roundObj, null, 2)},\n// Validate (SimWatch repo): node drills/tools/validate_data.js`;
     }
 
     function updateDraftPreview() {
@@ -1194,6 +1194,7 @@
           const cfgTxt = JSON.stringify({
             simwatchSseUrl: `http://127.0.0.1:${port}/api/events`,
             shotIngestUrl: `http://127.0.0.1:${st?.obsPort || 8766}/api/ingest/shot`,
+            companionPathsNote: 'unreal/ paths are in the optional SimWatch companion repo, not in ShotLab',
             uePluginPath: 'unreal/ShotLabSimWatch/',
             ueMcpCourseScript: 'unreal/mcp_course_gen/ue_editor_build_course.py',
             obsPort: st?.obsPort || 8766,

@@ -1,48 +1,106 @@
-# ShotLab v5 Telemetry OS — Launch Monitor Analytics, 3D Game Lab, Video Replay & OBS Suite
+# ShotLab
 
-ShotLab is a standalone **Electron desktop application** + **local OBS Studio Browser Source server** for golf launch monitor data. It doesn't care where the numbers come from: any connector can **push shots** to `POST http://127.0.0.1:8766/api/ingest/shot` (ShotLab shot JSON or GSPro OpenConnect v1), or ShotLab can follow a **companion bridge**'s event stream (`http://127.0.0.1:8765/api/events`, e.g. SimWatch), which adds rig health, hotkeys and swing-video replay. It was built and tuned on a **Bushnell Launch Pro** (1-dot club data) feeding **GSPro**. The full contract is in [`docs/SHOT_INGEST.md`](docs/SHOT_INGEST.md).
+**Golf launch monitor analytics on your desktop.** Every shot becomes plain-English red / yellow / green coaching:
+shot shape, delivery faults, strike, strokes gained and dispersion. Add a 3D practice arcade, swing-video replay and
+11 transparent OBS overlays for streaming. ShotLab runs offline, keeps your history in a local SQLite file, and takes
+shots from any launch monitor connector.
 
-It spans five live workspaces (**`01 Plan` · `02 Practice` · `03 Review` · `04 My Bag` · `05 Game Lab`**) plus **Kids Zone (`[K]`)** and **P1–P10 Swing Video Replay**, transforming raw 1-dot launch monitor data into plain-English **Red / Yellow / Green** coaching visuals, **named shot shapes** with RK4 3D curves, **Flipping / Casting / Over-Hold** delivery diagnostics, **inferred face strike (Toe / Heel / Thin / Fat / Flush)** maps, **Distance Left on the Table** counterfactuals, **Strokes Gained & 2D DECADE Dispersion**, **A/B Active Feel Lab**, **Short Game ≤100y Suite**, **Nine-Hole Three.js 3D Links Arcade + UE5/OPCD Tracks**, **P1–P10 H.264 Swing Video Inspector + TopMost Replay Overlay**, and **Context-Aware Club Auto-Detection** (`90%+` accuracy + GSPro auto-switch).
+<p align="center">
+  <img src="docs/media/hero_chase_flight.webp" alt="ShotLab Game Lab: a drive followed by the chase camera on Bayshore Dogleg" width="900">
+</p>
+
+| **Practice cockpit** | **Session plan** |
+| :---: | :---: |
+| ![Practice cockpit: live metrics, shot shape, club detector, delivery coach, strike map](docs/media/practice_cockpit.webp) | ![Plan: readiness check, swing cues and a coached session plan](docs/media/plan.webp) |
+| **Review: strokes gained & root causes** | **My Bag: 14-club gapping** |
+| ![Review: cruise-speed frontier and causal root-cause attribution](docs/media/review.webp) | ![My Bag: carry ladder, gaps and overlaps per club](docs/media/my_bag.webp) |
+| **Game Lab: 3D tee shot** | **Game Lab: family scramble** |
+| ![Game Lab Track A: 3D tee view on Sawgrass Island](docs/media/gamelab_tee.webp) | ![Game Lab Track A: two-player family scramble with chase camera](docs/media/gamelab_scramble.webp) |
+| **Game Lab: live bridge inspector** | **Game Lab: GSPro course prep** |
+| ![Game Lab Track B: bridge, shot source and UE5 telemetry frame](docs/media/gamelab_track_b.webp) | ![Game Lab Track C: 66-course library, OPCD build checklist and wedge plan](docs/media/gamelab_track_c.webp) |
+| **Kids Zone** | |
+| ![Kids Zone: cooperative family games kept out of your stats](docs/media/kids_zone.webp) | |
+
+*Screenshots use a demo session pushed through the ingest endpoint.*
 
 ---
 
-## Quick Start
+## Quick start
 
-1. Install **Node.js 20+ LTS** once on your sim PC if not already installed (`https://nodejs.org/`).
-2. Start ShotLab: double-click **`run_shotlab.bat`** in the repo root (Windows), or run `npm install && npm start` inside `shotlab/`.
-   - First run automatically runs `npm install` inside `shotlab/` to install Electron.
-   - Subsequent runs open the ShotLab desktop cockpit immediately.
-3. Get shots in, any one of these:
-   - **Your connector pushes them:** POST each shot to `http://127.0.0.1:8766/api/ingest/shot` (see [`docs/SHOT_INGEST.md`](docs/SHOT_INGEST.md) for the JSON, a curl example and the responses).
-   - **A companion bridge** on `:8765` (SimWatch on the author's rig) streams them; ShotLab connects and reconnects on its own.
-   - **CSV import** from the top bar.
+You need [Node.js](https://nodejs.org/) 20 or newer (the tests are run on Node 22).
 
-> **No sim rig handy?** ShotLab works completely offline too — pick any of the **16 built-in Bushnell Launch Pro shot archetypes** in the top bar (Snap Hook, Pull Hook, Push Slice, Flipping Floater, Early Cast, Over-Hold Block, Toe/Heel/Thin/Fat strikes, Tour Push Draw, Pure Compression) and click **▶ Test Shot**.
+```bash
+git clone https://github.com/JFinchy/shotlab.git
+cd shotlab
+npm install     # installs Electron
+npm start
+```
+
+ShotLab was built for a Windows sim rig, but the Electron app runs on macOS and Linux too. GSPro club switching and
+swing video need the optional companion bridge (below).
+
+**No launch monitor handy?** Pick one of the 16 built-in shot archetypes in the top bar (Snap Hook, Push Slice,
+Flipping Floater, Early Cast, Toe / Heel / Thin / Fat strikes, Tour Push Draw, Pure Compression, ...) and click
+**Test Shot**. Demo shots are kept out of your stats.
+
+## Getting shots in
+
+Any one of these works:
+
+- **Your connector pushes them.** POST each shot as JSON to `http://127.0.0.1:8766/api/ingest/shot`, in ShotLab's
+  shot format or GSPro OpenConnect v1. Re-sending the same `ts` updates that shot, e.g. when club data arrives late.
+  [`docs/SHOT_INGEST.md`](docs/SHOT_INGEST.md) has the fields, a curl example, the responses and the security rules
+  (loopback only; web pages can't inject shots).
+- **A companion bridge streams them.** ShotLab follows a local bridge's server-sent events at
+  `http://127.0.0.1:8765/api/events` and reconnects on its own. The bridge can also report rig health, hotkeys,
+  the selected GSPro club and swing-video replays. SimWatch, the author's sim-rig watchdog, is one; the contract is
+  in the same doc.
+- **CSV import.** **FSX CSV** in the top bar imports an FSX Pro / FSX 2020 session, or watches FSX 2020's last-shot
+  CSV live.
+
+### Ports, data and the companion folder
+
+| What | Default | Change it with |
+| --- | --- | --- |
+| ShotLab's local server (ingest, OBS overlays, health) | `127.0.0.1:8766` | `SHOTLAB_OBS_PORT` |
+| Companion bridge ShotLab connects to | `127.0.0.1:8765` | `SIMWATCH_PORT` |
+| Your shot history and settings | `data/` (`swings.sqlite`, `state.json`; git-ignored) | |
+| Drills Hub data and swing-video folders | `companion/` (ships with the Drills Hub data) | `SHOTLAB_COMPANION_ROOT` |
+
+ShotLab reads the Drills Hub (`drills/drills_data.js`) and swing video (`Swings/`) from a companion folder: the one
+`SHOTLAB_COMPANION_ROOT` points at, else the parent folder when ShotLab sits inside a SimWatch checkout, else the
+bundled `companion/`. It never reads unrelated folders next to it.
+
+### Tests
+
+```bash
+npm test        # node --test tests/*.test.js
+```
 
 ---
 
-## What's New in ShotLab v5 Telemetry OS
+## Features
 
 ### 0. 05 Game Lab (3 Tracks), Kids Zone & P1–P10 Video Replay
 - **Track A (`ShotLab Links 3D Live`):** Nine-hole Three.js WebGL arcade + automatic 2.5D Canvas fallback, shot-axis Chase camera with 600ms landing hold & smooth polar orbital crane turn, 4-player Family Scramble with age-scaled tees, CTP-10, dry drop zones, and SQLite quarantine.
-- **Track B (`Unreal 5.8/5.9 MCP Bridge`):** Live SSE `:8765` + shot-source status inspector and `unreal/ShotLabSimWatch/` `< 0.001 cm` RK4 parity monitor.
+- **Track B (`Unreal 5.8/5.9 MCP Bridge`):** Live inspector for the companion bridge (`:8765` SSE, shot-source status, GSPro club, rig state) plus a UE5 telemetry frame. The Unreal plugin and course scripts it mentions live in the companion repo, not in ShotLab.
 - **Track C (`GSPro Course OPCD Prep`):** 66-course / 8-category Drills Hub library, 5-stage OPCD v4 build tracker, 40–108y Wedge Matrix hole plan, and schema-validated course draft generator.
 - **Kids Zone (`[K]`) & Short Game ≤100y Suite:** Cooperative *Volcano Rocket Launch / Giant T-Rex / Hungry Monster / Strike Bowling* isolated by a 4-layer Dad-Stats SQLite firewall, plus Putting Gate, Fiberbuilt Mat-Fat Detector, and calibrated 4-clock Wedge Matrix.
 - **P1–P10 Swing Video Replay:** In-app H.264 proxy playback with P1–P10 phase scrubbing/editing and a non-activating `TopMost` Replay Overlay (`http://127.0.0.1:8766`).
 
-### 1. Local SQLite Swing Pattern Database (`shotlab/data/swings.sqlite`)
-- Every real and quiet-mode swing is persisted locally in `shotlab/data/swings.sqlite` (using Node's built-in `node:sqlite`, with automatic JSON fallback if unavailable).
+### 1. Local SQLite Swing Pattern Database (`data/swings.sqlite`)
+- Every real and quiet-mode swing is persisted locally in `data/swings.sqlite` (using Node's built-in `node:sqlite`, with automatic JSON fallback if unavailable).
 - Powers **multi-session trend sparklines** (Score, Smash, Carry, Strokes Gained, Fault %), **Warmup & Fatigue Curves** (shots 1–10 vs 11–25 vs 26–45 vs 46–70 vs 71+), and a **14-Club Bag Gapping & Stopping-Power** audit (with overlap and dead-zone gap alerts).
 
 ### 2. Context-Aware Club Brain (Markov Stickiness + Partial-Swing Guard)
-- Combines your personal **Empirical Bayes Gaussian bag profile** (`shotlab/data/state.json`) with **Markov session stickiness** (recognizing block practice on one club) and a **Partial-Swing / Knockdown Guard** so intentional 75% wedge shots or punch outs don't falsely misclassify as a different club or trigger erroneous GSPro club switches.
+- Combines your personal **Empirical Bayes Gaussian bag profile** (`data/state.json`) with **Markov session stickiness** (recognizing block practice on one club) and a **Partial-Swing / Knockdown Guard** so intentional 75% wedge shots or punch outs don't falsely misclassify as a different club or trigger erroneous GSPro club switches.
 
 ### 3. Kids-Asleep / Quiet Mode (Almost Golf Balls)
 - Switch Practice Mode to **Quiet / Foam Ball (`almost`)** for late-night practice without waking the house.
 - Automatically excludes invalid foam-ball carry, ball speed, spin, and smash from grading and Strokes Gained — coaching strictly on the **BLP 1-dot metrics that stay accurate**: **Start Line (HLA ±1.5° gate)**, **Club Path**, **Angle of Attack**, and **Estimated Face-to-Path**.
 
 ### 4. Active Feel Lab & Drills Hub Bridge
-- Tag shots with your **Active Swing Feel** (synced with SimWatch's Drills Hub) and let ShotLab run an **A/B Feel Verdict** proving with real BLP data which feel produces the highest Score, Smash, Strokes Gained, and tightest 80% dispersion width.
+- Tag shots with your **Active Swing Feel** (from the Drills Hub data, synced with the companion bridge when one is running) and let ShotLab run an **A/B Feel Verdict** proving with real BLP data which feel produces the highest Score, Smash, Strokes Gained, and tightest 80% dispersion width.
 - Automatically detects **fault streaks** (e.g., repeated Flipping Floaters or Over-Hold blocks) and surfaces targeted **Drills Hub** fixes inline.
 
 ### 5. Strokes Gained (Broadie) & 2D DECADE Dispersion
@@ -50,7 +108,7 @@ It spans five live workspaces (**`01 Plan` · `02 Practice` · `03 Review` · `0
 - Renders a **2D Bird's-Eye Dispersion Plot** with rotated **80% confidence ellipse**, score-coded shot dots, mean landing crosshair, **DECADE recommended aim offset** (when lateral bias ≥ 3 yds), and **root-cause stroke-leak rankings** by delivery fault.
 
 ### 6. Synced Kinovea Video Compare & My-Go-To Promotion
-- Automatically links incoming DTL & Face-On Kinovea clips to each shot record in SQLite.
+- Links incoming DTL & Face-On Kinovea clips to each shot record in SQLite (clips come from the companion's `Swings/Sessions/` folders).
 - Side-by-side **Compare vs. Best** playback pairs your current swing against your highest-scoring club benchmark, and lets you promote any pure swing to **My Go-To** for permanent reference.
 
 ### 7. Audio Caddie, Tour Tempo Metronome & Mat Glance
@@ -62,9 +120,9 @@ It spans five live workspaces (**`01 Plan` · `02 Practice` · `03 Review` · `0
 
 ## Swing replay & video
 
-Kinovea is capture-only; SimWatch files each swing, makes a browser-playable H.264 **proxy** with the slow
+This needs a companion bridge that records video (SimWatch does). Kinovea is capture-only; the companion files each swing, makes a browser-playable H.264 **proxy** with the slow
 motion baked in (`Swings/Sessions/<date>/proxy/<same stem>.mp4`) and decides **when** to replay. ShotLab
-**shows** it. Contract: SSE `proxy` / `replay` events on the SimWatch bridge (`:8765/api/events`).
+**shows** it. Contract: SSE `proxy` / `replay` events on the bridge (`:8765/api/events`).
 
 - **Replay overlay** (`replayOverlay.js`, `renderer/replay.*`): one frameless window created hidden at startup
   and reused. On `replay` `show` it plays DTL | FO proxies side by side (muted, started together once both can
@@ -82,16 +140,16 @@ motion baked in (`Swings/Sessions/<date>/proxy/<same stem>.mp4`) and decides **w
   *Open original in Kinovea* and *Show in folder*. It reads "Video processing…" until the proxy lands and falls
   back to the original clip (with a note) when only originals exist. The Review → Video Compare tab also prefers
   proxies.
-- **Swing positions (P1-P10) + tempo:** the Shot Video panel reads SimWatch's
+- **Swing positions (P1-P10) + tempo:** the Shot Video panel reads the companion's
   `Swings/Sessions/<date>/phases/<stem>.json` (`swingPhases.js`): P-buttons seek each angle to its own frame
   (`frame / fps * slowmo` in the proxy), a stills strip and the P-sequence contact sheet (served from
   `/media/<date>/phases/<name>.jpg`, JPEG only), tempo in the panel and the replay metrics strip. *Set at this frame*
-  posts the source frame to SimWatch (`POST :8765/api/phases`), which re-saves the stills and logs a training label.
+  posts the source frame to the bridge (`POST :8765/api/phases`), which re-saves the stills and logs a training label.
   SSE `phases` marks the shot so the panel refreshes in place (the videos keep their position).
 - **Persistence:** proxy links are stored in a separate `shot_proxies` table (same `data/swings.sqlite`; or
   `data/proxies.json` without node:sqlite) and also discovered from `shots.jsonl` `proxies` or by the naming
   convention, so history works without the events.
-- **Health:** `GET :8766/api/health` includes `"replay": {"visible", "ts", "since"}` for `simwatch.py selftest`.
+- **Health:** `GET :8766/api/health` includes `"replay": {"visible", "ts", "since"}`, so a companion can check the overlay.
 - **Media serving:** `/media/<date>/proxy/<name>` (basenames only) and `/refmedia/<pros|goto|sessions>/...` for
   compare references (absolute paths are accepted only inside `Swings/Pros`, `Swings/My-Go-To`, `Swings/Sessions`).
 
@@ -123,8 +181,8 @@ Add `&autohide=12` to any URL if you want the widget to fade out automatically 1
 
 1. Open **⚙ Settings** and enter your approximate **Baseline Driver Club Speed** (e.g., `98` mph).
 2. Hit 3–5 shots per club in your bag. After each shot, click **✓ Confirm [Club]** if ShotLab guessed right, or click the actual club button in the **Actually hit:** strip.
-3. ShotLab updates your personal **Empirical Bayes Gaussian profile** (`shotlab/data/state.json`), combines it with **Markov Stickiness** and the **Partial-Swing Guard**, and tracks your rolling **Exact Accuracy**, **±1 Club Accuracy**, and **≥85% Confidence Accuracy**.
-4. Once calibrated (3+ shots per club), click **⇄ Sync GSPro** to test club switching, or check **Auto-Switch** to automatically send GSPro's `I` (club up) / `K` (club down) keys via SimWatch (`POST /api/gspro/club`) whenever confidence crosses your threshold (default **90%**). Auto-switch automatically pauses during Quiet Mode and partial/short-game swings.
+3. ShotLab updates your personal **Empirical Bayes Gaussian profile** (`data/state.json`), combines it with **Markov Stickiness** and the **Partial-Swing Guard**, and tracks your rolling **Exact Accuracy**, **±1 Club Accuracy**, and **≥85% Confidence Accuracy**.
+4. Once calibrated (3+ shots per club), click **⇄ Sync GSPro** to test club switching, or check **Auto-Switch** to automatically send GSPro's `I` (club up) / `K` (club down) keys through the companion bridge (`POST /api/gspro/club`; needs a bridge running on the GSPro PC) whenever confidence crosses your threshold (default **90%**). Auto-switch automatically pauses during Quiet Mode and partial/short-game swings.
 
 ---
 
@@ -153,3 +211,13 @@ The Launch Pro reads club speed, smash, path and attack angle from the club stic
 Click **FSX CSV** in the top bar to:
 - **Import** a saved FSX Pro / FSX 2020 CSV session, or
 - **Watch** FSX 2020's `LastShot.csv` / `shots.csv` live for real-time analysis without GSPro running.
+
+---
+
+## Credits and licenses
+
+- ShotLab: MIT, see [`LICENSE`](LICENSE).
+- [three.js](https://threejs.org/) (bundled in `renderer/vendor/`): MIT, see `renderer/vendor/THREE.LICENSE.txt`.
+- Windsor Golf Club course geometry (`renderer/courses/windsorGolfClub.js`): derived from OpenStreetMap data,
+  © OpenStreetMap contributors, [Open Database License 1.0](https://www.openstreetmap.org/copyright).
+- The flight model and how it was fitted: [`docs/FLIGHT_MODEL.md`](docs/FLIGHT_MODEL.md).

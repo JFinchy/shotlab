@@ -19,8 +19,8 @@ POST http://127.0.0.1:8766/api/ingest/shot
 Content-Type: application/json
 ```
 
-The port is ShotLab's local server port (Settings → OBS port, default `8766`, or the `SHOTLAB_OBS_PORT`
-environment variable). Each request carries one shot.
+The port is ShotLab's local server port: `8766` by default, or set the `SHOTLAB_OBS_PORT` environment variable
+(the saved `obsPort` in `data/state.json` is used otherwise). Each request carries one shot.
 
 ```bash
 curl -X POST -H "Content-Type: application/json" \
@@ -100,8 +100,8 @@ one-time actions, such as a GSPro club switch or Kids Zone stars.
 
 ## 2. Companion bridge (SSE)
 
-ShotLab connects to `http://127.0.0.1:<bridge port>/api/events` (Settings → bridge port, default `8765`, or
-`SIMWATCH_PORT`) and reconnects whenever it drops. Every part of the bridge is optional except `shot`. With no
+ShotLab connects to `http://127.0.0.1:<bridge port>/api/events` (port `8765` by default, or the
+`SIMWATCH_PORT` environment variable) and reconnects whenever it drops. Every part of the bridge is optional except `shot`. With no
 bridge running, ShotLab simply shows the bridge as offline.
 
 ### Events ShotLab reads

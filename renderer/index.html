@@ -911,7 +911,7 @@
           </div>
           <div class="flex-row" style="gap:6px;flex-wrap:wrap;">
             <span class="badge badge-green" id="gl-routing-badge">Solo · Live Stats</span>
-            <span class="badge badge-cyan">Blueprint: docs/GAME_LAB_ROADMAP.md</span>
+            <span class="badge badge-cyan" title="Shared RK4 physics: engine/physics.js">One physics engine · 3 tracks</span>
           </div>
         </div>
       </div>
@@ -995,8 +995,8 @@
           <div class="grid-4" id="gl-ue-status-grid" style="gap:8px;margin-bottom:10px;"></div>
 
           <div class="sub-well" id="gl-ue-plugin-note" style="margin-bottom:12px;font-size:11px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;">
-            <span><strong>Plugin:</strong> <code>unreal/ShotLabSimWatch/</code> (RK4 &lt;1cm + SSE <code>Deinitialize</code> cleanup) · <strong>Editor MCP:</strong> <code>unreal/mcp_course_gen/</code></span>
-            <span class="dim">No companion bridge? Any connector can push shots to <code>POST http://127.0.0.1:8766/api/ingest/shot</code> (see <code>shotlab/docs/SHOT_INGEST.md</code>).</span>
+            <span><strong>Optional companion tooling (SimWatch repo, not part of ShotLab):</strong> UE plugin <code>unreal/ShotLabSimWatch/</code> (RK4 &lt;1cm + SSE <code>Deinitialize</code> cleanup) · Editor MCP <code>unreal/mcp_course_gen/</code></span>
+            <span class="dim">No companion bridge? Any connector can push shots to <code>POST http://127.0.0.1:8766/api/ingest/shot</code> (see ShotLab's <code>docs/SHOT_INGEST.md</code>).</span>
           </div>
 
           <div class="gl-tracks-grid">
@@ -1021,7 +1021,7 @@
                   <span class="badge badge-cyan">UE 5.8/5.9 · Borderless PiP INI</span>
                 </div>
                 <div class="gl-ue-cmd-chip mono">curl -X POST -H "Content-Type: application/json" -d @shot.json http://127.0.0.1:8766/api/ingest/shot</div>
-                <div class="gl-ue-cmd-chip mono">python unreal/mcp_course_gen/geojson_to_ue_manifest.py unreal/mcp_course_gen/sample_neighborhood_hole.geojson</div>
+                <div class="gl-ue-cmd-chip mono" title="Runs from the SimWatch companion repo root">[SimWatch repo] python unreal/mcp_course_gen/geojson_to_ue_manifest.py unreal/mcp_course_gen/sample_neighborhood_hole.geojson</div>
               </div>
             </div>
 
@@ -1114,7 +1114,7 @@
                   <label class="chk-struggle-pill"><input type="checkbox" value="fantasy-group" /> fantasy-group</label>
                 </div>
                 <pre class="mono mt-8" id="gl-gs-draft-preview" style="margin-bottom:4px;font-size:10px;color:#cbd5e1;background:rgba(2,6,23,0.65);padding:7px;border-radius:6px;max-height:110px;overflow:auto;white-space:pre-wrap;"></pre>
-                <div class="dim" style="font-size:10px;">CLI check: <code>python courses/opcd_toolkit/validate_course_pack.py courses/opcd_toolkit/starter_neighborhood_pack</code></div>
+                <div class="dim" style="font-size:10px;">CLI check (SimWatch companion repo): <code>python courses/opcd_toolkit/validate_course_pack.py courses/opcd_toolkit/starter_neighborhood_pack</code></div>
               </div>
             </div>
           </div>
