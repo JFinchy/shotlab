@@ -1,0 +1,2357 @@
+/**
+ * ShotLab Links (3D / 2.5D Live Launch-Pro Golf Game Engine).
+ * Exposes `window.ShotLabGolfGame` in Electron renderer and `module.exports` in Node.js.
+ *
+ * Drives 9 procedural holes across Solo Stroke Play, Closest-to-Pin (10 shots),
+ * and Family Scramble (2-4 players with handicap tees), powered by ShotLabPhysics
+ * 3D aerodynamics + slope-aware bounce/rollout and an instant `simulateTestSwing()`.
+ */
+(function (root) {
+  'use strict';
+
+  const M_TO_YD = 1.0936133;
+  const FT_TO_M = 0.3048;
+  const DEG_TO_RAD = Math.PI / 180;
+  const RAD_TO_DEG = 180 / Math.PI;
+  const CUP_MAKE_FT = 1.5;
+
+  let _cachedPhysics = null;
+  // Air temperature for course flights (ShotLab Settings > Air Temp, pushed in by app.js); null = the
+  // physics module's calibration temperature, i.e. the air the flight model was fitted in.
+  let _airTempF = null;
+  function setAirTempF(t) {
+    const n = (t === null || t === undefined || t === '') ? NaN : Number(t);
+    _airTempF = Number.isFinite(n) ? n : null;
+  }
+  function courseAirTempF(Physics) {
+    if (_airTempF !== null) return _airTempF;
+    const cal = Physics && Physics.AERO_CALIBRATION;
+    return cal && Number.isFinite(cal.airTempF) ? cal.airTempF : 59;
+  }
+  function getPhysics() {
+    if (_cachedPhysics) return _cachedPhysics;
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try {
+        _cachedPhysics = require('../engine/physics');
+        return _cachedPhysics;
+      } catch (_) {
+        _cachedPhysics = null;
+      }
+    }
+    if (typeof root !== 'undefined' && root && root.ShotLabPhysics) {
+      return root.ShotLabPhysics;
+    }
+    return null;
+  }
+
+  const TEE_PRESETS = {
+    back: { id: 'back', label: 'Back (100%)', scale: 1.0 },
+    middle: { id: 'middle', label: 'Middle (85%)', scale: 0.85 },
+    forward: { id: 'forward', label: 'Forward (65%)', scale: 0.65 },
+    kid: { id: 'kid', label: 'Kid 4–5 (40%)', scale: 0.40 },
+  };
+
+  const GAME_MODES = {
+    solo: { id: 'solo', label: '9-Hole Solo Stroke Play' },
+    ctp: { id: 'ctp', label: 'Closest-to-Pin (10 Shots)' },
+    scramble: { id: 'scramble', label: 'Family Scramble (2–4 Players)' },
+  };
+
+  const CTP_HOLE_IDS = ['island_par3', 'canyon_wedge', 'pine_valley', 'meadow_pitch'];
+
+  const DEFAULT_SCRAMBLE_PLAYERS = [
+    { id: 'p1', name: 'Player 1', teePreset: 'back', color: '#00e5ff' },
+    { id: 'p2', name: 'Kid', teePreset: 'kid', color: '#fbbf24' },
+  ];
+
+  const PLAYER_PALETTE = ['#00e5ff', '#fbbf24', '#34d399', '#f472b6'];
+
+  const LINKS_HOLES = [
+    {
+      id: 'island_par3',
+      num: 1,
+      name: 'Sawgrass Island',
+      par: 3,
+      yds: 137,
+      windMph: 6,
+      windDirDeg: -101,
+      windLabel: '6 mph R→L Breeze',
+      windVecX: -1.0,
+      windVecY: -0.2,
+      stimp: 11,
+      dropZone: { x: 0, y: 24 },
+      subtitle: '137y · All-Carry Island Green · Hold Spin',
+      teeChute: { cx: 0, cy: 12, rx: 16, ry: 26 },
+      waterZone: { yMin: 38, yMax: 185 },
+      green: { cx: 0, cy: 137, rx: 17, ry: 15 },
+      bunkers: [{ cx: -11, cy: 124, rx: 6, ry: 4.5 }],
+      fairways: [],
+      waterType: 'island',
+      terrainProfile: { type: 'island', teeElevFt: 2.5, greenElevFt: 3.0, waterLevelFt: -2.0, fairwayMoundFt: 0.5 },
+      trees: [
+        { x: -24, y: 12, r: 2.8, h: 9.0 },
+        { x: 24, y: 14, r: 2.9, h: 9.5 },
+        { x: -28, y: -4, r: 3.1, h: 10.5 },
+        { x: 27, y: -2, r: 3.0, h: 10.0 },
+        { x: -22, y: 194, r: 3.2, h: 11.0 },
+        { x: -6, y: 198, r: 2.8, h: 9.5 },
+        { x: 10, y: 196, r: 3.0, h: 10.5 },
+        { x: 24, y: 193, r: 3.1, h: 10.0 },
+      ],
+    },
+    {
+      id: 'canyon_wedge',
+      num: 2,
+      name: 'Canyon Wedge Drop',
+      par: 3,
+      yds: 92,
+      windMph: 4,
+      windDirDeg: 16,
+      windLabel: '4 mph Helping',
+      windVecX: 0.25,
+      windVecY: 0.9,
+      stimp: 10,
+      dropZone: { x: 8, y: 60 },
+      subtitle: '92y · Narrow Canyon Shelf · Dial Your 9:00 Wedge',
+      waterZone: { xMax: -11, yMin: 48, yMax: 130 },
+      green: { cx: 0, cy: 92, rx: 14, ry: 13 },
+      bunkers: [{ cx: 10, cy: 81, rx: 6.5, ry: 4.5 }],
+      fairways: [{ cx: 16, cy: 92, rx: 13, ry: 15 }],
+      waterType: 'left_canyon',
+      terrainProfile: { type: 'canyon_drop', teeElevFt: 14.0, greenElevFt: 2.0, waterLevelFt: -4.0, fairwayMoundFt: 1.5 },
+      trees: [
+        { x: 25, y: 22, r: 2.8, h: 9.5 },
+        { x: 30, y: 48, r: 3.1, h: 11.0 },
+        { x: 34, y: 74, r: 3.3, h: 12.0 },
+        { x: 35, y: 102, r: 3.0, h: 10.5 },
+        { x: 24, y: 122, r: 2.9, h: 9.5 },
+        { x: 6, y: 120, r: 2.7, h: 9.0 },
+        { x: -24, y: 16, r: 2.6, h: 8.5 },
+      ],
+    },
+    {
+      id: 'cape_par4',
+      num: 3,
+      name: 'Cape Risk-Reward',
+      par: 4,
+      yds: 385,
+      windMph: 8,
+      windDirDeg: 84,
+      windLabel: '8 mph L→R Cross',
+      windVecX: 1.0,
+      windVecY: 0.1,
+      stimp: 11,
+      dropZone: { x: 10, y: 210 },
+      subtitle: '385y · Hug Left Water for Short Wedge Approach',
+      waterZone: { xMax: -18, yMin: 140, yMax: 355 },
+      green: { cx: 0, cy: 385, rx: 16, ry: 16 },
+      bunkers: [
+        { cx: -14, cy: 374, rx: 6, ry: 5 },
+        { cx: 14, cy: 376, rx: 6, ry: 5 },
+      ],
+      fairways: [
+        { cx: 5, cy: 235, rx: 21, ry: 58 },
+        { cx: 0, cy: 325, rx: 18, ry: 46 },
+      ],
+      waterType: 'cape_left',
+      terrainProfile: { type: 'cape', teeElevFt: 6.0, greenElevFt: 5.5, waterLevelFt: -2.4, fairwayMoundFt: 3.0 },
+      trees: [
+        { x: -28, y: 45, r: 3.0, h: 10.0 },
+        { x: -30, y: 95, r: 3.2, h: 11.5 },
+        { x: 34, y: 90, r: 3.0, h: 10.5 },
+        { x: 38, y: 155, r: 3.4, h: 12.0 },
+        { x: 40, y: 225, r: 3.3, h: 11.5 },
+        { x: 38, y: 295, r: 3.2, h: 11.0 },
+        { x: 34, y: 365, r: 3.0, h: 10.5 },
+        { x: -28, y: 405, r: 3.1, h: 10.5 },
+        { x: 0, y: 422, r: 3.4, h: 12.0 },
+        { x: 24, y: 416, r: 3.0, h: 10.0 },
+      ],
+    },
+    {
+      id: 'cypress_ridge',
+      num: 4,
+      name: 'Cypress Ridge',
+      par: 4,
+      yds: 342,
+      windMph: 7,
+      windDirDeg: 90,
+      windLabel: '7 mph L→R Cross',
+      windVecX: 1.0,
+      windVecY: 0.0,
+      stimp: 10,
+      dropZone: { x: 0, y: 200 },
+      subtitle: '342y · Elevated Tee to Uphill Ridge Green · Guard Right Ravine',
+      waterZone: { xMin: 20, yMin: 165, yMax: 315 },
+      green: { cx: 0, cy: 342, rx: 16, ry: 15 },
+      bunkers: [
+        { cx: -15, cy: 332, rx: 6, ry: 5 },
+        { cx: 14, cy: 336, rx: 5.5, ry: 4.5 },
+      ],
+      fairways: [
+        { cx: -2, cy: 205, rx: 19, ry: 56 },
+        { cx: 0, cy: 288, rx: 16, ry: 40 },
+      ],
+      waterType: 'right_water',
+      terrainProfile: { type: 'ridge_uphill', teeElevFt: 12.0, greenElevFt: 18.0, waterLevelFt: -2.6, fairwayMoundFt: 4.5 },
+      trees: [
+        { x: -30, y: 55, r: 3.2, h: 11.5 },
+        { x: -32, y: 135, r: 3.4, h: 12.5 },
+        { x: -34, y: 210, r: 3.5, h: 13.0 },
+        { x: -32, y: 285, r: 3.2, h: 11.5 },
+        { x: -26, y: 358, r: 3.0, h: 10.5 },
+        { x: 28, y: 65, r: 3.1, h: 11.0 },
+        { x: 30, y: 125, r: 3.0, h: 10.5 },
+        { x: -6, y: 378, r: 3.3, h: 12.0 },
+        { x: 18, y: 374, r: 3.1, h: 11.0 },
+      ],
+    },
+    {
+      id: 'pine_valley',
+      num: 5,
+      name: 'Pine Valley Carry',
+      par: 3,
+      yds: 164,
+      windMph: 9,
+      windDirDeg: 180,
+      windLabel: '9 mph Headwind',
+      windVecX: 0.0,
+      windVecY: -1.0,
+      stimp: 11,
+      dropZone: { x: 0, y: 124 },
+      subtitle: '164y · Headwind Forced Carry · Twin Front Bunkers',
+      teeChute: { cx: 0, cy: 14, rx: 18, ry: 26 },
+      waterZone: { yMin: 40, yMax: 94 },
+      green: { cx: 0, cy: 164, rx: 16, ry: 14 },
+      bunkers: [
+        { cx: -12, cy: 148, rx: 6.5, ry: 4.5 },
+        { cx: 12, cy: 148, rx: 6.5, ry: 4.5 },
+      ],
+      fairways: [{ cx: 0, cy: 124, rx: 22, ry: 28 }],
+      waterType: 'front_carry',
+      terrainProfile: { type: 'pine_carry', teeElevFt: 5.5, greenElevFt: 7.0, waterLevelFt: -2.4, fairwayMoundFt: 2.0 },
+      trees: [
+        { x: -28, y: 12, r: 2.9, h: 10.5 },
+        { x: 28, y: 14, r: 3.0, h: 11.0 },
+        { x: -32, y: 122, r: 3.3, h: 12.0 },
+        { x: 32, y: 124, r: 3.2, h: 11.5 },
+        { x: -28, y: 174, r: 3.4, h: 12.5 },
+        { x: 28, y: 176, r: 3.1, h: 11.5 },
+        { x: -8, y: 194, r: 3.2, h: 12.0 },
+        { x: 10, y: 192, r: 3.0, h: 11.0 },
+      ],
+    },
+    {
+      id: 'bayshore_dogleg',
+      num: 6,
+      name: 'Bayshore Dogleg',
+      par: 4,
+      yds: 412,
+      windMph: 10,
+      windDirDeg: -90,
+      windLabel: '10 mph R→L Cross',
+      windVecX: -1.0,
+      windVecY: 0.0,
+      stimp: 10,
+      dropZone: { x: -8, y: 215 },
+      subtitle: '412y · Right Coastal Cove Hazard · Favor Left Fairway',
+      waterZone: { xMin: 18, yMin: 115, yMax: 375 },
+      green: { cx: 0, cy: 412, rx: 16, ry: 16 },
+      bunkers: [
+        { cx: -15, cy: 398, rx: 6, ry: 5 },
+        { cx: 14, cy: 402, rx: 6, ry: 4.5 },
+      ],
+      fairways: [
+        { cx: -6, cy: 215, rx: 22, ry: 72 },
+        { cx: -2, cy: 335, rx: 19, ry: 52 },
+      ],
+      waterType: 'right_water',
+      terrainProfile: { type: 'coastal_dogleg', teeElevFt: 8.0, greenElevFt: 4.0, waterLevelFt: -2.5, fairwayMoundFt: 3.5 },
+      trees: [
+        { x: -36, y: 75, r: 3.2, h: 11.0 },
+        { x: -38, y: 155, r: 3.4, h: 12.0 },
+        { x: -40, y: 235, r: 3.5, h: 12.5 },
+        { x: -38, y: 315, r: 3.2, h: 11.5 },
+        { x: -32, y: 395, r: 3.1, h: 11.0 },
+        { x: 28, y: 60, r: 2.9, h: 10.0 },
+        { x: -12, y: 444, r: 3.3, h: 11.5 },
+        { x: 14, y: 442, r: 3.2, h: 11.0 },
+      ],
+    },
+    {
+      id: 'pebble_cliffs',
+      num: 7,
+      name: 'Pebble Cliffs',
+      par: 5,
+      yds: 515,
+      windMph: 8,
+      windDirDeg: 15,
+      windLabel: '8 mph Helping',
+      windVecX: 0.26,
+      windVecY: 0.97,
+      stimp: 11,
+      dropZone: { x: 4, y: 245 },
+      subtitle: '515y · Ocean Cliff Drop Left · Three-Shot Coastal Par 5',
+      waterZone: { xMax: -24, yMin: 90, yMax: 535 },
+      green: { cx: 0, cy: 515, rx: 17, ry: 16 },
+      bunkers: [
+        { cx: -16, cy: 500, rx: 6, ry: 5 },
+        { cx: 15, cy: 504, rx: 6.5, ry: 5 },
+      ],
+      fairways: [
+        { cx: 2, cy: 235, rx: 23, ry: 85 },
+        { cx: 0, cy: 395, rx: 21, ry: 72 },
+      ],
+      waterType: 'left_water',
+      terrainProfile: { type: 'cliffside', teeElevFt: 16.0, greenElevFt: 10.0, waterLevelFt: -8.0, fairwayMoundFt: 4.0 },
+      trees: [
+        { x: 34, y: 80, r: 3.2, h: 11.0 },
+        { x: 38, y: 175, r: 3.5, h: 12.5 },
+        { x: 40, y: 270, r: 3.4, h: 12.0 },
+        { x: 38, y: 365, r: 3.5, h: 12.5 },
+        { x: 34, y: 455, r: 3.2, h: 11.5 },
+        { x: 26, y: 536, r: 3.1, h: 10.5 },
+        { x: 2, y: 548, r: 3.3, h: 11.5 },
+      ],
+    },
+    {
+      id: 'meadow_pitch',
+      num: 8,
+      name: 'Meadow Pitch',
+      par: 3,
+      yds: 68,
+      windMph: 3,
+      windDirDeg: -45,
+      windLabel: '3 mph Breeze',
+      windVecX: -0.71,
+      windVecY: 0.71,
+      stimp: 11,
+      dropZone: { x: -6, y: 42 },
+      subtitle: '68y · Wedge Clock Calibration Pin · Stimp 11',
+      waterZone: { xMin: 11, yMin: 30, yMax: 84 },
+      green: { cx: 0, cy: 68, rx: 13, ry: 12 },
+      bunkers: [{ cx: -11, cy: 57, rx: 5.5, ry: 4 }],
+      fairways: [{ cx: -3, cy: 36, rx: 13, ry: 22 }],
+      waterType: 'right_water',
+      terrainProfile: { type: 'meadow_pitch', teeElevFt: 3.0, greenElevFt: 4.5, waterLevelFt: -1.8, fairwayMoundFt: 1.0 },
+      trees: [
+        { x: -24, y: 12, r: 2.6, h: 8.5 },
+        { x: -26, y: 38, r: 2.8, h: 9.5 },
+        { x: -24, y: 68, r: 2.9, h: 10.0 },
+        { x: -12, y: 90, r: 2.7, h: 9.0 },
+        { x: 6, y: 92, r: 2.8, h: 9.5 },
+        { x: 22, y: 14, r: 2.6, h: 8.5 },
+      ],
+    },
+    {
+      id: 'championship_finish',
+      num: 9,
+      name: 'Championship Finisher',
+      par: 4,
+      yds: 428,
+      windMph: 6,
+      windDirDeg: 75,
+      windLabel: '6 mph Crosswind',
+      windVecX: 0.97,
+      windVecY: 0.26,
+      stimp: 12,
+      dropZone: { x: -10, y: 345 },
+      subtitle: '428y · Front-Right Water Guard · Peninsula Finishing Green',
+      waterZone: { xMin: 12, yMin: 240, yMax: 450 },
+      waterZones: [
+        { xMin: 12, yMin: 240, yMax: 450 },
+        { xMin: 3, xMax: 12, yMin: 378, yMax: 416 },
+      ],
+      green: { cx: 0, cy: 428, rx: 16, ry: 15 },
+      bunkers: [{ cx: -15, cy: 416, rx: 6, ry: 5 }],
+      fairways: [
+        { cx: -6, cy: 235, rx: 18, ry: 72 },
+        { cx: -8, cy: 345, rx: 15, ry: 55 },
+      ],
+      waterType: 'front_right_water',
+      terrainProfile: { type: 'peninsula_finish', teeElevFt: 7.0, greenElevFt: 5.0, waterLevelFt: -2.2, fairwayMoundFt: 3.0 },
+      trees: [
+        { x: -34, y: 75, r: 3.1, h: 11.0 },
+        { x: -36, y: 155, r: 3.3, h: 12.0 },
+        { x: -36, y: 245, r: 3.4, h: 12.0 },
+        { x: -34, y: 335, r: 3.2, h: 11.5 },
+        { x: -30, y: 418, r: 3.1, h: 11.0 },
+        { x: 30, y: 85, r: 3.0, h: 10.5 },
+        { x: 32, y: 165, r: 3.2, h: 11.5 },
+        { x: -12, y: 458, r: 3.3, h: 12.0 },
+        { x: 10, y: 460, r: 3.1, h: 11.0 },
+      ],
+    },
+  ];
+
+  let _cachedWindsor = null;
+  function getWindsorCourseData() {
+    if (_cachedWindsor) return _cachedWindsor;
+    if (typeof root !== 'undefined' && root && root.ShotLabCourses && root.ShotLabCourses.windsor_golf_club) {
+      return root.ShotLabCourses.windsor_golf_club;
+    }
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try {
+        _cachedWindsor = require('./courses/windsorGolfClub');
+        return _cachedWindsor;
+      } catch (_) {
+        _cachedWindsor = null;
+      }
+    }
+    return null;
+  }
+
+  const DEFAULT_COURSE_ID = 'shotlab_links';
+
+  function buildCoursesCatalog() {
+    const linksPar = LINKS_HOLES.reduce((acc, h) => acc + h.par, 0);
+    const linksYds = LINKS_HOLES.reduce((acc, h) => acc + h.yds, 0);
+    const catalog = {
+      shotlab_links: {
+        id: 'shotlab_links',
+        name: 'ShotLab Links',
+        shortLabel: `ShotLab Links (9H Showcase · Par ${linksPar})`,
+        location: 'ShotLab Showcase',
+        holes: LINKS_HOLES,
+        holeCount: LINKS_HOLES.length,
+        par: linksPar,
+        yds: linksYds,
+        altitudeFt: 0,
+        theme: 'links',
+        ctpHoleIds: CTP_HOLE_IDS.slice(),
+      },
+    };
+    const windsor = getWindsorCourseData();
+    if (windsor && Array.isArray(windsor.holes) && windsor.holes.length === 18) {
+      const f9 = Array.isArray(windsor.front9) && windsor.front9.length === 9
+        ? windsor.front9
+        : windsor.holes.slice(0, 9);
+      const b9 = Array.isArray(windsor.back9) && windsor.back9.length === 9
+        ? windsor.back9
+        : windsor.holes.slice(9, 18);
+      const f9Par = f9.reduce((a, h) => a + h.par, 0);
+      const f9Yds = f9.reduce((a, h) => a + h.yds, 0);
+      const b9Par = b9.reduce((a, h) => a + h.par, 0);
+      const b9Yds = b9.reduce((a, h) => a + h.yds, 0);
+      const allPar = f9Par + b9Par;
+      const allYds = f9Yds + b9Yds;
+      const altFt = (windsor.meta && Number.isFinite(Number(windsor.meta.altitudeFt)))
+        ? Number(windsor.meta.altitudeFt)
+        : 105;
+
+      catalog.windsor_front9 = {
+        id: 'windsor_front9',
+        name: 'Windsor GC — Front 9',
+        shortLabel: `Windsor GC — Front 9 (H1–9 · Par ${f9Par} · ${f9Yds.toLocaleString()}y)`,
+        location: 'Windsor, CA',
+        holes: f9,
+        holeCount: f9.length,
+        par: f9Par,
+        yds: f9Yds,
+        altitudeFt: altFt,
+        theme: 'sonoma_oak',
+        ctpHoleIds: f9.filter((h) => h.par === 3).map((h) => h.id),
+      };
+      catalog.windsor_back9 = {
+        id: 'windsor_back9',
+        name: 'Windsor GC — Back 9',
+        shortLabel: `Windsor GC — Back 9 (H10–18 · Par ${b9Par} · ${b9Yds.toLocaleString()}y)`,
+        location: 'Windsor, CA',
+        holes: b9,
+        holeCount: b9.length,
+        par: b9Par,
+        yds: b9Yds,
+        altitudeFt: altFt,
+        theme: 'sonoma_oak',
+        ctpHoleIds: b9.filter((h) => h.par === 3).map((h) => h.id),
+      };
+      catalog.windsor_18 = {
+        id: 'windsor_18',
+        name: 'Windsor GC — Full 18',
+        shortLabel: `Windsor GC — Full 18 (H1–18 · Par ${allPar} · ${allYds.toLocaleString()}y)`,
+        location: 'Windsor, CA',
+        holes: windsor.holes,
+        holeCount: windsor.holes.length,
+        par: allPar,
+        yds: allYds,
+        altitudeFt: altFt,
+        theme: 'sonoma_oak',
+        ctpHoleIds: windsor.holes.filter((h) => h.par === 3).map((h) => h.id),
+      };
+    }
+    return catalog;
+  }
+
+  const COURSES = buildCoursesCatalog();
+
+  function getCourse(courseId) {
+    if (courseId && Object.prototype.hasOwnProperty.call(COURSES, courseId)) {
+      return COURSES[courseId];
+    }
+    return COURSES[DEFAULT_COURSE_ID];
+  }
+
+  function getCourses() {
+    return Object.keys(COURSES).map((id) => {
+      const c = COURSES[id];
+      return {
+        id: c.id,
+        name: c.name,
+        shortLabel: c.shortLabel,
+        location: c.location,
+        holeCount: c.holeCount,
+        par: c.par,
+        yds: c.yds,
+        altitudeFt: c.altitudeFt,
+        theme: c.theme,
+        ctpHoleIds: c.ctpHoleIds.slice(),
+      };
+    });
+  }
+
+  function getCourseHoles(courseId) {
+    return getCourse(courseId).holes;
+  }
+
+  function toNum(v) {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function round1(n) {
+    return Math.round(n * 10) / 10;
+  }
+
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function inEllipse(x, y, el) {
+    if (!el || !el.rx || !el.ry) return false;
+    const dx = (x - el.cx) / el.rx;
+    const dy = (y - el.cy) / el.ry;
+    return (dx * dx + dy * dy) <= 1.0;
+  }
+
+  function ellipseRadiusRatio(x, y, el) {
+    if (!el || !el.rx || !el.ry) return Infinity;
+    const dx = (x - el.cx) / el.rx;
+    const dy = (y - el.cy) / el.ry;
+    return Math.hypot(dx, dy);
+  }
+
+  function inWaterBox(wz, x, y) {
+    if (!wz || typeof wz !== 'object') return false;
+    if (wz.xMax !== undefined && wz.xMax !== null && !(x <= wz.xMax)) return false;
+    if (wz.xMin !== undefined && wz.xMin !== null && !(x > wz.xMin)) return false;
+    if (wz.yMin !== undefined && wz.yMin !== null && !(y >= wz.yMin)) return false;
+    if (wz.yMax !== undefined && wz.yMax !== null && !(y <= wz.yMax)) return false;
+    return true;
+  }
+
+  function getWaterBoxes(hole) {
+    if (!hole) return [];
+    if (Array.isArray(hole.waterZones) && hole.waterZones.length) return hole.waterZones;
+    if (hole.waterZone) return [hole.waterZone];
+    return [];
+  }
+
+  function classifyLandingLie(hole, x, y) {
+    if (!hole) return 'rough';
+    if (inEllipse(x, y, hole.green)) return 'green';
+    if (Array.isArray(hole.bunkers) && hole.bunkers.some((b) => inEllipse(x, y, b))) return 'bunker';
+    const boxes = getWaterBoxes(hole);
+    if (hole.waterType === 'island' || hole.waterType === 'front_carry') {
+      const chute = hole.teeChute || { cx: 0, cy: 12, rx: 16, ry: 26 };
+      if (inEllipse(x, y, chute)) return 'fairway';
+      if (boxes.some((wz) => inWaterBox(wz, x, y))) return 'water';
+      if (Array.isArray(hole.fairways) && hole.fairways.some((fw) => inEllipse(x, y, fw))) return 'fairway';
+      return 'rough';
+    }
+    if (boxes.some((wz) => inWaterBox(wz, x, y))) return 'water';
+    if (Array.isArray(hole.fairways) && hole.fairways.some((fw) => inEllipse(x, y, fw))) return 'fairway';
+    return 'rough';
+  }
+
+  function waterBoxPenetration(wz, x, y) {
+    if (!wz) return -Infinity;
+    const margins = [];
+    if (wz.xMax !== undefined && wz.xMax !== null) margins.push(wz.xMax - x);
+    if (wz.xMin !== undefined && wz.xMin !== null) margins.push(x - wz.xMin);
+    if (wz.yMin !== undefined && wz.yMin !== null) margins.push(y - wz.yMin);
+    if (wz.yMax !== undefined && wz.yMax !== null) margins.push(wz.yMax - y);
+    return margins.length ? Math.min(...margins) : -Infinity;
+  }
+
+  /**
+   * Deterministic terrain elevation in feet for any (xYds lateral, yYds downrange) on a hole.
+   */
+  function getHoleTerrainHeightFt(hole, xYds, yYds) {
+    if (!hole) return 0;
+    const x = Number.isFinite(Number(xYds)) ? Number(xYds) : 0;
+    const y = Number.isFinite(Number(yYds)) ? Number(yYds) : 0;
+    const prof = hole.terrainProfile || {};
+    const teeElev = toNum(prof.teeElevFt) ?? 4.0;
+    const greenElev = toNum(prof.greenElevFt) ?? 4.0;
+    const waterLevel = toNum(prof.waterLevelFt) ?? -2.2;
+    const moundAmp = toNum(prof.fairwayMoundFt) ?? 2.0;
+
+    const holeLen = Math.max(20, hole.yds || 100);
+    const u = clamp(y / holeLen, 0, 1);
+    const smoothU = u * u * (3 - 2 * u);
+    let elev = teeElev + (greenElev - teeElev) * smoothU;
+
+    const teeMask = clamp((y - 6) / 20, 0, 1);
+    const rGreen = ellipseRadiusRatio(x, y, hole.green);
+    const greenFlatMask = clamp((rGreen - 0.9) / 0.65, 0, 1);
+
+    // Gentle fairway swells
+    const swell = moundAmp * teeMask * greenFlatMask
+      * Math.sin(y * 0.032 + (hole.num || 1) * 0.9)
+      * Math.cos(x * 0.05);
+    elev += swell;
+
+    // Green crown & gentle putting contour (<3% pin slope)
+    if (rGreen < 1.25) {
+      const dxG = x - hole.green.cx;
+      const dyG = y - hole.green.cy;
+      const crownFalloff = 1 - clamp((rGreen - 0.85) / 0.4, 0, 1);
+      const contour = 0.42 * Math.sin(dxG * 0.13) + 0.32 * Math.cos(dyG * 0.13) - 0.3;
+      elev += (0.85 + contour * 0.6) * crownFalloff;
+    }
+
+    // Perimeter rough framing hills (measured from fairway corridor so dogleg fairways stay level)
+    let minFwRatio = Infinity;
+    let corridorCenterX = 0;
+    let bestFwDy = Infinity;
+    for (const fw of hole.fairways || []) {
+      const rFw = ellipseRadiusRatio(x, y, fw);
+      if (rFw < minFwRatio) minFwRatio = rFw;
+      const dyFw = Math.abs(y - (fw.cy || 0));
+      if (dyFw <= (fw.ry || 0) + 28 && dyFw < bestFwDy) {
+        bestFwDy = dyFw;
+        corridorCenterX = Number(fw.cx) || 0;
+      }
+    }
+    const fairwayHillMask = minFwRatio < 1.35 ? clamp((minFwRatio - 0.95) / 0.4, 0, 1) : 1;
+    const refLatDist = Math.min(Math.abs(x), Math.abs(x - corridorCenterX));
+    const latExcess = Math.max(0, refLatDist - 24);
+    if (latExcess > 0 && fairwayHillMask > 0) {
+      elev += Math.min(6.0, latExcess * 0.14)
+        * (0.65 + 0.35 * Math.sin(y * 0.04 + x * 0.06))
+        * teeMask
+        * fairwayHillMask;
+    }
+
+    // Bunker bowl depressions
+    for (const b of hole.bunkers || []) {
+      const rb = ellipseRadiusRatio(x, y, b);
+      if (rb < 1.2) {
+        const bowl = Math.max(0, 1 - (rb / 1.2) * (rb / 1.2));
+        elev -= 2.4 * Math.pow(bowl, 1.3);
+      }
+    }
+
+    // Depressed water bed blended smoothly at shorelines, keeping green/teeChute dry
+    const boxes = getWaterBoxes(hole);
+    if (boxes.length) {
+      let maxPen = -Infinity;
+      for (const wz of boxes) {
+        const pen = waterBoxPenetration(wz, x, y);
+        if (pen > maxPen) maxPen = pen;
+      }
+      if (maxPen > -3.0) {
+        let dryShield = 0;
+        if (rGreen < 1.22) dryShield = Math.max(dryShield, 1 - clamp((rGreen - 0.96) / 0.26, 0, 1));
+        if ((hole.waterType === 'island' || hole.waterType === 'front_carry') && hole.teeChute) {
+          const rChute = ellipseRadiusRatio(x, y, hole.teeChute);
+          if (rChute < 1.2) dryShield = Math.max(dryShield, 1 - clamp((rChute - 0.96) / 0.24, 0, 1));
+        }
+        for (const b of hole.bunkers || []) {
+          const rb = ellipseRadiusRatio(x, y, b);
+          if (rb < 1.22) dryShield = Math.max(dryShield, 1 - clamp((rb - 0.96) / 0.26, 0, 1));
+        }
+        const waterWeight = clamp((maxPen + 2.5) / 6.0, 0, 1) * (1 - dryShield);
+        if (waterWeight > 0) {
+          elev = elev * (1 - waterWeight) + waterLevel * waterWeight;
+        }
+      }
+    }
+
+    return Math.round(elev * 1000) / 1000;
+  }
+
+  /**
+   * Compute dimensionless terrain slope (rise/run) at (xYds, yYds):
+   * slopeX = downrange grade (+ uphill toward green)
+   * slopeZ = lateral grade (+ uphill toward +x right)
+   */
+  function getHoleTerrainSlope(hole, xYds, yYds) {
+    if (!hole) return { slopeX: 0, slopeZ: 0, gradePct: 0 };
+    const eps = 0.5; // yards (= 1.5 ft)
+    const spanFt = 2 * eps * 3.0;
+    const hUp = getHoleTerrainHeightFt(hole, xYds, yYds + eps);
+    const hDn = getHoleTerrainHeightFt(hole, xYds, yYds - eps);
+    const hRt = getHoleTerrainHeightFt(hole, xYds + eps, yYds);
+    const hLt = getHoleTerrainHeightFt(hole, xYds - eps, yYds);
+    const slopeX = Math.round(((hUp - hDn) / spanFt) * 10000) / 10000;
+    const slopeZ = Math.round(((hRt - hLt) / spanFt) * 10000) / 10000;
+    const gradePct = Math.round(Math.hypot(slopeX, slopeZ) * 1000) / 10;
+    return { slopeX, slopeZ, gradePct };
+  }
+
+  function isSafeTeeSpot(hole, x, y) {
+    const lie = classifyLandingLie(hole, x, y);
+    if (lie === 'water' || lie === 'bunker' || lie === 'green') return false;
+    const distToPin = Math.hypot(hole.green.cx - x, hole.green.cy - y);
+    const minPinDist = Math.max(16, (hole.green.ry || 14) + 3);
+    return distToPin >= minPinDist;
+  }
+
+  /**
+   * Compute starting ball position { x, y } along the tee-to-pin axis for a handicap tee preset,
+   * clamped safely outside water zones, bunkers, and the green.
+   */
+  function computeTeeOrigin(hole, teePresetId = 'back') {
+    if (!hole) return { x: 0, y: 0 };
+    const preset = TEE_PRESETS[teePresetId] || TEE_PRESETS.back;
+    if (preset.scale >= 0.999) {
+      return { x: 0, y: 0 };
+    }
+    const pinX = hole.green.cx;
+    const pinY = hole.green.cy;
+    const totalDist = Math.max(20, Math.hypot(pinX, pinY) || hole.yds);
+    const ux = pinX / totalDist;
+    const uy = pinY / totalDist;
+    const targetDist = Math.max(18, hole.yds * preset.scale);
+    const idealS = clamp(totalDist - targetDist, 0, totalDist - 16);
+
+    const idealX = round1(ux * idealS);
+    const idealY = round1(uy * idealS);
+    if (isSafeTeeSpot(hole, idealX, idealY)) {
+      return { x: idealX, y: idealY };
+    }
+
+    // Search outward from idealS along tee-to-pin ray for nearest non-water, non-bunker, non-green dry spot
+    const maxSteps = Math.ceil(totalDist) + 10;
+    const stepSize = 0.2;
+    const totalIters = Math.ceil(maxSteps / stepSize);
+    for (let i = 1; i <= totalIters; i += 1) {
+      const d = i * stepSize;
+      const fwdS = idealS + d;
+      if (fwdS <= totalDist - 16) {
+        const fx = round1(ux * fwdS);
+        const fy = round1(uy * fwdS);
+        if (isSafeTeeSpot(hole, fx, fy)) {
+          return { x: fx, y: fy };
+        }
+      }
+      const bwdS = idealS - d;
+      if (bwdS >= 0) {
+        const bx = round1(ux * bwdS);
+        const by = round1(uy * bwdS);
+        if (isSafeTeeSpot(hole, bx, by)) {
+          return { x: bx, y: by };
+        }
+      }
+    }
+
+    // Lateral fallback around idealY
+    for (const latOff of [6, -6, 12, -12, 18, -18]) {
+      const lx = round1(idealX + latOff);
+      const ly = round1(idealY);
+      if (isSafeTeeSpot(hole, lx, ly)) {
+        return { x: lx, y: ly };
+      }
+    }
+    if (hole.dropZone && isSafeTeeSpot(hole, hole.dropZone.x, hole.dropZone.y)) {
+      return { x: hole.dropZone.x, y: hole.dropZone.y };
+    }
+    return { x: 0, y: 0 };
+  }
+
+  function extractGameShot(shotOrRaw = {}) {
+    const s = shotOrRaw && typeof shotOrRaw === 'object' ? shotOrRaw : {};
+    const m = s.metrics || {};
+    const f = s.flight || {};
+    const b = s.ball || {};
+    const ocb = s.BallData || {};
+
+    const ballSpeed = toNum(m.ballSpeed ?? b.speed ?? ocb.Speed ?? s.ballSpeed);
+    const vlaRaw = toNum(m.vla ?? b.vla ?? ocb.VLA ?? s.vla);
+    const vla = vlaRaw ?? 0;
+    const vlaForApex = vlaRaw ?? 20;
+    const hla = toNum(m.hla ?? b.hla ?? ocb.HLA ?? s.hla) ?? 0;
+    const totalSpin = toNum(m.totalSpin ?? m.spin ?? b.spin ?? ocb.TotalSpin ?? s.totalSpin);
+    const spinAxis = toNum(m.spinAxis ?? m.spin_axis ?? b.spin_axis ?? b.spinAxis ?? ocb.SpinAxis ?? s.spinAxis) ?? 0;
+    const backSpin = toNum(m.backSpin ?? b.back_spin ?? ocb.BackSpin ?? s.backSpin);
+    const sideSpin = toNum(m.sideSpin ?? b.side_spin ?? ocb.SideSpin ?? s.sideSpin);
+
+    const carryRaw = toNum(m.effectiveCarry ?? f.carryYds ?? b.carry ?? ocb.CarryDistance ?? s.carryYds);
+    const totalRaw = toNum(m.totalYds ?? f.totalYds ?? b.total ?? ocb.TotalDistance ?? s.totalYds);
+    const hasExplicitDistance = (carryRaw !== null && carryRaw > 0) || (totalRaw !== null && totalRaw > 0);
+    const useExplicitDistance = Boolean(s.useExplicitDistance);
+    const hasLaunchVector = ballSpeed !== null && ballSpeed > 5 && vlaRaw !== null && vlaRaw > 0;
+    const carryYds = carryRaw !== null ? Math.max(0, carryRaw) : (totalRaw !== null ? Math.max(0, totalRaw * 0.9) : 0);
+    const totalYds = totalRaw !== null ? Math.max(0, totalRaw) : carryYds;
+    const offlineRaw = toNum(f.offlineYds ?? s.offlineYds);
+    const offlineYds = offlineRaw !== null
+      ? offlineRaw
+      : Math.round(totalYds * Math.sin((hla * Math.PI) / 180) * 10) / 10;
+    const isPutt = Boolean(s.isPutt || s.activeClub === 'PT' || s.club === 'PT' || (ballSpeed !== null && ballSpeed < 28 && vla < 5));
+    const apexFt = isPutt
+      ? 0
+      : (toNum(f.apexFt ?? m.apexFt) ?? Math.max(4, Math.round(carryYds * 3 * Math.tan((Math.max(4, Math.min(45, vlaForApex)) * Math.PI) / 180) * 0.35)));
+
+    return {
+      id: s.id || `mg_${Date.now()}`,
+      club: s.activeClub || s.club || (isPutt ? 'PT' : '7I'),
+      ballSpeed: ballSpeed ?? 0,
+      vla,
+      hla,
+      totalSpin,
+      spinAxis,
+      backSpin,
+      sideSpin,
+      hasExplicitDistance,
+      useExplicitDistance,
+      hasLaunchVector,
+      carryYds: round1(carryYds),
+      totalYds: round1(totalYds),
+      offlineYds: round1(offlineYds),
+      apexFt: Math.round(apexFt),
+      isPutt,
+    };
+  }
+
+  function estimateSpinRpm(ballSpeedMph, vlaDeg) {
+    if (ballSpeedMph >= 145 && vlaDeg <= 16) return 2750;
+    return clamp(Math.round(1400 + vlaDeg * 240), 2200, 10500);
+  }
+
+  /**
+   * Build 3D trajectory points `{ x: downrangeYds, y: heightFt, z: lateralYds, t }`
+   * in world hole coordinates so ShotLabPhysics.toThreeVec(pt) maps cleanly to Three.js scene.
+   */
+  function buildWorldPoints3D(hole, startPos, carryPos, landingPos, apexFt, isPutt, simPoints = null, bouncePoints = null) {
+    const startElevFt = getHoleTerrainHeightFt(hole, startPos.x, startPos.y);
+    const carryElevFt = getHoleTerrainHeightFt(hole, carryPos.x, carryPos.y);
+    const endElevFt = getHoleTerrainHeightFt(hole, landingPos.x, landingPos.y);
+
+    if (Array.isArray(simPoints) && simPoints.length >= 2) {
+      const airLast = simPoints[simPoints.length - 1];
+      const hasBounce = Array.isArray(bouncePoints) && bouncePoints.length > 0;
+      const bounceLast = hasBounce ? bouncePoints[bouncePoints.length - 1] : airLast;
+
+      const simCarryDx = airLast.x || 1;
+      const simCarryDz = airLast.z || 0;
+      const simCarryLen = Math.max(0.1, Math.hypot(simCarryDx, simCarryDz));
+      const simCarryAng = Math.atan2(simCarryDz, simCarryDx);
+
+      const tgtCarryDx = carryPos.y - startPos.y;
+      const tgtCarryDz = carryPos.x - startPos.x;
+      const tgtCarryLen = Math.hypot(tgtCarryDx, tgtCarryDz);
+      const tgtCarryAng = tgtCarryLen > 0.05 ? Math.atan2(tgtCarryDz, tgtCarryDx) : 0;
+      const scaleAir = tgtCarryLen > 0.05 ? (tgtCarryLen / simCarryLen) : 1;
+      const rotAir = tgtCarryAng - simCarryAng;
+      const cosA = Math.cos(rotAir);
+      const sinA = Math.sin(rotAir);
+
+      const pts = [];
+      const y0Ref = simPoints[0].y || 0;
+      const yEndRef = airLast.y || 0;
+      const airApexRef = Math.max(1, ...simPoints.map((p) => (p.y || 0) - y0Ref));
+      const targetPeakOffset = apexFt > 0 ? apexFt : airApexRef;
+      const scaleH = targetPeakOffset / airApexRef;
+
+      for (let i = 0; i < simPoints.length; i += 1) {
+        const sp = simPoints[i];
+        const rx = (sp.x * cosA - sp.z * sinA) * scaleAir;
+        const rz = (sp.x * sinA + sp.z * cosA) * scaleAir;
+        const wx = startPos.x + rz;
+        const wy = startPos.y + rx;
+        const groundFt = getHoleTerrainHeightFt(hole, wx, wy);
+        const u = i / Math.max(1, simPoints.length - 1);
+        const chordRef = y0Ref + (yEndRef - y0Ref) * u;
+        const relAirFt = ((sp.y || 0) - chordRef) * scaleH;
+        const baseFt = startElevFt + (carryElevFt - startElevFt) * u;
+        const hFt = i === 0 ? startElevFt : (i === simPoints.length - 1 ? carryElevFt : Math.max(groundFt, baseFt + relAirFt));
+        pts.push({
+          x: Math.round(wy * 100) / 100,
+          y: Math.round(hFt * 100) / 100,
+          z: Math.round(wx * 100) / 100,
+          t: Math.round((sp.t || 0) * 100) / 100,
+        });
+      }
+
+      const tgtRollDx = landingPos.y - carryPos.y;
+      const tgtRollDz = landingPos.x - carryPos.x;
+      const tgtRollLen = Math.hypot(tgtRollDx, tgtRollDz);
+      if (hasBounce && tgtRollLen > 0.25) {
+        const simRollDx = bounceLast.x - airLast.x;
+        const simRollDz = bounceLast.z - airLast.z;
+        const rawSimRollLen = Math.hypot(simRollDx, simRollDz);
+        if (rawSimRollLen >= 0.25) {
+          const simRollAng = Math.atan2(simRollDz, simRollDx);
+          const tgtRollAng = Math.atan2(tgtRollDz, tgtRollDx);
+          const scaleRoll = tgtRollLen / rawSimRollLen;
+          const rotRoll = tgtRollAng - simRollAng;
+          const cosR = Math.cos(rotRoll);
+          const sinR = Math.sin(rotRoll);
+
+          let prevRollPt = pts.length ? pts[pts.length - 1] : null;
+          let prevHop = 0;
+          for (let i = 0; i < bouncePoints.length; i += 1) {
+            const bp = bouncePoints[i];
+            const lx = bp.x - airLast.x;
+            const lz = bp.z - airLast.z;
+            const rx = (lx * cosR - lz * sinR) * scaleRoll;
+            const rz = (lx * sinR + lz * cosR) * scaleRoll;
+            const wx = carryPos.x + rz;
+            const wy = carryPos.y + rx;
+            const groundFt = getHoleTerrainHeightFt(hole, wx, wy);
+            const hopCap = classifyLandingLie(hole, wx, wy) === 'green' ? 2.6 : 5.0;
+            const hopLiftFt = Math.min(hopCap, Math.max(0, bp.hopFt ?? 0));
+            const curT = bp.t || ((airLast.t || 2) + (i + 1) * 0.08);
+            const curY = groundFt + hopLiftFt;
+            if (prevRollPt && (hopLiftFt > 0.25 || prevHop > 0.25)) {
+              const midWx = (prevRollPt.z + wx) * 0.5;
+              const midWy = (prevRollPt.x + wy) * 0.5;
+              const midGround = getHoleTerrainHeightFt(hole, midWx, midWy);
+              const midLift = Math.max(prevHop, hopLiftFt) * 0.72;
+              pts.push({
+                x: Math.round(midWy * 100) / 100,
+                y: Math.round((midGround + midLift) * 100) / 100,
+                z: Math.round(midWx * 100) / 100,
+                t: Math.round((((prevRollPt.t || curT) + curT) * 0.5) * 100) / 100,
+              });
+            }
+            const nextPt = {
+              x: Math.round(wy * 100) / 100,
+              y: Math.round(curY * 100) / 100,
+              z: Math.round(wx * 100) / 100,
+              t: Math.round(curT * 100) / 100,
+            };
+            pts.push(nextPt);
+            prevRollPt = nextPt;
+            prevHop = hopLiftFt;
+          }
+        } else {
+          const rollSteps = 6;
+          const baseT = airLast.t || 2;
+          for (let i = 1; i <= rollSteps; i += 1) {
+            const u = i / rollSteps;
+            const wx = carryPos.x + (landingPos.x - carryPos.x) * u;
+            const wy = carryPos.y + (landingPos.y - carryPos.y) * u;
+            const groundFt = getHoleTerrainHeightFt(hole, wx, wy);
+            pts.push({
+              x: Math.round(wy * 100) / 100,
+              y: Math.round(groundFt * 100) / 100,
+              z: Math.round(wx * 100) / 100,
+              t: Math.round((baseT + u * 0.8) * 100) / 100,
+            });
+          }
+        }
+      }
+      return pts;
+    }
+
+    // Synthetic smooth arc + optional rollout when physics points aren't available
+    const isGroundRoll = isPutt || (apexFt <= 0 && Math.hypot(carryPos.x - startPos.x, carryPos.y - startPos.y) < 0.25);
+    const pts = [];
+    const airSteps = isGroundRoll ? 18 : 24;
+    const airDur = isGroundRoll ? clamp(Math.hypot(landingPos.x - startPos.x, landingPos.y - startPos.y) * 0.14, 0.6, 3.2) : clamp(Math.sqrt(Math.max(1, apexFt)) * 0.42, 1.0, 6.2);
+    const targetAirEnd = isGroundRoll ? landingPos : carryPos;
+
+    for (let i = 0; i <= airSteps; i += 1) {
+      const u = i / airSteps;
+      const wx = startPos.x + (targetAirEnd.x - startPos.x) * u;
+      const wy = startPos.y + (targetAirEnd.y - startPos.y) * u;
+      const groundFt = getHoleTerrainHeightFt(hole, wx, wy);
+      const baseFt = startElevFt + ((isGroundRoll ? endElevFt : carryElevFt) - startElevFt) * u;
+      const arcFt = (!isGroundRoll && apexFt > 0) ? (4 * apexFt * u * (1 - u)) : 0;
+      const hFt = i === 0 ? startElevFt : (i === airSteps ? (isGroundRoll ? endElevFt : carryElevFt) : Math.max(groundFt, baseFt + arcFt));
+      pts.push({
+        x: Math.round(wy * 100) / 100,
+        y: Math.round(hFt * 100) / 100,
+        z: Math.round(wx * 100) / 100,
+        t: Math.round(airDur * u * 100) / 100,
+      });
+    }
+
+    if (!isGroundRoll && Math.hypot(landingPos.x - carryPos.x, landingPos.y - carryPos.y) > 0.3) {
+      const rollSteps = 8;
+      const rollDur = 1.1;
+      for (let i = 1; i <= rollSteps; i += 1) {
+        const u = i / rollSteps;
+        const wx = carryPos.x + (landingPos.x - carryPos.x) * u;
+        const wy = carryPos.y + (landingPos.y - carryPos.y) * u;
+        const groundFt = getHoleTerrainHeightFt(hole, wx, wy);
+        const hopFt = i <= 3 ? Math.sin((i / 3) * Math.PI) * 2.2 : 0;
+        pts.push({
+          x: Math.round(wy * 100) / 100,
+          y: Math.round((groundFt + hopFt) * 100) / 100,
+          z: Math.round(wx * 100) / 100,
+          t: Math.round((airDur + rollDur * u) * 100) / 100,
+        });
+      }
+    }
+    return pts;
+  }
+
+  function scoreName(strokes, par) {
+    const diff = strokes - par;
+    if (strokes === 1) return 'Hole-in-One!';
+    if (diff <= -2) return 'Eagle';
+    if (diff === -1) return 'Birdie';
+    if (diff === 0) return 'Par';
+    if (diff === 1) return 'Bogey';
+    if (diff === 2) return 'Double Bogey';
+    return `+${diff}`;
+  }
+
+  function normalizePlayers(players) {
+    const src = Array.isArray(players) && players.length ? players : DEFAULT_SCRAMBLE_PLAYERS;
+    const clamped = src.slice(0, 4).map((p, idx) => {
+      const obj = p && typeof p === 'object' ? p : {};
+      const teePreset = TEE_PRESETS[obj.teePreset] ? obj.teePreset : (idx === 1 ? 'kid' : 'back');
+      return {
+        id: String(obj.id || `p${idx + 1}`),
+        name: String(obj.name || `Player ${idx + 1}`).slice(0, 28),
+        teePreset,
+        color: String(obj.color || PLAYER_PALETTE[idx % PLAYER_PALETTE.length]),
+      };
+    });
+    while (clamped.length < 2) {
+      const idx = clamped.length;
+      clamped.push({
+        id: `p${idx + 1}`,
+        name: idx === 1 ? 'Kid' : `Player ${idx + 1}`,
+        teePreset: idx === 1 ? 'kid' : 'back',
+        color: PLAYER_PALETTE[idx % PLAYER_PALETTE.length],
+      });
+    }
+    return clamped;
+  }
+
+  function ctpHoleIndices(courseId = DEFAULT_COURSE_ID) {
+    const course = getCourse(courseId);
+    const holes = course.holes;
+    const pool = Array.isArray(course.ctpHoleIds) && course.ctpHoleIds.length
+      ? course.ctpHoleIds
+      : holes.filter((h) => h.par === 3).map((h) => h.id);
+    const indices = [];
+    for (const id of pool) {
+      const idx = holes.findIndex((h) => h.id === id);
+      if (idx >= 0) indices.push(idx);
+    }
+    return indices.length ? indices : [0];
+  }
+
+  function createGolfGameStore(initialCourseId = DEFAULT_COURSE_ID) {
+    const startCourse = getCourse(initialCourseId);
+    const startHoles = startCourse.holes;
+    const state = {
+      courseId: startCourse.id,
+      gameMode: 'solo',
+      teePreset: 'back',
+      holeIdx: 0,
+      strokeNum: 0,
+      ballPos: { x: 0, y: 0 },
+      remainingYds: startHoles[0].yds,
+      remainingFt: startHoles[0].yds * 3,
+      lie: 'tee',
+      aimOffsetDeg: 0,
+      gimmeFt: 8,
+      holeScores: startHoles.map(() => null),
+      shotLog: [],
+      lastFlight: null,
+      statusMessage: startCourse.id === DEFAULT_COURSE_ID
+        ? 'Tee it up on #1 Sawgrass Island (137y) — hit Launch Pro shot or click Test Swing.'
+        : `Tee it up at ${startCourse.name} · #${startHoles[0].num} ${startHoles[0].name} (${startHoles[0].yds}y)`,
+      // CTP 10-shot challenge state
+      ctpMaxAttempts: 10,
+      ctpAttempts: 0,
+      ctpBestFt: null,
+      ctpAvgFt: null,
+      ctpGirCount: 0,
+      ctpComplete: false,
+      ctpPendingNextHole: null,
+      ctpResults: [],
+      // Family Scramble state (2-4 players)
+      players: normalizePlayers(DEFAULT_SCRAMBLE_PLAYERS),
+      activePlayerIdx: 0,
+      scrambleTeamPos: { x: 0, y: 0 },
+      scrambleTeamLie: 'tee',
+      scrambleCandidates: [],
+    };
+
+    function activeCourse() {
+      return getCourse(state.courseId);
+    }
+
+    function activeHoles() {
+      return activeCourse().holes;
+    }
+
+    function currentHole() {
+      const holes = activeHoles();
+      return holes[state.holeIdx] || holes[0];
+    }
+
+    function activeTeeForCurrentTurn() {
+      if (state.gameMode === 'scramble' && state.lie === 'tee') {
+        const p = state.players[state.activePlayerIdx] || state.players[0];
+        return p ? p.teePreset : state.teePreset;
+      }
+      return state.teePreset;
+    }
+
+    function loadHole(idx, preserveLastFlight = false) {
+      const holes = activeHoles();
+      const safeIdx = ((Number(idx) || 0) % holes.length + holes.length) % holes.length;
+      const hole = holes[safeIdx];
+      state.holeIdx = safeIdx;
+      state.strokeNum = 0;
+      state.activePlayerIdx = 0;
+      state.scrambleCandidates = [];
+      state.scrambleTeamLie = 'tee';
+      state.lie = 'tee';
+      state.ctpPendingNextHole = null;
+
+      const startOrigin = computeTeeOrigin(hole, activeTeeForCurrentTurn());
+      state.ballPos = { x: startOrigin.x, y: startOrigin.y };
+      state.scrambleTeamPos = { x: startOrigin.x, y: startOrigin.y };
+
+      const dist = Math.hypot(hole.green.cx - startOrigin.x, hole.green.cy - startOrigin.y);
+      state.remainingYds = Math.round(dist);
+      state.remainingFt = Math.round(dist * 3 * 10) / 10;
+      state.aimOffsetDeg = 0;
+      if (!preserveLastFlight) state.lastFlight = null;
+      state.statusMessage = `Hole ${hole.num}: ${hole.name} (Par ${hole.par}, ${state.remainingYds}y) — ${hole.windLabel}`;
+    }
+
+    function resetRound() {
+      const holes = activeHoles();
+      state.holeScores = holes.map(() => null);
+      state.shotLog = [];
+      state.ctpAttempts = 0;
+      state.ctpBestFt = null;
+      state.ctpAvgFt = null;
+      state.ctpGirCount = 0;
+      state.ctpComplete = false;
+      state.ctpPendingNextHole = null;
+      state.ctpResults = [];
+      state.activePlayerIdx = 0;
+      state.scrambleCandidates = [];
+      state.scrambleTeamLie = 'tee';
+      if (state.gameMode === 'ctp') {
+        const ctpIds = ctpHoleIndices(state.courseId);
+        loadHole(ctpIds[0]);
+        state.statusMessage = `CTP Challenge (1/10): #${currentHole().num} ${currentHole().name} (${state.remainingYds}y)`;
+      } else {
+        loadHole(0);
+      }
+    }
+
+    function setCourse(courseId) {
+      if (!courseId || !Object.prototype.hasOwnProperty.call(COURSES, courseId)) {
+        return state.courseId;
+      }
+      state.courseId = courseId;
+      resetRound();
+      return state.courseId;
+    }
+
+    function setAim(deg) {
+      const n = Number(deg) || 0;
+      state.aimOffsetDeg = Math.max(-20, Math.min(20, Math.round(n)));
+    }
+
+    function setGimmeFt(ft) {
+      const n = toNum(ft);
+      if (n === null) return state.gimmeFt;
+      state.gimmeFt = Math.max(0, Math.min(20, Math.round(n)));
+      return state.gimmeFt;
+    }
+
+    function setTeePreset(presetId) {
+      const validId = TEE_PRESETS[presetId] ? presetId : 'back';
+      state.teePreset = validId;
+      if (state.gameMode !== 'scramble' && state.strokeNum === 0 && state.lie === 'tee') {
+        const hole = currentHole();
+        const origin = computeTeeOrigin(hole, validId);
+        state.ballPos = { x: origin.x, y: origin.y };
+        const dist = Math.hypot(hole.green.cx - origin.x, hole.green.cy - origin.y);
+        state.remainingYds = Math.round(dist);
+        state.remainingFt = round1(dist * 3);
+        state.statusMessage = `Tee set to ${TEE_PRESETS[validId].label} · ${state.remainingYds}y to #${hole.num} pin`;
+      }
+      return state.teePreset;
+    }
+
+    function setPlayers(players) {
+      const nextPlayers = normalizePlayers(players);
+      const playerById = new Map(nextPlayers.map((p, idx) => [p.id, { p, idx }]));
+      const surviving = [];
+      const seenIds = new Set();
+      for (const cand of state.scrambleCandidates) {
+        const match = playerById.get(cand.playerId);
+        if (!match || seenIds.has(cand.playerId)) continue;
+        seenIds.add(cand.playerId);
+        surviving.push({
+          ...cand,
+          playerIndex: match.idx,
+          playerName: match.p.name,
+          color: match.p.color,
+        });
+      }
+      state.players = nextPlayers;
+      state.scrambleCandidates = surviving;
+
+      const nextUnhitIdx = nextPlayers.findIndex((p) => !seenIds.has(p.id));
+      state.activePlayerIdx = nextUnhitIdx >= 0 ? nextUnhitIdx : Math.max(0, Math.min(state.activePlayerIdx, nextPlayers.length - 1));
+
+      if (state.gameMode === 'scramble' && state.scrambleTeamLie === 'tee') {
+        const hole = currentHole();
+        const curPlayer = state.players[state.activePlayerIdx] || state.players[0];
+        const origin = computeTeeOrigin(hole, curPlayer.teePreset);
+        state.ballPos = { x: origin.x, y: origin.y };
+        if (surviving.length === 0) {
+          state.scrambleTeamPos = { x: origin.x, y: origin.y };
+        }
+        const dist = Math.hypot(hole.green.cx - origin.x, hole.green.cy - origin.y);
+        state.remainingYds = Math.round(dist);
+        state.remainingFt = round1(dist * 3);
+        if (state.strokeNum === 0 && surviving.length === 0) {
+          state.statusMessage = `Hole ${hole.num}: ${hole.name} (Par ${hole.par}, ${state.remainingYds}y) — ${hole.windLabel}`;
+        }
+      }
+      return state.players.map((p) => ({ ...p }));
+    }
+
+    function advanceCtpHole() {
+      if (state.gameMode !== 'ctp' || state.ctpPendingNextHole === null || state.ctpPendingNextHole === undefined) {
+        return false;
+      }
+      const nextIdx = state.ctpPendingNextHole;
+      state.ctpPendingNextHole = null;
+      loadHole(nextIdx, false);
+      state.statusMessage = `CTP (${state.ctpAttempts + 1}/${state.ctpMaxAttempts}): #${currentHole().num} ${currentHole().name} (${state.remainingYds}y)`;
+      return true;
+    }
+
+    function setGameMode(mode) {
+      if (!GAME_MODES[mode]) return state.gameMode;
+      state.gameMode = mode;
+      resetRound();
+      return state.gameMode;
+    }
+
+    function useDropZone() {
+      if (state.gameMode === 'ctp' && state.ctpPendingNextHole !== null) advanceCtpHole();
+      const hole = currentHole();
+      const dz = (hole.dropZone && classifyLandingLie(hole, hole.dropZone.x, hole.dropZone.y) !== 'water')
+        ? hole.dropZone
+        : computeTeeOrigin(hole, state.teePreset);
+      const lie = classifyLandingLie(hole, dz.x, dz.y);
+      const safeLie = lie === 'water' ? 'rough' : lie;
+      state.ballPos = { x: dz.x, y: dz.y };
+      state.lie = safeLie;
+      const dist = Math.hypot(hole.green.cx - dz.x, hole.green.cy - dz.y);
+      state.remainingYds = Math.round(dist);
+      state.remainingFt = round1(dist * 3);
+      if (state.lastFlight && state.lastFlight.outcome === 'water') {
+        state.lastFlight = { ...state.lastFlight, dropZoneUsed: true };
+      }
+      if (state.gameMode === 'scramble') {
+        state.scrambleTeamPos = { x: dz.x, y: dz.y };
+        state.scrambleTeamLie = safeLie;
+        state.scrambleCandidates = [];
+        state.activePlayerIdx = 0;
+      }
+      state.statusMessage = `Moved to Drop Zone (${state.remainingYds}y left, ${safeLie})`;
+      return {
+        ok: true,
+        pos: { ...state.ballPos },
+        lie: state.lie,
+        remainingYds: state.remainingYds,
+        remainingFt: state.remainingFt,
+      };
+    }
+
+    function getScorecardSummary() {
+      const course = activeCourse();
+      const holes = course.holes;
+      const scores = holes.map((h, i) => ({
+        holeNum: h.num,
+        id: h.id,
+        name: h.name,
+        par: h.par,
+        yds: h.yds,
+        strokes: state.holeScores[i],
+        toPar: typeof state.holeScores[i] === 'number' ? state.holeScores[i] - h.par : null,
+      }));
+      const completed = scores.filter((s) => typeof s.strokes === 'number');
+      const totalStrokes = completed.reduce((acc, s) => acc + s.strokes, 0);
+      const completedPar = completed.reduce((acc, s) => acc + s.par, 0);
+      const coursePar = holes.reduce((acc, h) => acc + h.par, 0);
+
+      return {
+        courseId: course.id,
+        courseName: course.name,
+        courseLocation: course.location,
+        mode: state.gameMode,
+        teePreset: state.teePreset,
+        holesPlayed: completed.length,
+        totalHoles: holes.length,
+        totalStrokes,
+        completedPar,
+        coursePar,
+        toPar: totalStrokes - completedPar,
+        scores,
+        ctp: {
+          attempts: state.ctpAttempts,
+          maxAttempts: state.ctpMaxAttempts,
+          bestFt: state.ctpBestFt,
+          avgFt: state.ctpAvgFt,
+          girCount: state.ctpGirCount,
+          complete: state.ctpComplete,
+          results: state.ctpResults.map((r) => ({ ...r })),
+        },
+        scramble: {
+          players: state.players.map((p) => ({ ...p })),
+          activePlayerIdx: state.activePlayerIdx,
+          activePlayer: state.players[state.activePlayerIdx] ? { ...state.players[state.activePlayerIdx] } : null,
+          candidates: state.scrambleCandidates.map((c) => ({
+            playerId: c.playerId,
+            playerName: c.playerName,
+            proxFt: c.proxFt,
+            lie: c.lie,
+          })),
+        },
+      };
+    }
+
+    /**
+     * Evaluate a shot's trajectory & landing relative to (startPos, startLie) without mutating hole score yet.
+     */
+    function evaluateShotTrajectory(hole, parsed, startPos, startLie) {
+      const pinX = hole.green.cx;
+      const pinY = hole.green.cy;
+      const dxPin = pinX - startPos.x;
+      const dyPin = pinY - startPos.y;
+      const distToPin = Math.max(0.5, Math.hypot(dxPin, dyPin));
+      const baseBearing = Math.atan2(dxPin, dyPin);
+      const aimRad = baseBearing + (state.aimOffsetDeg * DEG_TO_RAD);
+
+      const Physics = getPhysics();
+      let travelYds = parsed.totalYds;
+      let carryYdsBase = parsed.carryYds;
+      let offlineShiftYds = parsed.offlineYds;
+      let carryOfflineBaseYds = parsed.offlineYds;
+      let apexFt = parsed.apexFt;
+      let simFlightPoints = null;
+      let simBouncePoints = null;
+      let usedFullPhysics = false;
+
+      if (startLie === 'green' && parsed.isPutt) {
+        const puttFt = parsed.ballSpeed > 0 ? (0.29 * parsed.ballSpeed * parsed.ballSpeed) : (parsed.totalYds * 3);
+        travelYds = round1(puttFt / 3);
+        carryYdsBase = travelYds;
+        offlineShiftYds = round1(travelYds * Math.sin(parsed.hla * DEG_TO_RAD));
+        carryOfflineBaseYds = offlineShiftYds;
+        apexFt = 0;
+      } else if (!parsed.useExplicitDistance && parsed.ballSpeed > 0 && (parsed.vla <= 0 || parsed.isPutt) && startLie !== 'green') {
+        const baseRollYds = Math.min(130, 0.042 * parsed.ballSpeed * parsed.ballSpeed + 0.15 * parsed.ballSpeed);
+        const turfScale = startLie === 'bunker' ? 0.20 : startLie === 'rough' ? 0.48 : 1.0;
+        travelYds = Math.max(0.5, round1(baseRollYds * turfScale));
+        carryYdsBase = 0;
+        offlineShiftYds = round1(travelYds * Math.sin(parsed.hla * DEG_TO_RAD));
+        carryOfflineBaseYds = 0;
+        apexFt = 0;
+      } else if (Physics && !parsed.isPutt && parsed.ballSpeed > 5 && parsed.vla > 0) {
+        const runFullRk4 = !parsed.useExplicitDistance && parsed.hasLaunchVector;
+        const holeWindDirDeg = toNum(hole.windDirDeg) ?? Math.round(Math.atan2(hole.windVecX || 0, hole.windVecY || 0) * RAD_TO_DEG);
+        const relWindDirDeg = holeWindDirDeg - (aimRad * RAD_TO_DEG);
+        const sinAim = Math.sin(aimRad);
+        const cosAim = Math.cos(aimRad);
+        const startElevM = getHoleTerrainHeightFt(hole, startPos.x, startPos.y) * FT_TO_M;
+        const terrainHeightFn = (xM, zM) => {
+          const wx = startPos.x + sinAim * (xM * M_TO_YD) + cosAim * (zM * M_TO_YD);
+          const wy = startPos.y + cosAim * (xM * M_TO_YD) - sinAim * (zM * M_TO_YD);
+          return getHoleTerrainHeightFt(hole, wx, wy) * FT_TO_M;
+        };
+
+        const spinRpm = (parsed.totalSpin !== null && parsed.totalSpin > 0)
+          ? parsed.totalSpin
+          : estimateSpinRpm(parsed.ballSpeed, parsed.vla);
+        const simFlight = Physics.simulateBallFlight({
+          ballSpeedMph: parsed.ballSpeed,
+          vlaDeg: parsed.vla,
+          hlaDeg: parsed.hla,
+          totalSpinRpm: spinRpm,
+          spinAxisDeg: parsed.spinAxis || 0,
+          backSpinRpm: parsed.backSpin,
+          sideSpinRpm: parsed.sideSpin,
+          altitudeFt: toNum(hole.altitudeFt) ?? 0,
+          airTempF: courseAirTempF(Physics),
+          windMph: runFullRk4 ? (hole.windMph || 0) : 0,
+          windDirDeg: relWindDirDeg,
+          terrainHeightFn,
+          startElevationM: startElevM,
+          unroundedPoints: true,
+          includePoints: true,
+        });
+
+        if (simFlight && simFlight.points && simFlight.points.length >= 2) {
+          simFlightPoints = simFlight.points;
+          if (runFullRk4 && simFlight.carryYds > 0) {
+            usedFullPhysics = true;
+            const simDownrangeYds = (simFlight.landingState && Number.isFinite(simFlight.landingState.xM))
+              ? (simFlight.landingState.xM * M_TO_YD)
+              : simFlight.carryYds;
+            const simOfflineYds = (simFlight.landingState && Number.isFinite(simFlight.landingState.zM))
+              ? (simFlight.landingState.zM * M_TO_YD)
+              : simFlight.offlineYds;
+            const landWorldX = startPos.x + sinAim * simDownrangeYds + cosAim * simOfflineYds;
+            const landWorldY = startPos.y + cosAim * simDownrangeYds - sinAim * simOfflineYds;
+            const carrySurf = classifyLandingLie(hole, landWorldX, landWorldY);
+            const worldSlope = getHoleTerrainSlope(hole, landWorldX, landWorldY);
+            const shotSlopeX = worldSlope.slopeX * cosAim + worldSlope.slopeZ * sinAim;
+            const shotSlopeZ = worldSlope.slopeZ * cosAim - worldSlope.slopeX * sinAim;
+
+            const bounce = Physics.simulateBounceAndRollout(simFlight.landingState, {
+              surface: carrySurf,
+              stimp: hole.stimp || 10,
+              slopeX: shotSlopeX,
+              slopeZ: shotSlopeZ,
+            });
+            simBouncePoints = bounce.bouncePoints;
+            carryYdsBase = simDownrangeYds;
+            carryOfflineBaseYds = simOfflineYds;
+            travelYds = round1(Math.max(0.5, simDownrangeYds + bounce.endOffsetX));
+            offlineShiftYds = round1(simOfflineYds + bounce.endOffsetZ);
+            apexFt = Math.round(simFlight.apexFt);
+          } else {
+            const bSurf = classifyLandingLie(hole, startPos.x + sinAim * parsed.carryYds, startPos.y + cosAim * parsed.carryYds);
+            const bRes = Physics.simulateBounceAndRollout(simFlight.landingState, {
+              surface: bSurf === 'water' ? 'fairway' : bSurf,
+              stimp: hole.stimp || 10,
+            });
+            simBouncePoints = bRes.bouncePoints;
+          }
+        }
+      }
+
+      if (travelYds <= 0) {
+        return { valid: false, reason: 'no_distance' };
+      }
+
+      const lieMult = startLie === 'bunker' ? 0.84 : startLie === 'rough' ? 0.92 : 1.0;
+      const forwardYds = travelYds * lieMult;
+      const carryForwardYds = carryYdsBase * lieMult;
+      const scaledOfflineYds = offlineShiftYds * lieMult;
+
+      // Preserve calibrated wind drift when explicit distance was given; full RK4 already includes wind
+      const windFactor = (startLie === 'green' || usedFullPhysics)
+        ? 0
+        : (Math.min(280, carryForwardYds || forwardYds) / 150) * 0.22;
+      const windX = (hole.windVecX || 0) * (hole.windMph || 0) * windFactor;
+      const windY = (hole.windVecY || 0) * (hole.windMph || 0) * windFactor;
+
+      const fwdX = Math.sin(aimRad) * forwardYds;
+      const fwdY = Math.cos(aimRad) * forwardYds;
+      const rightX = Math.cos(aimRad) * scaledOfflineYds;
+      const rightY = -Math.sin(aimRad) * scaledOfflineYds;
+
+      const endX = round1(startPos.x + fwdX + rightX + windX);
+      const endY = round1(startPos.y + fwdY + rightY + windY);
+
+      let carryX;
+      let carryY;
+      let recordedCarryYds;
+      if (usedFullPhysics) {
+        const carryOfflineYds = carryOfflineBaseYds * lieMult;
+        const cFwdX = Math.sin(aimRad) * carryForwardYds;
+        const cFwdY = Math.cos(aimRad) * carryForwardYds;
+        const cRightX = Math.cos(aimRad) * carryOfflineYds;
+        const cRightY = -Math.sin(aimRad) * carryOfflineYds;
+        carryX = round1(startPos.x + cFwdX + cRightX);
+        carryY = round1(startPos.y + cFwdY + cRightY);
+        recordedCarryYds = round1(Math.hypot(carryForwardYds, carryOfflineYds));
+      } else if (carryForwardYds <= 0) {
+        carryX = round1(startPos.x);
+        carryY = round1(startPos.y);
+        recordedCarryYds = parsed.isPutt ? round1(forwardYds) : 0;
+      } else {
+        const carryRatio = forwardYds > 0 ? Math.max(0, Math.min(2.0, carryForwardYds / forwardYds)) : 1;
+        carryX = round1(startPos.x + (fwdX + rightX + windX) * carryRatio);
+        carryY = round1(startPos.y + (fwdY + rightY + windY) * carryRatio);
+        recordedCarryYds = parsed.isPutt ? round1(forwardYds) : round1(carryForwardYds);
+      }
+      const carryLie = (startLie === 'green' && parsed.isPutt) ? null : classifyLandingLie(hole, carryX, carryY);
+      const finalLie = classifyLandingLie(hole, endX, endY);
+      const isWaterCarry = carryLie === 'water';
+      const landLie = (isWaterCarry || finalLie === 'water') ? 'water' : finalLie;
+      const splashPos = isWaterCarry ? { x: carryX, y: carryY } : { x: endX, y: endY };
+      const landingPos = landLie === 'water' ? splashPos : { x: endX, y: endY };
+
+      const rawProxYds = Math.hypot(landingPos.x - pinX, landingPos.y - pinY);
+      const proxFt = round1(rawProxYds * 3);
+      const carryPos = isWaterCarry ? splashPos : { x: carryX, y: carryY };
+      const points3d = buildWorldPoints3D(
+        hole,
+        startPos,
+        carryPos,
+        landingPos,
+        parsed.isPutt ? 0 : apexFt,
+        parsed.isPutt,
+        isWaterCarry ? null : simFlightPoints,
+        isWaterCarry ? null : simBouncePoints
+      );
+
+      return {
+        valid: true,
+        distToPin,
+        startPos,
+        carryPos,
+        landingPos,
+        landLie,
+        isWaterCarry,
+        proxFt,
+        rawProxYds,
+        apexFt: parsed.isPutt ? 0 : apexFt,
+        recordedCarryYds,
+        totalYds: round1(forwardYds),
+        points3d,
+      };
+    }
+
+    function applyShot(shotOrRaw) {
+      if (state.gameMode === 'ctp' && state.ctpComplete) {
+        return { recorded: false, reason: 'ctp_complete', summary: getScorecardSummary() };
+      }
+      if (state.gameMode === 'ctp' && state.ctpPendingNextHole !== null) {
+        advanceCtpHole();
+      }
+      if (state.gameMode !== 'ctp' && state.lie === 'holed') {
+        return { recorded: false, reason: 'hole_complete', holeScore: state.holeScores[state.holeIdx] };
+      }
+
+      const hole = currentHole();
+      const holeIdxAtShot = state.holeIdx;
+      const parsed = extractGameShot(shotOrRaw);
+      const pinX = hole.green.cx;
+      const pinY = hole.green.cy;
+
+      // Determine starting spot & lie for active mode
+      let startPos = { x: state.ballPos.x, y: state.ballPos.y };
+      let startLie = state.lie;
+      let activePlayer = null;
+      if (state.gameMode === 'scramble') {
+        activePlayer = state.players[state.activePlayerIdx] || state.players[0];
+        if (state.scrambleTeamLie === 'tee') {
+          startPos = computeTeeOrigin(hole, activePlayer.teePreset);
+          startLie = 'tee';
+        } else {
+          startPos = { x: state.scrambleTeamPos.x, y: state.scrambleTeamPos.y };
+          startLie = state.scrambleTeamLie;
+        }
+      }
+
+      const ev = evaluateShotTrajectory(hole, parsed, startPos, startLie);
+      if (!ev.valid) {
+        return { recorded: false, reason: ev.reason };
+      }
+
+      state.aimOffsetDeg = 0;
+
+      // === MODE 1: CLOSEST TO PIN (10-shot rotating challenge) ===
+      if (state.gameMode === 'ctp') {
+        const isAce = ev.landLie === 'green' && ev.proxFt <= CUP_MAKE_FT;
+        const outcome = ev.landLie === 'water' ? 'water' : (isAce ? 'holed' : ev.landLie);
+        const onGreen = ev.landLie === 'green' || outcome === 'holed';
+        state.ctpAttempts += 1;
+        if (onGreen) state.ctpGirCount += 1;
+
+        const rec = {
+          attempt: state.ctpAttempts,
+          holeId: hole.id,
+          holeNum: hole.num,
+          proxFt: ev.proxFt,
+          outcome,
+          onGreen,
+          club: parsed.club,
+          carryYds: ev.recordedCarryYds,
+        };
+        state.ctpResults.push(rec);
+
+        const nonWater = state.ctpResults.filter((r) => r.outcome !== 'water');
+        state.ctpBestFt = nonWater.length ? Math.min(...nonWater.map((r) => r.proxFt)) : null;
+        state.ctpAvgFt = round1(state.ctpResults.reduce((a, r) => a + r.proxFt, 0) / state.ctpResults.length);
+
+        if (outcome !== 'water') {
+          state.ballPos = { x: ev.landingPos.x, y: ev.landingPos.y };
+        }
+        state.lie = outcome === 'holed' ? 'holed' : ev.landLie;
+        state.remainingYds = Math.round(ev.rawProxYds);
+        state.remainingFt = ev.proxFt;
+
+        const flight = {
+          holeIdx: holeIdxAtShot,
+          from: ev.startPos,
+          to: ev.landingPos,
+          carryPos: ev.carryPos,
+          points3d: ev.points3d,
+          apexFt: ev.apexFt,
+          outcome,
+          proxFt: ev.proxFt,
+          club: parsed.club,
+          carryYds: ev.recordedCarryYds,
+          totalYds: ev.totalYds,
+          isPutt: parsed.isPutt,
+        };
+        state.lastFlight = flight;
+
+        const verdict = outcome === 'water'
+          ? `CTP ${state.ctpAttempts}/10 (#${hole.num}): Splash! (${ev.proxFt} ft)`
+          : isAce
+            ? `CTP ${state.ctpAttempts}/10 (#${hole.num}): ACE! (${ev.proxFt} ft)`
+            : `CTP ${state.ctpAttempts}/10 (#${hole.num}): ${ev.proxFt} ft (${outcome})`;
+
+        state.shotLog.unshift({
+          holeNum: hole.num,
+          stroke: state.ctpAttempts,
+          club: parsed.club,
+          carryYds: flight.carryYds,
+          outcome,
+          proxFt: ev.proxFt,
+          verdict,
+        });
+        if (state.shotLog.length > 24) state.shotLog = state.shotLog.slice(0, 24);
+
+        if (state.ctpAttempts >= state.ctpMaxAttempts) {
+          state.ctpComplete = true;
+          state.ctpPendingNextHole = null;
+          state.statusMessage = `CTP Complete! Best ${state.ctpBestFt !== null ? `${state.ctpBestFt} ft` : '—'} · Avg ${state.ctpAvgFt} ft · ${state.ctpGirCount}/10 GIR`;
+        } else {
+          const holes = activeHoles();
+          const ctpIds = ctpHoleIndices(state.courseId);
+          const nextIdx = ctpIds[state.ctpAttempts % ctpIds.length];
+          const nextHoleObj = holes[nextIdx] || hole;
+          state.ctpPendingNextHole = nextIdx;
+          state.statusMessage = `${verdict} → Next (${state.ctpAttempts + 1}/10): #${nextHoleObj.num} ${nextHoleObj.name}`;
+        }
+
+        return {
+          recorded: true,
+          mode: 'ctp',
+          outcome,
+          verdict,
+          proxFt: ev.proxFt,
+          attempt: state.ctpAttempts,
+          ctpComplete: state.ctpComplete,
+          remainingYds: state.remainingYds,
+          remainingFt: state.remainingFt,
+          strokeNum: state.ctpAttempts,
+          holeScore: null,
+          flight,
+        };
+      }
+
+      // === MODE 2: FAMILY SCRAMBLE (2-4 players) ===
+      if (state.gameMode === 'scramble') {
+        const isCupMake = ev.landLie === 'green' && ev.proxFt <= CUP_MAKE_FT;
+        const candOutcome = ev.landLie === 'water' ? 'water' : (isCupMake ? 'holed' : ev.landLie);
+        const flight = {
+          holeIdx: holeIdxAtShot,
+          playerId: activePlayer.id,
+          playerName: activePlayer.name,
+          playerColor: activePlayer.color,
+          from: ev.startPos,
+          to: ev.landingPos,
+          carryPos: ev.carryPos,
+          points3d: ev.points3d,
+          apexFt: ev.apexFt,
+          outcome: candOutcome,
+          proxFt: ev.proxFt,
+          club: parsed.club,
+          carryYds: ev.recordedCarryYds,
+          totalYds: ev.totalYds,
+          isPutt: parsed.isPutt,
+        };
+        state.lastFlight = flight;
+
+        state.scrambleCandidates.push({
+          playerId: activePlayer.id,
+          playerName: activePlayer.name,
+          playerIndex: state.activePlayerIdx,
+          color: activePlayer.color,
+          startPos: ev.startPos,
+          to: ev.landingPos,
+          lie: ev.landLie,
+          proxFt: ev.proxFt,
+          isCupMake,
+          flight,
+        });
+
+        state.activePlayerIdx += 1;
+        const cycleComplete = state.activePlayerIdx >= state.players.length;
+        let finalOutcome = candOutcome;
+        let verdict = `${activePlayer.name}: ${candOutcome === 'water' ? 'Splash!' : `${ev.proxFt} ft (${ev.landLie})`}`;
+
+        if (!cycleComplete) {
+          const nextPlayer = state.players[state.activePlayerIdx];
+          if (state.scrambleTeamLie === 'tee') {
+            const nextTee = computeTeeOrigin(hole, nextPlayer.teePreset);
+            state.ballPos = { x: nextTee.x, y: nextTee.y };
+            const rem = Math.hypot(pinX - nextTee.x, pinY - nextTee.y);
+            state.remainingYds = Math.round(rem);
+            state.remainingFt = round1(rem * 3);
+          } else {
+            state.ballPos = { x: state.scrambleTeamPos.x, y: state.scrambleTeamPos.y };
+          }
+          verdict += ` · Next up: ${nextPlayer.name}`;
+        } else {
+          // Resolve team best ball across all players in rotation
+          state.strokeNum += 1;
+          const dry = state.scrambleCandidates.filter((c) => c.lie !== 'water');
+          if (dry.length === 0) {
+            state.strokeNum += 1; // +1 team water penalty
+            state.ballPos = { x: state.scrambleTeamPos.x, y: state.scrambleTeamPos.y };
+            state.lie = state.scrambleTeamLie;
+            const rem = Math.hypot(pinX - state.ballPos.x, pinY - state.ballPos.y);
+            state.remainingYds = Math.round(rem);
+            state.remainingFt = round1(rem * 3);
+            finalOutcome = 'water';
+            verdict = `All Scramble players found water! +1 penalty (Stroke ${state.strokeNum}) · Replay from ${state.remainingYds}y`;
+          } else {
+            dry.sort((a, b) => {
+              if (a.proxFt !== b.proxFt) return a.proxFt - b.proxFt;
+              if (a.lie === 'green' && b.lie !== 'green') return -1;
+              if (b.lie === 'green' && a.lie !== 'green') return 1;
+              return a.playerIndex - b.playerIndex;
+            });
+            const best = dry[0];
+            if (best.lie === 'green' && best.proxFt <= Math.max(CUP_MAKE_FT, state.gimmeFt)) {
+              const addedGimme = best.proxFt > CUP_MAKE_FT ? 1 : 0;
+              const totalHoleStrokes = state.strokeNum + addedGimme;
+              state.strokeNum = totalHoleStrokes;
+              state.ballPos = { x: pinX, y: pinY };
+              state.scrambleTeamPos = { x: pinX, y: pinY };
+              state.lie = 'holed';
+              state.scrambleTeamLie = 'holed';
+              state.remainingYds = 0;
+              state.remainingFt = 0;
+              state.holeScores[state.holeIdx] = totalHoleStrokes;
+              finalOutcome = 'holed';
+              const label = scoreName(totalHoleStrokes, hole.par);
+              verdict = addedGimme
+                ? `${best.playerName} (${best.proxFt} ft gimme) — Team ${label} (${totalHoleStrokes})!`
+                : `${best.playerName} DRAINED it — Team ${label} (${totalHoleStrokes})!`;
+            } else {
+              state.ballPos = { x: best.to.x, y: best.to.y };
+              state.scrambleTeamPos = { x: best.to.x, y: best.to.y };
+              state.lie = best.lie;
+              state.scrambleTeamLie = best.lie;
+              state.remainingYds = Math.round(best.proxFt / 3);
+              state.remainingFt = best.proxFt;
+              finalOutcome = best.lie;
+              verdict = `Best ball: ${best.playerName} (${best.proxFt} ft, ${best.lie}) · ${state.remainingYds}y left`;
+            }
+          }
+          state.scrambleCandidates = [];
+          state.activePlayerIdx = 0;
+          if (state.lie === 'tee') {
+            const p0Tee = computeTeeOrigin(hole, state.players[0].teePreset);
+            state.ballPos = { x: p0Tee.x, y: p0Tee.y };
+            state.scrambleTeamPos = { x: p0Tee.x, y: p0Tee.y };
+          }
+        }
+
+        state.statusMessage = verdict;
+        state.shotLog.unshift({
+          holeNum: hole.num,
+          stroke: cycleComplete ? state.strokeNum : (state.strokeNum + 1),
+          player: activePlayer.name,
+          club: parsed.club,
+          carryYds: flight.carryYds,
+          outcome: finalOutcome,
+          proxFt: ev.proxFt,
+          verdict,
+        });
+        if (state.shotLog.length > 24) state.shotLog = state.shotLog.slice(0, 24);
+
+        return {
+          recorded: true,
+          mode: 'scramble',
+          outcome: finalOutcome,
+          candidateOutcome: candOutcome,
+          scrambleCycleComplete: cycleComplete,
+          player: { ...activePlayer },
+          verdict,
+          proxFt: ev.proxFt,
+          remainingYds: state.remainingYds,
+          remainingFt: state.remainingFt,
+          strokeNum: state.strokeNum,
+          holeScore: state.holeScores[state.holeIdx],
+          flight,
+        };
+      }
+
+      // === MODE 3: SOLO STROKE PLAY ===
+      state.strokeNum += 1;
+      let outcome = ev.landLie;
+      let verdict = '';
+      if (ev.landLie === 'water') {
+        state.strokeNum += 1;
+        state.remainingYds = Math.round(ev.distToPin);
+        state.remainingFt = round1(ev.distToPin * 3);
+        verdict = `Splash! +1 water penalty · Still ${state.remainingYds}y from ${state.lie}`;
+        outcome = 'water';
+      } else if (ev.landLie === 'green' && ev.proxFt <= Math.max(CUP_MAKE_FT, state.gimmeFt)) {
+        const addedGimme = ev.proxFt > CUP_MAKE_FT ? 1 : 0;
+        const totalHoleStrokes = state.strokeNum + addedGimme;
+        state.strokeNum = totalHoleStrokes;
+        state.ballPos = { x: pinX, y: pinY };
+        state.remainingYds = 0;
+        state.remainingFt = 0;
+        state.lie = 'holed';
+        state.holeScores[state.holeIdx] = totalHoleStrokes;
+        const label = scoreName(totalHoleStrokes, hole.par);
+        verdict = addedGimme
+          ? `${ev.proxFt} ft inside ${state.gimmeFt}ft gimme — ${label} (${totalHoleStrokes})!`
+          : `DRAINED from ${Math.round(ev.distToPin)}y — ${label} (${totalHoleStrokes})!`;
+        outcome = 'holed';
+      } else {
+        state.ballPos = ev.landingPos;
+        state.lie = ev.landLie;
+        state.remainingYds = Math.round(ev.rawProxYds);
+        state.remainingFt = ev.proxFt;
+        verdict = ev.landLie === 'green'
+          ? `On the green! ${ev.proxFt} ft (${state.remainingYds}y) for ${scoreName(state.strokeNum + 1, hole.par)}`
+          : `Landed in ${ev.landLie} · ${state.remainingYds}y remaining`;
+      }
+
+      const flight = {
+        holeIdx: holeIdxAtShot,
+        from: ev.startPos,
+        to: ev.landingPos,
+        carryPos: ev.carryPos,
+        points3d: ev.points3d,
+        apexFt: ev.apexFt,
+        outcome,
+        proxFt: ev.proxFt,
+        club: parsed.club,
+        carryYds: ev.recordedCarryYds,
+        totalYds: ev.totalYds,
+        isPutt: parsed.isPutt,
+      };
+      state.lastFlight = flight;
+      state.statusMessage = verdict;
+      state.shotLog.unshift({
+        holeNum: hole.num,
+        stroke: state.strokeNum,
+        club: parsed.club,
+        carryYds: flight.carryYds,
+        outcome,
+        proxFt: ev.proxFt,
+        verdict,
+      });
+      if (state.shotLog.length > 24) state.shotLog = state.shotLog.slice(0, 24);
+
+      return {
+        recorded: true,
+        outcome,
+        verdict,
+        proxFt: ev.proxFt,
+        remainingYds: state.remainingYds,
+        remainingFt: state.remainingFt,
+        strokeNum: state.strokeNum,
+        holeScore: state.holeScores[state.holeIdx],
+        flight,
+      };
+    }
+
+    function simulateWaterTarget(hole, startPos, lieComp) {
+      if (hole.waterType === 'island') {
+        const wz = hole.waterZone || { yMin: 38, yMax: 185 };
+        const tgtY = clamp((wz.yMin + Math.min(wz.yMax, hole.green.cy - 22)) * 0.5, wz.yMin + 10, wz.yMax - 12);
+        return { carry: Math.max(12, Math.hypot(-4 - startPos.x, tgtY - startPos.y)) * lieComp, offline: -4 };
+      }
+      const boxes = getWaterBoxes(hole);
+      const wz = boxes[0] || {};
+      let tgtX = startPos.x;
+      let tgtY = startPos.y + 45;
+      if (wz.yMin !== undefined && wz.yMin !== null && wz.yMax !== undefined && wz.yMax !== null) {
+        if ((wz.yMax - wz.yMin) <= 20) {
+          tgtY = (wz.yMin + wz.yMax) * 0.5;
+        } else {
+          tgtY = clamp(startPos.y + 50, wz.yMin + 8, wz.yMax - 8);
+          if (tgtY < wz.yMin + 4 || tgtY > wz.yMax - 4) {
+            tgtY = (wz.yMin + wz.yMax) * 0.5;
+          }
+        }
+      }
+      const hasXMin = wz.xMin !== undefined && wz.xMin !== null;
+      const hasXMax = wz.xMax !== undefined && wz.xMax !== null;
+      if (hasXMin && hasXMax) {
+        tgtX = (wz.xMin + wz.xMax) * 0.5;
+      } else if (hasXMax) {
+        tgtX = wz.xMax - 10;
+      } else if (hasXMin) {
+        tgtX = wz.xMin + 10;
+      }
+      // Project (tgtX - startPos.x, tgtY - startPos.y) onto pin bearing frame
+      const dxPin = hole.green.cx - startPos.x;
+      const dyPin = hole.green.cy - startPos.y;
+      const baseBearing = Math.atan2(dxPin, dyPin);
+      const tx = tgtX - startPos.x;
+      const ty = tgtY - startPos.y;
+      const along = Math.sin(baseBearing) * tx + Math.cos(baseBearing) * ty;
+      const right = Math.cos(baseBearing) * tx - Math.sin(baseBearing) * ty;
+      const carry = Math.max(12, along * lieComp);
+      const offline = right * lieComp;
+      return { carry, offline };
+    }
+
+    function simulateTestSwing(quality = 'good') {
+      if (state.gameMode === 'ctp' && !state.ctpComplete && state.ctpPendingNextHole !== null) {
+        advanceCtpHole();
+      }
+      const hole = currentHole();
+      let startPos = state.ballPos;
+      let startLie = state.lie;
+      if (state.gameMode === 'scramble') {
+        const activePlayer = state.players[state.activePlayerIdx] || state.players[0];
+        if (state.scrambleTeamLie === 'tee') {
+          startPos = computeTeeOrigin(hole, activePlayer.teePreset);
+          startLie = 'tee';
+        } else {
+          startPos = state.scrambleTeamPos;
+          startLie = state.scrambleTeamLie;
+        }
+      }
+
+      const dxPin = hole.green.cx - startPos.x;
+      const dyPin = hole.green.cy - startPos.y;
+      const rawRem = Math.hypot(dxPin, dyPin);
+
+      if (startLie === 'green') {
+        const tgtFt = Math.max(0.2, round1(rawRem * 3));
+        const speedMph = round1(Math.sqrt(tgtFt / 0.29));
+        const isMiss = quality !== 'good';
+        return applyShot({
+          isPutt: true,
+          club: 'PT',
+          useExplicitDistance: true,
+          ball: { speed: isMiss ? speedMph * 1.35 : speedMph, vla: 1.0, hla: isMiss ? 3.5 : 0.3 },
+        });
+      }
+
+      const rem = Math.max(3, rawRem);
+      const lieComp = startLie === 'bunker' ? 1.18 : startLie === 'rough' ? 1.08 : 1.0;
+      const isDriverTee = rem > 205;
+      const goodCarry = isDriverTee
+        ? Math.min(245, Math.max(195, rem - 125))
+        : rem * lieComp;
+
+      let targetCarry = goodCarry;
+      let offlineYds = (Math.random() * 4 - 2);
+      if (quality === 'good' && isDriverTee && startLie === 'tee' && Array.isArray(hole.fairways) && hole.fairways.length > 0) {
+        const landingFw = hole.fairways[0];
+        if (landingFw && Math.abs(landingFw.cx || 0) >= 12 && (landingFw.cy || 0) > startPos.y + 80) {
+          const baseBearing = Math.atan2(dxPin, dyPin);
+          const tgtX = Number(landingFw.cx) || 0;
+          const tgtY = clamp(landingFw.cy, startPos.y + 175, Math.min(startPos.y + 258, (landingFw.cy || 220) + (landingFw.ry || 40) * 0.25));
+          const tx = tgtX - startPos.x;
+          const ty = tgtY - startPos.y;
+          const along = Math.sin(baseBearing) * tx + Math.cos(baseBearing) * ty;
+          const right = Math.cos(baseBearing) * tx - Math.sin(baseBearing) * ty;
+          const candCarry = clamp(along - 16, 165, 245);
+          const candOff = clamp(right, -64, 64);
+          const carryX = startPos.x + Math.sin(baseBearing) * candCarry + Math.cos(baseBearing) * candOff;
+          const carryY = startPos.y + Math.cos(baseBearing) * candCarry - Math.sin(baseBearing) * candOff;
+          const endX = startPos.x + Math.sin(baseBearing) * (candCarry + 18) + Math.cos(baseBearing) * candOff;
+          const endY = startPos.y + Math.cos(baseBearing) * (candCarry + 18) - Math.sin(baseBearing) * candOff;
+          if (classifyLandingLie(hole, carryX, carryY) !== 'water' && classifyLandingLie(hole, endX, endY) !== 'water') {
+            targetCarry = candCarry;
+            offlineYds = candOff + (Math.random() * 4 - 2);
+          }
+        }
+      }
+      if (quality === 'water') {
+        if (hole.waterType === 'island' && startPos.y === 0) {
+          targetCarry = Math.min(rem * 0.72, 95);
+          offlineYds = -4;
+        } else if (hole.waterType === 'left_canyon' && startPos.y === 0) {
+          targetCarry = Math.min(rem * 0.85, 82);
+          offlineYds = -20;
+        } else if (hole.waterType === 'cape_left' && startPos.y === 0) {
+          targetCarry = Math.min(220, rem * 0.6);
+          offlineYds = -26;
+        } else {
+          const wt = simulateWaterTarget(hole, startPos, lieComp);
+          targetCarry = wt.carry;
+          offlineYds = wt.offline;
+        }
+      } else if (quality === 'slice') {
+        targetCarry = goodCarry * 0.94;
+        offlineYds = 24;
+      }
+
+      const rollYds = quality === 'water' ? 2 : (isDriverTee ? 18 : 3);
+      const vla = targetCarry <= 105 ? 30 : targetCarry <= 155 ? 21 : 13;
+      return applyShot({
+        club: isDriverTee ? 'DR' : targetCarry > 125 ? '9I' : 'SW',
+        useExplicitDistance: true,
+        metrics: {
+          effectiveCarry: targetCarry,
+          totalYds: targetCarry + rollYds,
+          vla,
+          ballSpeed: isDriverTee ? 154 : 102,
+          totalSpin: isDriverTee ? 2700 : 7200,
+          spinAxis: quality === 'slice' ? 16 : 0,
+        },
+        flight: {
+          carryYds: targetCarry,
+          totalYds: targetCarry + rollYds,
+          offlineYds,
+          apexFt: isDriverTee ? 92 : 68,
+        },
+      });
+    }
+
+    function nextHole() {
+      const holes = activeHoles();
+      loadHole((state.holeIdx + 1) % holes.length);
+    }
+
+    return {
+      state,
+      currentHole,
+      loadHole,
+      selectHole: loadHole,
+      resetRound,
+      setCourse,
+      getCourse: () => activeCourse(),
+      getCourses,
+      getCourseHoles: (cid) => getCourseHoles(cid || state.courseId),
+      setAim,
+      setGimmeFt,
+      setTeePreset,
+      setGameMode,
+      setMode: setGameMode,
+      setPlayers,
+      useDropZone,
+      getScorecardSummary,
+      applyShot,
+      advanceCtpHole,
+      simulateTestSwing,
+      nextHole,
+      advanceHole: nextHole,
+    };
+  }
+
+  /**
+   * Draw an angled 2.5D top-down perspective canvas for the current Links hole
+   * (used as fallback when WebGL2 is unavailable).
+   */
+  function renderGolfHoleCanvas(canvas, gameState, animProgress = 1) {
+    if (!canvas || typeof canvas.getContext !== 'function' || !gameState) return false;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+
+    const cssW = canvas.clientWidth > 0 ? canvas.clientWidth : (canvas.width || 640);
+    const cssH = canvas.clientHeight > 0 ? canvas.clientHeight : (canvas.height || 340);
+    const dpr = (typeof window !== 'undefined' && canvas.clientWidth > 0)
+      ? Math.max(1, Math.min(2, window.devicePixelRatio || 1))
+      : 1;
+    if (canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+      const targetW = Math.round(cssW * dpr);
+      const targetH = Math.round(cssH * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+    }
+    if (typeof ctx.setTransform === 'function') {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    const w = cssW || 640;
+    const h = cssH || 340;
+    const holes = getCourseHoles(gameState.courseId);
+    const hole = holes[gameState.holeIdx] || holes[0];
+    const maxY = hole.yds + 38;
+    const maxLat = Math.max(46, Math.round(hole.yds * 0.28));
+
+    const proj = (xYds, yYds, zFt = 0) => {
+      const t = Math.max(-0.08, Math.min(1.12, yYds / maxY));
+      const sy = Math.round(h - 26 - t * (h - 76));
+      const perspScale = 1.0 - t * 0.42;
+      const sx = Math.round(w / 2 + (xYds / maxLat) * (w * 0.43) * perspScale);
+      const liftPx = Math.round((zFt / 110) * (h * 0.28) * (0.65 + 0.35 * (1 - t)));
+      return { x: sx, y: sy - liftPx, groundY: sy, scale: perspScale };
+    };
+
+    const drawEllipseProj = (cx, cy, rx, ry, fill, stroke = null) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 32; i += 1) {
+        const ang = (i / 32) * Math.PI * 2;
+        const p = proj(cx + Math.cos(ang) * rx, cy + Math.sin(ang) * ry, 0);
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); }
+    };
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Sky horizon strip
+    const sky = ctx.createLinearGradient(0, 0, 0, 58);
+    sky.addColorStop(0, '#0e2444');
+    sky.addColorStop(1, '#1e4a76');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, 58);
+
+    // Terrain base
+    const ground = ctx.createLinearGradient(0, 54, 0, h);
+    if (hole.waterType === 'island') {
+      ground.addColorStop(0, '#0e476e');
+      ground.addColorStop(0.78, '#135c86');
+      ground.addColorStop(1, '#173b2b');
+    } else if (hole.theme === 'sonoma_oak') {
+      ground.addColorStop(0, '#3a4d28');
+      ground.addColorStop(1, '#2a4526');
+    } else {
+      ground.addColorStop(0, '#133723');
+      ground.addColorStop(1, '#1a492f');
+    }
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, 54, w, h - 54);
+
+    // Non-island water hazard polygons driven directly by hole waterBoxes
+    if (hole.waterType !== 'island') {
+      const boxes = getWaterBoxes(hole);
+      for (const wz of boxes) {
+        const x0 = (wz.xMax !== undefined && wz.xMax !== null && (wz.xMin === undefined || wz.xMin === null))
+          ? -maxLat * 2.5
+          : (wz.xMin ?? -maxLat * 2.5);
+        const x1 = (wz.xMin !== undefined && wz.xMin !== null && (wz.xMax === undefined || wz.xMax === null))
+          ? maxLat * 2.5
+          : (wz.xMax ?? maxLat * 2.5);
+        const y0 = wz.yMin ?? 0;
+        const y1 = wz.yMax ?? maxY;
+        const p1 = proj(x0, y0);
+        const p2 = proj(x1, y0);
+        const p3 = proj(x1, y1);
+        const p4 = proj(x0, y1);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(18, 130, 162, 0.78)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        // Subtle water shimmer lines
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.16)';
+        ctx.lineWidth = 1;
+        for (let f = 0.25; f <= 0.75; f += 0.25) {
+          const wy = y0 + (y1 - y0) * f;
+          const r1 = proj(x0 + 4, wy);
+          const r2 = proj(x1 - 4, wy);
+          ctx.beginPath(); ctx.moveTo(r1.x, r1.y); ctx.lineTo(r2.x, r2.y); ctx.stroke();
+        }
+      }
+    }
+
+    // Tee chute (island / front_carry)
+    if (hole.waterType === 'island' || hole.waterType === 'front_carry') {
+      const chute = hole.teeChute || { cx: 0, cy: 12, rx: 16, ry: 26 };
+      drawEllipseProj(chute.cx, chute.cy, chute.rx, chute.ry, '#226540', '#38915f');
+    }
+
+    // Fairways + mowing stripes
+    for (const fw of hole.fairways || []) {
+      drawEllipseProj(fw.cx, fw.cy, fw.rx, fw.ry, '#267849', '#3aa469');
+      drawEllipseProj(fw.cx, fw.cy, fw.rx * 0.72, fw.ry * 0.72, 'rgba(52, 211, 153, 0.08)', null);
+    }
+
+    // 100y / 150y / 200y fairway yardage dots on longer holes
+    if ((hole.yds || 0) >= 280) {
+      for (const mk of [
+        { dist: 100, col: '#f87171' },
+        { dist: 150, col: '#f8fafc' },
+        { dist: 200, col: '#facc15' },
+      ]) {
+        const my = hole.green.cy - mk.dist;
+        if (my > 25 && my < hole.yds - 25) {
+          const mp = proj(0, my, 0);
+          ctx.fillStyle = mk.col;
+          ctx.beginPath(); ctx.arc(mp.x, mp.y, 2.5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+
+    // Bunkers
+    for (const b of hole.bunkers || []) {
+      drawEllipseProj(b.cx, b.cy, b.rx, b.ry, '#e7d3a2', '#b59a60');
+    }
+
+    // Green & gimme rings
+    drawEllipseProj(hole.green.cx, hole.green.cy, hole.green.rx, hole.green.ry, '#2ea463', '#86efac');
+    drawEllipseProj(hole.green.cx, hole.green.cy, 8.3, 7.5, null, 'rgba(255,255,255,0.22)');
+    if ((gameState.gimmeFt || 0) > 0) {
+      const gimmeYds = gameState.gimmeFt / 3;
+      drawEllipseProj(hole.green.cx, hole.green.cy, gimmeYds, gimmeYds * 0.92, 'rgba(16,185,129,0.24)', 'rgba(250,204,21,0.45)');
+    }
+
+    // Pin flagstick
+    const pinPt = proj(hole.green.cx, hole.green.cy, 0);
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath(); ctx.ellipse(pinPt.x, pinPt.y, 4, 2.2, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(pinPt.x, pinPt.y); ctx.lineTo(pinPt.x, pinPt.y - 24); ctx.stroke();
+    ctx.fillStyle = '#ef233c';
+    ctx.beginPath();
+    ctx.moveTo(pinPt.x, pinPt.y - 24);
+    ctx.lineTo(pinPt.x + (hole.windVecX >= 0 ? 12 : -12), pinPt.y - 19);
+    ctx.lineTo(pinPt.x, pinPt.y - 15);
+    ctx.closePath();
+    ctx.fill();
+
+    // Aim sightline
+    const ball = gameState.ballPos || { x: 0, y: 0 };
+    const bPt = proj(ball.x, ball.y, 0);
+    if (gameState.lie !== 'holed') {
+      const rem = Math.hypot(hole.green.cx - ball.x, hole.green.cy - ball.y);
+      const aimRad = Math.atan2(hole.green.cx - ball.x, hole.green.cy - ball.y) + ((gameState.aimOffsetDeg || 0) * Math.PI) / 180;
+      const aimEnd = proj(ball.x + Math.sin(aimRad) * rem, ball.y + Math.cos(aimRad) * rem, 0);
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(bPt.x, bPt.y); ctx.lineTo(aimEnd.x, aimEnd.y); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Animated last flight arc on current hole
+    const fl = gameState.lastFlight;
+    if (fl && fl.from && fl.to && (fl.holeIdx === undefined || fl.holeIdx === gameState.holeIdx)) {
+      const tMax = Math.max(0.05, Math.min(1, Number(animProgress) || 1));
+      const steps = 28;
+      const apexFt = fl.apexFt !== null && fl.apexFt !== undefined ? Number(fl.apexFt) : 45;
+
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i += 1) {
+        const u = (i / steps) * tMax;
+        const sx = fl.from.x + (fl.to.x - fl.from.x) * u;
+        const sy = fl.from.y + (fl.to.y - fl.from.y) * u;
+        const p = proj(sx, sy, 0);
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      let tipPt = bPt;
+      for (let i = 0; i <= steps; i += 1) {
+        const u = (i / steps) * tMax;
+        const sx = fl.from.x + (fl.to.x - fl.from.x) * u;
+        const sy = fl.from.y + (fl.to.y - fl.from.y) * u;
+        const sz = apexFt > 0 ? (4 * apexFt * u * (1 - u)) : 0;
+        const p = proj(sx, sy, sz);
+        tipPt = p;
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      ctx.strokeStyle = fl.outcome === 'water' ? '#fb7185' : '#00e5ff';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      if (fl.outcome === 'water' && tMax >= 0.96) {
+        ctx.strokeStyle = '#fda4af';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(tipPt.x, tipPt.y, 7, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(tipPt.x, tipPt.y, 12, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(bPt.x, bPt.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      } else if (fl.outcome === 'water') {
+        ctx.fillStyle = '#fda4af';
+        ctx.beginPath(); ctx.arc(tipPt.x, tipPt.y, 4.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(bPt.x, bPt.y, 4.0, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(tipPt.x, tipPt.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (gameState.lie !== 'holed') {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(bPt.x, bPt.y, 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Broadcast HUD badge with wind vector arrow
+    ctx.fillStyle = 'rgba(7, 13, 25, 0.80)';
+    ctx.fillRect(10, 10, 266, 40);
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(10, 10, 266, 40);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 11.5px system-ui, sans-serif';
+    ctx.fillText(`#${hole.num} ${hole.name} · Par ${hole.par}`, 18, 25, 212);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = '10.5px monospace';
+    const remTxt = gameState.lie === 'green' || gameState.remainingYds <= 15
+      ? `${gameState.remainingFt ?? Math.round(gameState.remainingYds * 3)} ft`
+      : `${gameState.remainingYds}y`;
+    ctx.fillText(`${remTxt} left · ${hole.windLabel}`, 18, 41, 212);
+
+    // Compact wind compass inside badge
+    const wCx = 256;
+    const wCy = 30;
+    const wAng = Math.atan2(hole.windVecX || 0, -(hole.windVecY || 0));
+    const wx2 = wCx + Math.sin(wAng) * 8;
+    const wy2 = wCy - Math.cos(wAng) * 8;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(wCx, wCy, 11, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(wCx - Math.sin(wAng) * 6, wCy + Math.cos(wAng) * 6); ctx.lineTo(wx2, wy2); ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(wx2, wy2, 2.2, 0, Math.PI * 2); ctx.fill();
+
+    return true;
+  }
+
+  const api = {
+    LINKS_HOLES,
+    COURSES,
+    DEFAULT_COURSE_ID,
+    TEE_PRESETS,
+    GAME_MODES,
+    CTP_HOLE_IDS,
+    getCourses,
+    getCourse,
+    getCourseHoles,
+    classifyLandingLie,
+    extractGameShot,
+    getHoleTerrainHeightFt,
+    getHoleTerrainSlope,
+    computeTeeOrigin,
+    createGolfGameStore,
+    renderGolfHoleCanvas,
+    setAirTempF,
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (typeof root !== 'undefined' && root) root.ShotLabGolfGame = api;
+})(typeof window !== 'undefined' ? window : globalThis);

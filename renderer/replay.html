@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; media-src http://127.0.0.1:*;" />
+  <title>ShotLab Replay</title>
+  <link rel="stylesheet" href="replay.css" />
+</head>
+<body>
+  <main id="replay-root" class="replay-root" aria-live="polite">
+    <div id="replay-panes" class="replay-panes"></div>
+    <div id="replay-strip" class="replay-strip hidden"></div>
+    <div id="replay-pin" class="replay-pin hidden">PINNED</div>
+  </main>
+  <script src="replay.js"></script>
+</body>
+</html>

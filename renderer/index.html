@@ -1,0 +1,1409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http://127.0.0.1:*; media-src 'self' http://127.0.0.1:*;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShotLab — Broadcast Coaching OS &amp; Launch Monitor Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="shotVideo.css" />
+</head>
+<body>
+  <div class="tension-vignette" id="tension-vignette" aria-hidden="true"></div>
+
+  <!-- UNIFIED 2-ROW BROADCAST TOPBAR -->
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="topbar-left">
+        <div class="brand">
+          <img src="../assets/icon-64.png" alt="ShotLab" width="26" height="26" class="brand-icon" />
+          <span class="brand-name">SHOTLAB</span>
+          <span class="brand-sub">TELEMETRY OS</span>
+        </div>
+
+        <nav class="lifecycle-nav" id="lifecycle-nav" aria-label="Primary sections">
+          <button type="button" class="mode-btn" data-mode="plan"><span class="mode-num">01</span>Plan</button>
+          <button type="button" class="mode-btn active" data-mode="practice"><span class="mode-num">02</span>Practice</button>
+          <button type="button" class="mode-btn" data-mode="review"><span class="mode-num">03</span>Review</button>
+          <button type="button" class="mode-btn" data-mode="bag"><span class="mode-num">04</span>My Bag</button>
+          <button type="button" class="mode-btn" data-mode="gamelab"><span class="mode-num">05</span>Game Lab</button>
+        </nav>
+
+        <div class="status-pills">
+          <span id="pill-bridge" class="pill pill-muted"><span class="dot"></span> Bridge</span>
+          <span id="pill-source" class="pill pill-muted">Shot source</span>
+          <span id="pill-rig" class="pill pill-muted">Rig: —</span>
+          <button type="button" id="pill-keys" class="pill pill-cyan pill-btn">Keys</button>
+          <button type="button" id="pill-replay" class="pill pill-muted pill-btn" title="Swing replay over GSPro after each shot (SimWatch). Click to turn on/off; Alt+A does the same.">Replay: —</button>
+          <button type="button" id="btn-replay-last" class="pill pill-cyan pill-btn" title="Show the last swing replay now (Alt+V)">▶ Swing</button>
+          <span id="pill-gspro-club" class="pill pill-cyan">GSPro: —</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <select id="demo-select" aria-label="Select simulated shot"></select>
+        <button type="button" class="btn btn-sm btn-crimson" id="btn-fire-demo">Test Shot</button>
+        <button type="button" class="btn btn-sm" id="btn-obs">OBS (11)</button>
+        <button type="button" class="btn btn-sm" id="btn-csv">FSX CSV</button>
+        <button type="button" class="btn btn-sm" id="btn-settings">Settings</button>
+        <button type="button" class="btn btn-sm btn-cyan" id="btn-drills">Drills [D]</button>
+        <button type="button" class="btn btn-sm btn-kids" id="btn-kids-zone">★ Kids Zone [K]</button>
+      </div>
+    </div>
+
+    <div class="topbar-sub">
+      <div class="topbar-row" style="padding:0;">
+        <div class="flex-row">
+          <div class="seg" id="glob-mode-seg" role="group" aria-label="Practice mode">
+            <button type="button" class="active" data-pm="real">Real Balls</button>
+            <button type="button" data-pm="almost">Kids Asleep</button>
+            <button type="button" data-pm="sore">Gym-Sore</button>
+          </div>
+          <select id="select-active-feel" aria-label="Active swing feel">
+            <option value="">No Feel Tagged</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-amber" id="glob-park-btn">Park It [P]</button>
+        </div>
+
+        <div class="flex-row">
+          <div class="seg" id="glob-tier-seg" role="group" aria-label="Benchmark tier">
+            <button type="button" data-tier="tour_pro">Tour Pro</button>
+            <button type="button" data-tier="scratch">Scratch</button>
+            <button type="button" class="active" data-tier="low_hcp">Low HCP</button>
+            <button type="button" data-tier="mid_hcp">Mid HCP</button>
+            <button type="button" data-tier="personal">Personal</button>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-audio-caddie">Voice</button>
+          <button type="button" class="btn btn-sm" id="btn-tempo-dlg">Tempo</button>
+          <button type="button" class="btn btn-sm btn-cyan" id="btn-mat-glance">Mat Glance [M]</button>
+          <button type="button" class="pill pill-db" id="pill-db">DB: 0 swings</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="mode-banner" id="glob-mode-banner">
+      <div class="mode-banner-inner">
+        <span id="glob-mode-banner-text"></span>
+        <span class="badge badge-cyan" id="glob-mode-banner-tag">ACTIVE</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- ==================== 01 PLAN ==================== -->
+    <section class="mode-panel" id="mode-plan">
+      <div class="grid-3">
+        <div class="rail">
+          <span class="kicker">Pre-Session Readiness · Mind &amp; Body Sync</span>
+          <h3 style="margin:2px 0 8px;">Mind &amp; Body Readiness</h3>
+          <div class="grid-3">
+            <div>
+              <span class="kicker">Hamstrings</span>
+              <select id="plan-body-ham" style="width:100%;" aria-label="Hamstring tightness">
+                <option value="0">0 · Loose</option>
+                <option value="1" selected>1 · Mild</option>
+                <option value="2">2 · Tight</option>
+                <option value="3">3 · Flare</option>
+              </select>
+            </div>
+            <div>
+              <span class="kicker">Ankle</span>
+              <select id="plan-body-ankle" style="width:100%;" aria-label="Ankle soreness">
+                <option value="ok" selected>OK</option>
+                <option value="sore">Sore</option>
+                <option value="flare">Flare</option>
+              </select>
+            </div>
+            <div>
+              <span class="kicker">Energy</span>
+              <select id="plan-body-energy" style="width:100%;" aria-label="Energy level">
+                <option value="5">5 · Fresh</option>
+                <option value="4" selected>4 · Ready</option>
+                <option value="3">3 · Flat</option>
+                <option value="2">2 · Low</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-2 mt-8">
+            <div>
+              <span class="kicker">Mental State</span>
+              <select id="plan-mind-state" style="width:100%;" aria-label="Mental readiness state">
+                <option value="locked" selected>Locked In · Coherent 5-5</option>
+                <option value="wired">Wired / Stressed · Sigh</option>
+                <option value="scattered">Scattered · Box 4-4-4-4</option>
+                <option value="flat">Flat / Tired · Energize</option>
+              </select>
+            </div>
+            <div>
+              <span class="kicker">Mental Noise (1–5)</span>
+              <select id="plan-mind-noise" style="width:100%;" aria-label="Mental noise level">
+                <option value="1">1 · Quiet</option>
+                <option value="2" selected>2 · Clear</option>
+                <option value="3">3 · Busy</option>
+                <option value="4">4 · Cluttered</option>
+                <option value="5">5 · Racing</option>
+              </select>
+            </div>
+          </div>
+          <div id="plan-body-warn" class="sub-well mt-8" style="font-size:11.5px;"></div>
+        </div>
+
+        <div class="rail">
+          <div class="head-row" style="margin-bottom:6px;">
+            <div>
+              <span class="kicker">Strict 2-Cue Cap On The Mat</span>
+              <h3>Active Swing Cues</h3>
+            </div>
+            <button type="button" class="btn btn-xs btn-cyan" id="plan-swap-cue">⇄ Swap Cue</button>
+          </div>
+          <div id="plan-cues-list"></div>
+        </div>
+
+        <div class="rail">
+          <div class="head-row" style="margin-bottom:6px;">
+            <div>
+              <span class="kicker">SQLite Club Trends</span>
+              <h3>Active Club Focus</h3>
+            </div>
+            <span class="badge badge-cyan" id="plan-summary-pill">—</span>
+          </div>
+          <div id="plan-focus-summary" class="sub-well" style="font-size:11.5px;"></div>
+        </div>
+      </div>
+
+      <div class="rail">
+        <div class="head-row">
+          <div>
+            <span class="kicker">SQLite Top Stroke-Leaks + Drills Hub Prescription</span>
+            <h2>Today’s Coached Session Plan</h2>
+          </div>
+          <div class="flex-row">
+            <div class="seg" id="plan-dur-seg">
+              <button type="button" data-min="15">15m</button>
+              <button type="button" class="active" data-min="20">20m</button>
+              <button type="button" data-min="30">30m</button>
+            </div>
+            <button type="button" class="btn btn-sm" id="plan-btn-checkin">⛳ 60s Check-In</button>
+            <button type="button" class="btn btn-sm btn-cyan" id="plan-btn-start">▶ Start in Practice</button>
+          </div>
+        </div>
+        <div id="plan-rx-blocks"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="rail">
+          <div class="head-row">
+            <div>
+              <span class="kicker">91-Day Consistency Grid · Real SQLite History</span>
+              <h3>Practice Cadence</h3>
+            </div>
+            <span class="badge" id="plan-heatmap-badge">—</span>
+          </div>
+          <div class="heatmap-wrap" id="plan-heatmap-91"></div>
+        </div>
+
+        <div class="rail">
+          <div class="head-row">
+            <div>
+              <span class="kicker">Anti-Feel-Cycling Vault</span>
+              <h3>Parking Lot Ideas</h3>
+            </div>
+            <button type="button" class="btn btn-xs btn-amber" id="plan-add-park">+ Capture</button>
+          </div>
+          <div id="plan-parking-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 02 PRACTICE ==================== -->
+    <section class="mode-panel active" id="mode-practice">
+      <div class="mission-strip" id="prac-mission-strip">
+        <div class="flex-row">
+          <span class="badge badge-cyan" id="prac-mission-badge">BLOCK</span>
+          <strong id="prac-mission-title" style="color:#fff;">—</strong>
+          <span class="badge badge-green" id="prac-mission-target">—</span>
+        </div>
+        <div class="flex-row">
+          <button type="button" class="btn btn-xs btn-cyan" id="prac-mission-drill">Open Drill</button>
+          <button type="button" class="btn btn-xs" id="prac-mission-clear">End Mission</button>
+        </div>
+      </div>
+
+      <div id="fault-streak-banner" class="fault-banner hidden" role="status" aria-live="polite"></div>
+
+      <div class="rail" style="padding:9px 13px;">
+        <div class="head-row" style="margin-bottom:0;">
+          <div class="flex-row">
+            <div class="seg" id="prac-sub-seg">
+              <button type="button" class="active" data-psub="range">Live Telemetry</button>
+              <button type="button" data-psub="challenge">Challenge Arena (8 Modes)</button>
+              <button type="button" data-psub="shortgame">Short Game (≤100y)</button>
+            </div>
+            <label class="muted" style="font-size:11px;display:inline-flex;align-items:center;gap:5px;">Shape Goal:
+              <select id="prac-intent-shape" aria-label="Intended shot shape">
+                <option value="stock">Stock</option>
+                <option value="draw">Draw</option>
+                <option value="fade">Fade</option>
+                <option value="stinger">Low Stinger</option>
+                <option value="high">High Soft</option>
+              </select>
+            </label>
+            <button type="button" class="btn btn-xs btn-emerald" id="prac-goal-toggle">◉ Dotted Goal: ON</button>
+          </div>
+          <div class="flex-row">
+            <div class="seg" id="prac-lab-seg">
+              <button type="button" class="active" data-lmode="coupled">Coupled Matrix + Full</button>
+              <button type="button" data-lmode="raw">Scorecard Grid Only</button>
+              <button type="button" data-lmode="flow">Flow / Play Box</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FLOW / PLAY-BOX STAGE (SHOWN ONLY IN flow LAB MODE) -->
+      <div class="rail flow-stage" id="prac-flow-stage" style="display:none;"></div>
+
+      <!-- PRIMARY 5-KPI HERO STRIP WITH +/- GOAL DELTAS -->
+      <div class="kpi-strip" id="prac-kpi-strip"></div>
+
+      <!-- CHALLENGE ARENA PANEL (SHOWN IN CHALLENGE SUB-MODE) -->
+      <div class="rail" id="prac-challenge-panel" style="display:none;"></div>
+
+      <!-- SHORT GAME (<=100y), LIVE WEDGE MATRIX & PUTTING GATE PANEL -->
+      <div class="rail" id="prac-shortgame-panel" style="display:none;"></div>
+
+      <!-- 4 BROADCAST TELEMETRY BOXES -->
+      <div class="grid-4-live" id="prac-live-grid">
+        <!-- BOX 1: SHOT SHAPE & TRAJECTORY -->
+        <article class="card" id="box-shape">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="kicker">SHOT SHAPE &amp; BALL FLIGHT</span>
+              <h3 id="shape-name">—</h3>
+            </div>
+            <div class="flex-row">
+              <span id="shape-sg-pill" class="tag hidden">SG —</span>
+              <span id="shape-quiet-badge" class="tag tag-purple hidden">Quiet</span>
+              <span id="shape-height-tag" class="tag">—</span>
+              <button type="button" class="q-btn" id="shape-why-trigger" aria-label="Shot shape details">?</button>
+            </div>
+          </div>
+          <div class="shape-body">
+            <div id="shape-icon-wrap" class="shape-icon-wrap"></div>
+            <div class="shape-stats">
+              <div>
+                <span class="mini-label">CARRY / TOTAL</span>
+                <div id="stat-carry" class="hero-num">—</div>
+                <div id="stat-total" class="muted mono" style="font-size:10.5px;">Total — yds</div>
+              </div>
+              <div class="mini-stat-row">
+                <div><span class="mini-label">CURVE</span><span id="stat-curve" class="mini-val">—</span></div>
+                <div><span class="mini-label">OFFLINE</span><span id="stat-offline" class="mini-val">—</span></div>
+                <div><span class="mini-label">APEX</span><span id="stat-apex" class="mini-val">—</span></div>
+              </div>
+              <div id="shape-desc" class="muted" style="font-size:11px;">Hit a ball or press Test Shot.</div>
+            </div>
+          </div>
+          <div id="side-traj-wrap" class="side-traj-wrap"></div>
+        </article>
+
+        <!-- BOX 2: CLUB AUTO-DETECTOR -->
+        <article class="card" id="box-club">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="kicker">CLUB AUTO-DETECTOR</span>
+              <div class="flex-row">
+                <h3 id="club-pred-name">—</h3>
+                <span id="club-conf-badge" class="badge badge-cyan">—%</span>
+              </div>
+            </div>
+            <div class="flex-row">
+              <span id="club-source-tag" class="tag tag-cyan">AUTO</span>
+              <button type="button" class="q-btn" id="club-why-trigger" aria-label="Club math">?</button>
+            </div>
+          </div>
+          <div id="club-top3"></div>
+          <div class="sub-well">
+            <div class="flex-row" style="justify-content:space-between;">
+              <div class="flex-row">
+                <button type="button" class="btn btn-xs btn-green" id="btn-confirm-pred">✓ Confirm</button>
+                <button type="button" class="btn btn-xs" id="btn-sync-gspro">⇄ GSPro</button>
+              </div>
+              <label style="font-size:10.5px;color:var(--text-dim);display:inline-flex;align-items:center;gap:4px;">
+                <input type="checkbox" id="chk-autoswitch" /> Auto-Switch
+              </label>
+            </div>
+            <div id="club-picker-grid" class="club-picker-grid"></div>
+          </div>
+          <div class="grid-4" style="gap:6px;font-size:11px;">
+            <div class="sub-well" style="padding:5px 7px;"><span class="kicker">Exact</span><strong id="cal-exact" class="mono">—</strong></div>
+            <div class="sub-well" style="padding:5px 7px;"><span class="kicker">±1 Club</span><strong id="cal-within1" class="mono">—</strong></div>
+            <div class="sub-well" style="padding:5px 7px;"><span class="kicker">≥85%</span><strong id="cal-highconf" class="mono">—</strong></div>
+            <div class="sub-well" style="padding:5px 7px;"><span class="kicker">Conf</span><strong id="cal-count" class="mono">0</strong></div>
+          </div>
+          <div class="cal-progress-wrap">
+            <div id="cal-progress-fill" class="cal-progress-fill" style="width:0%"></div>
+            <span class="cal-goal-line" style="left:90%"></span>
+          </div>
+        </article>
+
+        <!-- BOX 3: RELEASE & DELIVERY COACH -->
+        <article class="card" id="box-delivery">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="kicker">RELEASE &amp; DELIVERY COACH</span>
+              <h3 id="delivery-name">—</h3>
+            </div>
+            <div class="flex-row">
+              <span id="delivery-conf" class="tag">—</span>
+              <button type="button" class="q-btn" id="delivery-why-trigger" aria-label="Delivery evidence">?</button>
+            </div>
+          </div>
+          <div class="delivery-body">
+            <div id="dplane-wrap" class="dplane-wrap"></div>
+            <div style="flex:1;min-width:0;">
+              <p id="delivery-tagline" class="muted" style="margin:0;font-size:11px;">—</p>
+              <div class="loft-pills">
+                <div class="loft-pill"><span class="lp-lbl">Dyn Loft</span><span id="val-dynloft" class="lp-val">—</span></div>
+                <div class="loft-pill"><span class="lp-lbl">Shaft Lean</span><span id="val-shaftlean" class="lp-val">—</span></div>
+                <div class="loft-pill"><span class="lp-lbl">Spin Loft</span><span id="val-spinloft" class="lp-val">—</span></div>
+              </div>
+            </div>
+          </div>
+          <div id="delivery-cues" class="sub-well" style="font-size:11px;"></div>
+        </article>
+
+        <!-- BOX 4: PHOTOREALISTIC FACE STRIKE & POTENTIAL -->
+        <article class="card" id="box-strike">
+          <div class="card-head">
+            <div class="card-title-wrap">
+              <span class="kicker">CLUBFACE STRIKE &amp; POTENTIAL</span>
+              <h3 id="strike-label">—</h3>
+            </div>
+            <div class="flex-row">
+              <span id="strike-conf" class="tag">—</span>
+              <button type="button" class="q-btn" id="strike-why-trigger" aria-label="Strike rationale">?</button>
+            </div>
+          </div>
+          <div class="strike-body">
+            <div id="clubface-wrap" class="clubface-wrap"></div>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;font-size:11px;">
+              <div class="sub-well" style="padding:5px 8px;display:flex;justify-content:space-between;"><span class="dim">Actual Carry</span><strong id="pot-actual" class="mono">—</strong></div>
+              <div class="sub-well" style="padding:5px 8px;display:flex;justify-content:space-between;border-color:var(--cyan-bd);"><span class="dim">Center Strike</span><strong id="pot-center" class="mono">—</strong></div>
+              <div class="sub-well" style="padding:5px 8px;display:flex;justify-content:space-between;"><span class="dim">Max @ Speed</span><strong id="pot-max" class="mono">—</strong></div>
+              <div class="sub-well" style="padding:5px 8px;display:flex;justify-content:space-between;"><span class="dim">+5 mph Ceiling</span><strong id="pot-speed" class="mono" style="color:var(--cyan);">—</strong></div>
+            </div>
+          </div>
+          <div id="pot-reasons" class="sub-well" style="font-size:11px;"></div>
+        </article>
+      </div>
+
+      <!-- COUPLED LAB TELEMETRY MATRIX -->
+      <div class="rail" id="prac-coupled-rail">
+        <div class="head-row">
+          <div>
+            <span class="kicker">Abstracted Diagnostic Signal Pairing</span>
+            <h3>Coupled Lab Matrix</h3>
+          </div>
+          <span class="badge badge-cyan" id="prac-mat-badge">Mat: Fiberbuilt</span>
+        </div>
+        <div id="prac-coupled-wrap"></div>
+      </div>
+
+      <!-- 15-METRIC PRIORITY R/Y/G GRID -->
+      <div class="rail" id="prac-scorecard-rail">
+        <div class="head-row">
+          <div class="flex-row">
+            <span class="kicker" style="margin:0;">PRIORITY METRICS &amp; TARGET DELTAS</span>
+            <span id="scorecard-tier-label" class="badge badge-cyan">Low HCP</span>
+            <span id="session-summary-chip" class="badge hidden">Session</span>
+          </div>
+          <div class="flex-row">
+            <span id="sum-green" class="badge badge-green">0 Green</span>
+            <span id="sum-yellow" class="badge badge-yellow">0 Yellow</span>
+            <span id="sum-red" class="badge badge-red">0 Red</span>
+            <span class="muted" style="font-size:10px;font-weight:800;">SCORE</span>
+            <strong id="overall-score-num" class="mono" style="font-size:20px;color:#fff;">—</strong>
+          </div>
+        </div>
+        <div id="data-quality-note" class="sub-well hidden" style="margin-bottom:8px;border-color:var(--yellow-bd);"></div>
+        <div id="metrics-grid" class="metrics-grid"></div>
+      </div>
+
+      <!-- ROOT-CAUSE FAULT COACH (REASONS -> FEELS TO TRY -> DRILLS HUB) -->
+      <div class="rail" id="prac-fault-coach"></div>
+
+      <!-- SHOT VIDEO INSPECTOR (renderer/shotVideo.js) -->
+      <div class="rail" id="shot-video-inspector"></div>
+
+      <!-- SESSION SHOT TAPE -->
+      <div class="rail">
+        <div class="head-row" style="margin-bottom:8px;">
+          <span class="kicker" style="margin:0;">SESSION SHOT TAPE · CLICK TO RE-INSPECT</span>
+          <div class="flex-row">
+            <span id="csv-watch-indicator" class="tag hidden">Watching CSV</span>
+            <button type="button" class="btn btn-xs" id="btn-clear-session">Clear Tape</button>
+          </div>
+        </div>
+        <div id="history-tape" class="history-tape"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 03 REVIEW ==================== -->
+    <section class="mode-panel" id="mode-review">
+      <div class="rail">
+        <div class="head-row">
+          <div>
+            <span class="kicker">SQLite Historical Analytics &amp; Kinovea Video Studio</span>
+            <h2>Performance Review</h2>
+          </div>
+          <div class="flex-row">
+            <select id="rev-club-filter" aria-label="Review club filter"></select>
+            <select id="rev-mode-filter" aria-label="Review mode filter">
+              <option value="real">Real Balls</option>
+              <option value="almost">Kids Asleep</option>
+              <option value="all">All Modes</option>
+            </select>
+            <div class="seg" id="rev-days-seg">
+              <button type="button" data-days="7">7d</button>
+              <button type="button" data-days="30" class="active">30d</button>
+              <button type="button" data-days="90">90d</button>
+              <button type="button" data-days="0">All</button>
+            </div>
+            <button type="button" class="btn btn-sm" id="rev-btn-sync">↻ Sync History</button>
+            <button type="button" class="btn btn-sm btn-cyan" id="rev-export-md">⬇ Debrief (.md)</button>
+          </div>
+        </div>
+
+        <div class="grid-4" id="rev-exec-kpis"></div>
+
+        <div class="seg mt-12" id="rev-sub-seg" role="tablist">
+          <button type="button" class="active" data-sub="dna" role="tab" aria-selected="true">Swing DNA &amp; Fault Cost</button>
+          <button type="button" data-sub="decade" role="tab" aria-selected="false">DECADE 2D Dispersion</button>
+          <button type="button" data-sub="video" role="tab" aria-selected="false">Video Compare &amp; Go-To</button>
+          <button type="button" data-sub="trends" role="tab" aria-selected="false">Trends &amp; SG Profile</button>
+          <button type="button" data-sub="highlights" role="tab" aria-selected="false">★ Highlights</button>
+        </div>
+      </div>
+
+      <!-- 3A: SWING DNA + DELIVERY FAULTS BY COST -->
+      <div id="rev-view-dna">
+        <div class="grid-dna">
+          <div class="rail">
+            <div class="head-row">
+              <div>
+                <span class="kicker">SQLite Club Speed vs. Strokes Gained</span>
+                <h3>Cruise Speed Frontier</h3>
+              </div>
+              <span class="badge badge-green" id="rev-cruise-pill">—</span>
+            </div>
+            <div id="rev-cruise-svg"></div>
+          </div>
+
+          <div class="rail">
+            <div class="head-row">
+              <div>
+                <span class="kicker">Statistical Variance vs Scoring Impact</span>
+                <h3>Causal Root-Cause Attribution</h3>
+              </div>
+              <span class="badge" id="rev-miss-pill">—</span>
+            </div>
+            <div id="rev-attr-bars"></div>
+          </div>
+        </div>
+
+        <div class="grid-dna mt-12">
+          <!-- DELIVERY FAULTS BY COST -->
+          <div class="rail">
+            <div class="head-row">
+              <div>
+                <span class="kicker">ROOT-CAUSE STROKE-LEAK RANKING</span>
+                <h3>Delivery Faults by Cost</h3>
+              </div>
+              <div class="flex-row">
+                <div class="seg" id="rev-leaks-filter-seg">
+                  <button type="button" class="active" data-lf="all">All Patterns</button>
+                  <button type="button" data-lf="faults">Faults Only</button>
+                </div>
+                <span class="badge">Sorted by Total SG Impact</span>
+              </div>
+            </div>
+            <div id="rev-fault-leaks"></div>
+          </div>
+
+          <!-- A/B ACTIVE FEEL VERDICTS -->
+          <div class="rail">
+            <div class="head-row">
+              <div>
+                <span class="kicker">A/B ACTIVE FEEL VERDICTS</span>
+                <h3>Which Swing Feel Wins?</h3>
+              </div>
+              <span class="badge badge-green">Data-Backed</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Active Feel</th>
+                    <th class="num">N</th>
+                    <th class="num">Score</th>
+                    <th class="num">Avg SG</th>
+                    <th class="num">Smash</th>
+                    <th class="num">Carry</th>
+                    <th class="num">80% W</th>
+                    <th class="num">Fault %</th>
+                  </tr>
+                </thead>
+                <tbody id="rev-feels-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3B: DECADE 2D DISPERSION -->
+      <div id="rev-view-decade" style="display:none;">
+        <div class="rail">
+          <div class="head-row">
+            <div>
+              <span class="kicker">2D Covariance Cone &amp; Target Line Optimizer</span>
+              <h3 id="pat-disp-title">Shot Dispersion Cone</h3>
+            </div>
+            <span id="pat-disp-n" class="badge badge-cyan">0 shots</span>
+          </div>
+          <div class="disp-layout">
+            <div id="pat-dispersion-svg" class="disp-svg-wrap"></div>
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div class="grid-2" id="pat-summary-stats"></div>
+              <div class="sub-well" style="border-color:var(--cyan-bd);">
+                <span class="kicker" style="color:var(--cyan);">DECADE Aim Recommendation</span>
+                <p id="pat-decade-advice" style="margin:4px 0 0;">Loading pattern metrics…</p>
+              </div>
+              <div class="sub-well" id="pat-strike-dist"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3C: REAL KINOVEA VIDEO COMPARE & MY-GO-TO -->
+      <div id="rev-view-video" style="display:none;">
+        <div class="rail" style="margin-bottom:12px;">
+          <div class="head-row" style="margin-bottom:0;">
+            <div class="flex-row">
+              <span class="kicker" style="margin:0;">SYNCED KINOVEA VIDEO &amp; PERSONAL BEST</span>
+              <select id="vid-club" aria-label="Video club filter"></select>
+              <select id="vid-tag-filter" aria-label="Video tag filter">
+                <option value="all">All Clips</option>
+                <option value="shortgame">≤100y Short Game</option>
+                <option value="crisp_nipper">Crisp Nipper</option>
+                <option value="mat_fat">Mat-Fat Bounce</option>
+                <option value="flow_high">High Flow (4–5/5)</option>
+              </select>
+              <button type="button" class="btn btn-xs btn-amber" id="btn-vid-nipper-vs-fat">⚡ Nipper vs Mat-Fat</button>
+              <button type="button" class="btn btn-xs" id="btn-vid-refresh">↻ Refresh Clips</button>
+            </div>
+            <div class="flex-row">
+              <button type="button" class="btn btn-sm btn-primary" id="btn-vid-play">▶ Play Synced</button>
+              <div class="seg" id="vid-speed-seg">
+                <button type="button" class="speed-btn" data-speed="0.25">0.25×</button>
+                <button type="button" class="speed-btn active" data-speed="0.5">0.5×</button>
+                <button type="button" class="speed-btn" data-speed="1">1×</button>
+              </div>
+              <button type="button" class="btn btn-xs" id="btn-vid-prev-frame">◀ -1f</button>
+              <button type="button" class="btn btn-xs" id="btn-vid-next-frame">+1f ▶</button>
+              <span id="vid-time-readout" class="mono muted">0.00s</span>
+              <button type="button" class="btn btn-sm btn-green" id="btn-promote-goto" disabled>★ Promote to My-Go-To</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="vid-demo-banner" class="rail hidden" style="margin-bottom:12px;border-color:var(--yellow-bd);background:rgba(245,158,11,0.08);">
+          <div class="head-row" style="margin-bottom:0;">
+            <div class="flex-row" style="gap:8px;">
+              <span class="badge badge-yellow">DEMO WEDGE CLIPS</span>
+              <span style="font-size:12px;color:#fde68a;">Previewing 4 synthetic Launch Pro wedge swings — try Contact Tag filters &amp; Crisp Nipper vs Mat-Fat compare.</span>
+            </div>
+            <button type="button" class="btn btn-xs" id="btn-vid-exit-demo">✕ Exit Demo → Real Clips</button>
+          </div>
+        </div>
+
+        <div id="vid-empty-state" class="rail hidden">
+          <h3>No Kinovea Swing Clips Linked Yet</h3>
+          <p class="muted">When SimWatch runs alongside Kinovea dual-camera capture, shots automatically link <code>_DTL.mp4</code> and <code>_FO.mp4</code> inside <code>Swings/Sessions/YYYY-MM-DD/</code>.</p>
+          <div class="flex-row" style="gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-cyan" id="btn-vid-sync-empty">↻ Sync SimWatch History</button>
+            <button type="button" class="btn btn-sm btn-emerald" id="btn-vid-demo-preview">🎬 Preview Demo Wedge Clips</button>
+          </div>
+        </div>
+
+        <div id="vid-zero-match" class="rail hidden" style="margin-bottom:12px;">
+          <div class="head-row" style="margin-bottom:4px;">
+            <div>
+              <span class="kicker">ACTIVE FILTER HAS 0 CLIPS</span>
+              <h3>No Clips Match Filter</h3>
+            </div>
+            <button type="button" class="btn btn-sm btn-cyan" id="btn-vid-reset-filters">↺ Reset Club &amp; Tag Filters</button>
+          </div>
+          <p class="muted" style="margin:0;">Clear the active club or tag filter to view your synced clips again.</p>
+        </div>
+
+        <div id="vid-workspace" class="video-workspace">
+          <div class="rail">
+            <div class="head-row">
+              <span class="kicker" style="margin:0;">RECENT VIDEO SHOTS</span>
+              <span id="vid-list-count" class="badge badge-cyan">0</span>
+            </div>
+            <div id="vid-clips-list" class="vid-clips-list"></div>
+          </div>
+
+          <div>
+            <div class="video-dual-grid">
+              <div class="rail">
+                <span class="kicker">CURRENT SHOT — DTL</span>
+                <div id="vid-dtl-title" style="font-weight:800;margin-bottom:6px;">—</div>
+                <div class="video-frame">
+                  <video id="vid-player-dtl" controls playsinline preload="metadata"></video>
+                  <div id="vid-dtl-missing" class="video-missing hidden">No DTL clip linked.</div>
+                </div>
+              </div>
+              <div class="rail">
+                <span class="kicker">CURRENT SHOT — FACE ON</span>
+                <div id="vid-fo-title" style="font-weight:800;margin-bottom:6px;">—</div>
+                <div class="video-frame">
+                  <video id="vid-player-fo" controls playsinline preload="metadata"></video>
+                  <div id="vid-fo-missing" class="video-missing hidden">No FO clip linked.</div>
+                </div>
+              </div>
+            </div>
+
+            <div id="vid-tag-bar" class="sub-well" style="display:none;margin-bottom:12px;"></div>
+
+            <div class="rail">
+              <div class="head-row">
+                <div>
+                  <span class="kicker">COMPARE VS PERSONAL BEST BENCHMARK</span>
+                  <h3 id="vid-best-headline">Personal Best Comparison</h3>
+                </div>
+                <label style="font-size:11px;display:inline-flex;align-items:center;gap:5px;">
+                  <input type="checkbox" id="chk-sync-best" checked /> Sync Best Video
+                </label>
+              </div>
+              <div class="grid-2">
+                <div>
+                  <div class="video-frame" style="min-height:180px;">
+                    <video id="vid-player-best" controls playsinline preload="metadata"></video>
+                    <div id="vid-best-missing" class="video-missing hidden">No Personal Best clip available yet.</div>
+                  </div>
+                  <div id="vid-best-meta" class="muted mono mt-8" style="font-size:11px;">—</div>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Metric</th><th class="num">Current</th><th class="num" id="vid-compare-col-hdr">Best</th><th class="num">Delta</th></tr></thead>
+                    <tbody id="vid-delta-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3D: TRENDS, DIVERGING SG & FATIGUE -->
+      <div id="rev-view-trends" style="display:none;">
+        <div class="rail">
+          <div class="head-row">
+            <div>
+              <span class="kicker">Smooth Cubic-Spline Longitudinal Progression</span>
+              <h3>Multi-Session Trendline</h3>
+            </div>
+            <div class="seg" id="rev-trend-seg">
+              <button type="button" class="active" data-metric="avgScore">Score</button>
+              <button type="button" data-metric="avgSmash">Smash</button>
+              <button type="button" data-metric="avgSg">SG</button>
+              <button type="button" data-metric="avgCarry">Carry</button>
+              <button type="button" data-metric="faultPct">Fault %</button>
+            </div>
+          </div>
+          <div id="rev-trend-svg"></div>
+        </div>
+
+        <div class="grid-2 mt-12">
+          <div class="rail">
+            <div class="head-row">
+              <div><span class="kicker">Strokes Gained Profile</span><h3>OTT vs Approach vs Wedges</h3></div>
+              <span class="badge badge-cyan">SQLite Aggregate</span>
+            </div>
+            <div id="rev-sg-cat-svg"></div>
+          </div>
+          <div class="rail">
+            <div class="head-row">
+              <div><span class="kicker">Within-Session Stamina</span><h3>Warmup &amp; Fatigue Curve</h3></div>
+              <span class="badge" id="rev-fat-badge">—</span>
+            </div>
+            <div id="pat-fatigue-bars"></div>
+          </div>
+        </div>
+
+        <div class="rail mt-12">
+          <div class="head-row">
+            <div><span class="kicker">Pre-Session Priming vs Score &amp; SG</span><h3>Flow &amp; Warmup Correlation</h3></div>
+            <button type="button" class="btn btn-xs btn-cyan" id="rev-btn-log-flow">🧠 Log Flow State</button>
+          </div>
+          <div id="rev-flow-corr"></div>
+        </div>
+      </div>
+
+      <!-- 3E: HIGHLIGHTS -->
+      <div id="rev-view-highlights" style="display:none;">
+        <div class="rail">
+          <div class="head-row">
+            <div><span class="kicker">Standout Strikes &amp; Promoted My-Go-To Swings</span><h3>Session Highlights</h3></div>
+            <span class="badge badge-green" id="rev-hl-count">—</span>
+          </div>
+          <div class="grid-3" id="rev-highlights-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 04 MY BAG ==================== -->
+    <section class="mode-panel" id="mode-bag">
+      <div class="head-row" style="margin-bottom:0;">
+        <div>
+          <span class="kicker">SQLite 14-Club Gapping · Filter, Sort, Trim Outliers &amp; Delete Shots Live</span>
+          <h2 style="margin:0;">My Bag &amp; Shot Data Manager</h2>
+        </div>
+        <div class="flex-row">
+          <div class="seg" id="bag-view-seg">
+            <button type="button" class="active" data-bview="table">13-Col Gapping &amp; Shot Manager</button>
+            <button type="button" data-bview="warp">Conditions Warp Bars</button>
+          </div>
+          <span class="badge badge-cyan" id="bag-summary-pill">0 / 14 clubs</span>
+          <button type="button" class="btn btn-sm btn-green" id="bag-cal-btn">Calibration</button>
+        </div>
+      </div>
+
+      <!-- SORT / FILTER / TRIM / RESTORE TOOLBAR -->
+      <div class="rail" id="bag-filters-bar">
+        <div class="head-row" style="margin-bottom:0;">
+          <div class="flex-row">
+            <label class="muted">Window:
+              <select id="bag-days" aria-label="Bag days window">
+                <option value="7">Last 7 Days</option>
+                <option value="30">Last 30 Days</option>
+                <option value="90" selected>Last 90 Days</option>
+                <option value="180">Last 180 Days</option>
+                <option value="0">All Time</option>
+              </select>
+            </label>
+            <label class="muted">Mode:
+              <select id="bag-mode-filter" aria-label="Bag mode filter">
+                <option value="real">Real Balls</option>
+                <option value="almost">Kids Asleep</option>
+                <option value="all">All Modes</option>
+              </select>
+            </label>
+            <label class="muted">Quality:
+              <select id="bag-qual-filter" aria-label="Bag quality filter">
+                <option value="all">All Shots</option>
+                <option value="full">Full Club Read Only</option>
+                <option value="center">Center Strikes Only</option>
+              </select>
+            </label>
+            <label class="muted">Category:
+              <select id="bag-cat-filter" aria-label="Bag category filter">
+                <option value="all">All 14 Clubs</option>
+                <option value="woods">Woods</option>
+                <option value="hybrids">Hybrids</option>
+                <option value="irons">Irons</option>
+                <option value="wedges">Wedges</option>
+              </select>
+            </label>
+          </div>
+          <div class="flex-row">
+            <button type="button" class="btn btn-sm" id="bag-trim-btn">✂ Trim Outliers (±2σ): OFF</button>
+            <button type="button" class="btn btn-sm btn-amber" id="bag-restore-btn">↺ Restore Deleted (<span id="bag-del-count">0</span>)</button>
+            <button type="button" class="btn btn-sm" id="bag-refresh-btn">↻ Refresh</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONDITIONS WARP PANEL -->
+      <div class="rail" id="bag-warp-view" style="display:none;">
+        <div class="head-row">
+          <div><span class="kicker">Aerodynamic What-If Modifiers (Visual Adjustment)</span><h3>Course Conditions Warp</h3></div>
+          <button type="button" class="btn btn-xs" id="bag-warp-reset">Reset Sea Level</button>
+        </div>
+        <div class="grid-4">
+          <label class="sub-well">Wind Head/Tail (<strong id="bag-wind-lbl" class="mono">0 mph</strong>)<input type="range" id="bag-wind" min="-20" max="20" step="2" value="0" style="width:100%;" /></label>
+          <label class="sub-well">Temperature (<strong id="bag-temp-lbl" class="mono">70°F</strong>)<input type="range" id="bag-temp" min="40" max="100" step="5" value="70" style="width:100%;" /></label>
+          <label class="sub-well">Altitude (<strong id="bag-alt-lbl" class="mono">0 ft</strong>)<input type="range" id="bag-alt" min="0" max="7000" step="500" value="0" style="width:100%;" /></label>
+          <label class="sub-well">Lie<select id="bag-lie" style="width:100%;margin-top:4px;"><option value="fairway">Fairway (100%)</option><option value="rough">Light Rough (94%)</option><option value="flyer">Flyer (+6%)</option></select></label>
+        </div>
+      </div>
+
+      <!-- SORTABLE 13-COLUMN GAPPING TABLE -->
+      <div class="rail">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead id="bag-thead"></thead>
+            <tbody id="bag-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- PER-CLUB SQLITE SHOT MANAGER (DELETE BAD READS LIVE) -->
+      <div class="rail" id="bag-shot-manager-rail">
+        <div class="head-row">
+          <div>
+            <span class="kicker">PER-CLUB SQLITE SHOT MANAGER · CLICK CLUB ROW ABOVE TO INSPECT</span>
+            <h3 id="bag-mgr-title">Recorded Shots</h3>
+          </div>
+          <select id="bag-mgr-club" aria-label="Shot manager club filter"></select>
+        </div>
+        <div class="table-wrap" style="max-height:320px;overflow-y:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date / Time</th>
+                <th>Club</th>
+                <th class="num">Carry</th>
+                <th class="num">Offline</th>
+                <th class="num">Smash</th>
+                <th class="num">Spin</th>
+                <th>Shape / Delivery</th>
+                <th class="num">SG</th>
+                <th class="num">Action</th>
+              </tr>
+            </thead>
+            <tbody id="bag-shots-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- WEDGE CLOCK MATRIX -->
+      <div class="rail">
+        <div class="head-row">
+          <div><span class="kicker">7:30 / 9:00 / 10:30 / Full Clock Matrix · Live Launch Pro Calibrated &amp; Editable</span><h3>Wedge Yardage Card</h3></div>
+          <div class="flex-row">
+            <button type="button" class="btn btn-xs btn-emerald" id="bag-calibrate-wedges">📐 Live Calibrate →</button>
+            <button type="button" class="btn btn-xs" id="bag-reset-wedges">↺ Defaults</button>
+            <button type="button" class="btn btn-sm btn-cyan" id="bag-open-wedge-print">🖨 Print Pocket Card</button>
+          </div>
+        </div>
+        <div class="table-wrap" id="bag-wedge-matrix"></div>
+        <div id="bag-wedge-gap-analyzer" class="mt-12"></div>
+      </div>
+    </section>
+
+    <!-- 05 GAME LAB: LINKS ARCADE + UNREAL 5.8/5.9 MCP BRIDGE + GSPRO COURSE PREP -->
+    <section id="mode-gamelab" class="mode-panel" aria-label="Game Lab mode">
+      <div class="rail" style="padding:10px 14px;">
+        <div class="head-row" style="margin-bottom:0;">
+          <div class="flex-row" style="gap:10px;flex-wrap:wrap;">
+            <div>
+              <span class="kicker" style="margin:0;">05 GAME LAB · 3 PLAYABLE SIM &amp; COURSE ENGINEERING TRACKS</span>
+            </div>
+            <div class="seg" id="gl-track-seg">
+              <button type="button" class="active" data-gl-track="links">A · ShotLab Links (3D Live)</button>
+              <button type="button" data-gl-track="unreal">B · Unreal 5.8/5.9 MCP Bridge</button>
+              <button type="button" data-gl-track="gspro">C · GSPro Course Prep</button>
+            </div>
+          </div>
+          <div class="flex-row" style="gap:6px;flex-wrap:wrap;">
+            <span class="badge badge-green" id="gl-routing-badge">Solo · Live Stats</span>
+            <span class="badge badge-cyan">Blueprint: docs/GAME_LAB_ROADMAP.md</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- TRACK A: SHOTLAB LINKS (3D THREE.JS + PERSISTENT 2.5D FALLBACK CANVAS) -->
+      <div id="gl-track-links" class="rail">
+        <div class="head-row" style="gap:8px;">
+          <div>
+            <span class="kicker">TRACK A · LIVE LAUNCH PRO 3D GOLF ARCADE (THREE.JS + RK4 PHYSICS.JS)</span>
+            <h3 id="gl-links-title">Hole #1: Sawgrass Island · Par 3 · 137y</h3>
+            <div class="dim" id="gl-links-attribution" style="font-size:10px;">Windsor GC course geometry: map data © OpenStreetMap contributors (ODbL, openstreetmap.org/copyright)</div>
+          </div>
+          <div class="flex-row" style="gap:6px;flex-wrap:wrap;" id="gl-links-controls">
+            <div class="seg" id="gl-links-view-seg" role="group" aria-label="Viewport renderer">
+              <button type="button" class="active" data-gl-view="3d">3D WebGL</button>
+              <button type="button" data-gl-view="2d">2.5D Canvas</button>
+            </div>
+            <div class="seg" id="gl-cam-seg" role="group" aria-label="3D camera mode">
+              <button type="button" class="active" data-gl-cam="tee">Tee</button>
+              <button type="button" data-gl-cam="chase">Chase</button>
+              <button type="button" data-gl-cam="pin">Pin</button>
+            </div>
+            <button type="button" class="btn btn-xs" id="gl-cam-reset" title="Reset camera [R]">Reset [R]</button>
+            <select id="gl-course-select" aria-label="Game Lab course">
+              <option value="shotlab_links">ShotLab Links (9H)</option>
+              <option value="windsor_front9">Windsor GC — Front 9</option>
+              <option value="windsor_back9">Windsor GC — Back 9</option>
+              <option value="windsor_18">Windsor GC — Full 18</option>
+            </select>
+            <select id="gl-mode-select" aria-label="Game Lab mode">
+              <option value="solo">Solo 9H</option>
+              <option value="ctp">Closest-to-Pin (10)</option>
+              <option value="scramble">Family Scramble</option>
+            </select>
+            <select id="gl-tee-select" aria-label="Handicap tee preset">
+              <option value="back">Back (100%)</option>
+              <option value="middle">Middle (85%)</option>
+              <option value="forward">Forward (65%)</option>
+              <option value="kid">Kid 4–5 (40%)</option>
+            </select>
+            <button type="button" class="btn btn-xs btn-primary" id="mg-btn-sim">🏌️ Test Shot</button>
+            <button type="button" class="btn btn-xs" id="mg-btn-sim-slice">↪ Slice</button>
+            <button type="button" class="btn btn-xs btn-crimson" id="mg-btn-sim-water">💧 Water</button>
+            <button type="button" class="btn btn-xs btn-emerald" id="gl-btn-save-round">💾 Save Round</button>
+            <button type="button" class="btn btn-xs" id="mg-btn-reset">↺ Reset Round</button>
+          </div>
+        </div>
+
+        <div class="flex-row" style="gap:5px;flex-wrap:wrap;margin-bottom:10px;" id="gl-links-holes"></div>
+
+        <div class="gl-links-grid">
+          <div class="links-canvas-wrap">
+            <canvas id="links-3d-canvas" width="640" height="360" aria-label="ShotLab Links 3D WebGL golf hole"></canvas>
+            <canvas id="links-canvas" width="640" height="360" aria-label="ShotLab Links 2.5D golf hole" style="display:none;"></canvas>
+            <div class="gl-vp-hud" id="gl-viewport-hud" aria-hidden="true"></div>
+          </div>
+          <div id="gl-links-sidebar" style="display:flex;flex-direction:column;gap:8px;">
+            <div class="sub-well" id="gl-links-hud"></div>
+            <div class="sub-well" id="gl-links-players" style="display:none;"></div>
+            <div class="sub-well" id="gl-links-aim"></div>
+            <div class="sub-well" id="gl-links-log" style="max-height:135px;overflow-y:auto;"></div>
+            <div class="sub-well" id="gl-links-leaderboard" style="max-height:140px;overflow-y:auto;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TRACK B: UNREAL 5.8 / 5.9 NATIVE MCP + SIMWATCH BRIDGE CONSOLE (STATIC FORM CONTROLS) -->
+      <div id="gl-track-unreal" class="rail" style="display:none;">
+        <div id="gl-unreal-panel">
+          <div class="head-row">
+            <div>
+              <span class="kicker">TRACK B · UNREAL ENGINE 5.8 / 5.9 NATIVE + MCP BRIDGE &amp; SIMWATCH SSE</span>
+              <h3>SimWatch Bridge &amp; UE5 Live Link Inspector</h3>
+            </div>
+            <div class="flex-row" style="gap:6px;">
+              <button type="button" class="btn btn-xs btn-cyan" id="gl-ue-ping">↻ Ping :8765 /api/status</button>
+              <button type="button" class="btn btn-xs" id="gl-ue-copy-cfg">📋 Copy MCP Bridge Config</button>
+            </div>
+          </div>
+
+          <div class="grid-4" id="gl-ue-status-grid" style="gap:8px;margin-bottom:10px;"></div>
+
+          <div class="sub-well" id="gl-ue-plugin-note" style="margin-bottom:12px;font-size:11px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;">
+            <span><strong>Plugin:</strong> <code>unreal/ShotLabSimWatch/</code> (RK4 &lt;1cm + SSE <code>Deinitialize</code> cleanup) · <strong>Editor MCP:</strong> <code>unreal/mcp_course_gen/</code></span>
+            <span class="dim">No companion bridge? Any connector can push shots to <code>POST http://127.0.0.1:8766/api/ingest/shot</code> (see <code>shotlab/docs/SHOT_INGEST.md</code>).</span>
+          </div>
+
+          <div class="gl-tracks-grid">
+            <div class="sub-well">
+              <span class="kicker">INJECT SYNTHETIC LAUNCH PRO SHOT → SIMWATCH SSE (NO ORIGIN PROXY)</span>
+              <p class="muted" style="font-size:11.5px;margin:4px 0 8px;">Proxies <code>POST /api/simulate-shot</code> via Electron Main Node HTTP without <code>Origin</code> header so SimWatch broadcasts a live SSE <code>event: shot</code> to UE5 &amp; ShotLab.</p>
+              <div class="flex-row" style="gap:8px;flex-wrap:wrap;">
+                <select id="gl-ue-shot-club" aria-label="Bridge test club">
+                  <option value="DR">DR · Driver</option>
+                  <option value="7I" selected>7I · 7 Iron</option>
+                  <option value="PW">PW · Pitching Wedge</option>
+                  <option value="SW">SW · Sand Wedge</option>
+                  <option value="PT">PT · Putter</option>
+                </select>
+                <input type="number" id="gl-ue-shot-speed" min="2" max="220" placeholder="Speed mph (optional)" style="width:155px;" aria-label="Optional ball speed mph" />
+                <button type="button" class="btn btn-sm btn-primary" id="gl-ue-send-shot">⚡ Send /api/simulate-shot</button>
+              </div>
+              <div id="gl-ue-send-result" class="dim mono mt-8" style="font-size:11px;">Ready.</div>
+              <div class="gl-ue-ready-box">
+                <div class="flex-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
+                  <span class="badge badge-green">RK4 Parity &lt; 0.001 cm</span>
+                  <span class="badge badge-cyan">UE 5.8/5.9 · Borderless PiP INI</span>
+                </div>
+                <div class="gl-ue-cmd-chip mono">curl -X POST -H "Content-Type: application/json" -d @shot.json http://127.0.0.1:8766/api/ingest/shot</div>
+                <div class="gl-ue-cmd-chip mono">python unreal/mcp_course_gen/geojson_to_ue_manifest.py unreal/mcp_course_gen/sample_neighborhood_hole.geojson</div>
+              </div>
+            </div>
+
+            <div class="sub-well">
+              <span class="kicker" id="gl-ue-frame-kicker">LIVE UE5 TELEMETRY FRAME</span>
+              <pre class="mono" id="gl-ue-telemetry-pre" style="margin:6px 0 0;font-size:10.5px;color:#93c5fd;white-space:pre-wrap;overflow-x:auto;"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TRACK C: GSPRO COURSE BUILDER + DRILLS HUB COURSE PREP (STATIC FILTER TOOLBAR) -->
+      <div id="gl-track-gspro" class="rail" style="display:none;">
+        <div id="gl-gspro-panel">
+          <div class="head-row">
+            <div>
+              <span class="kicker">TRACK C · GSPRO OPCD COURSE BUILDER &amp; DRILLS HUB PREP</span>
+              <h3 id="gl-gs-headline">GSPro Course Prep</h3>
+            </div>
+            <div class="flex-row" style="gap:6px;flex-wrap:wrap;">
+              <select id="gl-gs-cat" aria-label="Course category filter"></select>
+              <input type="search" id="gl-gs-search" placeholder="Search course, designer, OPCD..." style="width:210px;" aria-label="Search GSPro courses" />
+            </div>
+          </div>
+
+          <div class="gl-tracks-grid">
+            <div>
+              <div class="sub-well">
+                <div class="head-row" style="margin-bottom:6px;">
+                  <span class="kicker" id="gl-gs-course-count" style="margin:0;">DRILLS HUB COURSE LIBRARY</span>
+                  <span class="badge badge-cyan" id="gl-gs-opcd-badge">OPCD Builds</span>
+                </div>
+                <div class="gl-course-list" id="gl-gs-course-list"></div>
+              </div>
+
+              <div class="sub-well mt-8">
+                <div class="head-row" style="margin-bottom:4px;">
+                  <span class="kicker" style="margin:0;">OPCD COURSE BUILD STAGE CHECKLIST</span>
+                  <span class="badge badge-green" id="gl-gs-opcd-progress">0 / 5 Done</span>
+                </div>
+                <div class="gl-opcd-bar"><div class="gl-opcd-bar-fill" id="gl-gs-opcd-bar" style="width:0%;"></div></div>
+                <div class="gl-stage-list mt-8" id="gl-gs-stages"></div>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <div class="sub-well" id="gl-gs-detail" style="border-color:var(--cyan-bd);"></div>
+              <div class="sub-well">
+                <span class="kicker">YOUR WEDGE MATRIX GAMEPLAN ON THIS COURSE (40–108Y)</span>
+                <div class="gl-hole-grid mt-8" id="gl-gs-prep"></div>
+              </div>
+              <div class="sub-well" id="gl-gs-draft-card">
+                <div class="head-row" style="margin-bottom:6px;">
+                  <span class="kicker" style="margin:0;">COURSE DRAFT → VALIDATED DRILLS HUB SNIPPET</span>
+                  <div class="flex-row" style="gap:6px;">
+                    <button type="button" class="btn btn-xs" id="gl-gs-preset-windsor">🍷 Load Windsor GC</button>
+                    <button type="button" class="btn btn-xs btn-cyan" id="gl-gs-copy-snippet">📋 Copy Validated JS</button>
+                  </div>
+                </div>
+                <div class="grid-2" style="gap:6px;">
+                  <input type="text" id="gl-gs-draft-name" value="Local Park Course" placeholder="Course name" aria-label="Draft course name" />
+                  <input type="text" id="gl-gs-draft-loc" value="Your Town, ST" placeholder="City, State" aria-label="Draft course location" />
+                </div>
+                <div class="grid-2 mt-8" style="gap:6px;">
+                  <input type="text" id="gl-gs-draft-designer" value="ShotLab-OPCD" placeholder="Designer (include OPCD)" aria-label="Draft course designer" />
+                  <select id="gl-gs-draft-diff" aria-label="Draft difficulty">
+                    <option value="easy">Difficulty: easy</option>
+                    <option value="moderate" selected>Difficulty: moderate</option>
+                    <option value="challenging">Difficulty: challenging</option>
+                    <option value="brutal">Difficulty: brutal</option>
+                  </select>
+                </div>
+                <div class="grid-2 mt-8" style="gap:6px;">
+                  <select id="gl-gs-draft-holes" aria-label="Draft hole count">
+                    <option value="9">9 Holes</option>
+                    <option value="18" selected>18 Holes</option>
+                    <option value="27">27 Holes</option>
+                    <option value="36">36 Holes</option>
+                  </select>
+                  <input type="number" id="gl-gs-draft-par" min="27" max="180" value="72" aria-label="Draft course par" />
+                </div>
+                <div class="chk-struggle-grid mt-8" id="gl-gs-draft-cats">
+                  <label class="chk-struggle-pill"><input type="checkbox" value="drills-playground" /> drills-playground</label>
+                  <label class="chk-struggle-pill"><input type="checkbox" value="short-par3" /> short-par3</label>
+                  <label class="chk-struggle-pill"><input type="checkbox" value="kids-asleep-almost" /> kids-asleep-almost</label>
+                  <label class="chk-struggle-pill"><input type="checkbox" value="forgiving-scoring" checked /> forgiving-scoring</label>
+                  <label class="chk-struggle-pill"><input type="checkbox" value="bucket-majors" /> bucket-majors</label>
+                  <label class="chk-struggle-pill"><input type="checkbox" value="links-dunes" checked /> links-dunes</label>
+                  <label class="chk-struggle-pill"><input type="checkbox" value="mountain-desert" /> mountain-desert</label>
+                  <label class="chk-struggle-pill"><input type="checkbox" value="fantasy-group" /> fantasy-group</label>
+                </div>
+                <pre class="mono mt-8" id="gl-gs-draft-preview" style="margin-bottom:4px;font-size:10px;color:#cbd5e1;background:rgba(2,6,23,0.65);padding:7px;border-radius:6px;max-height:110px;overflow:auto;white-space:pre-wrap;"></pre>
+                <div class="dim" style="font-size:10px;">CLI check: <code>python courses/opcd_toolkit/validate_course_pack.py courses/opcd_toolkit/starter_neighborhood_pack</code></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FULLSCREEN 10-FT MAT GLANCE OVERLAY -->
+  <div id="mat-glance-overlay" class="mat-glance hidden" role="dialog" aria-modal="true" aria-label="Mat Glance View">
+    <div class="mg-header">
+      <div class="flex-row">
+        <span id="mg-club" class="mg-club-badge">—</span>
+        <span id="mg-mode" class="badge badge-green">Real Balls</span>
+        <span id="mg-feel" class="badge badge-cyan hidden"></span>
+      </div>
+      <div class="flex-row">
+        <button type="button" id="btn-mg-flow" class="btn btn-sm">🧠 Flow View: OFF</button>
+        <button type="button" id="btn-mg-close" class="btn">✕ Close Mat Glance (Esc / M)</button>
+      </div>
+    </div>
+    <div class="mg-hero">
+      <div id="mg-shape-svg"></div>
+      <div>
+        <div class="kicker">SHOT SHAPE</div>
+        <div id="mg-shape-name" class="mg-shape-name">Waiting for Shot</div>
+        <div id="mg-shape-sub" class="mg-shape-sub">Hit a ball on Launch Pro or click Test Shot</div>
+      </div>
+      <div id="mg-score-ring"></div>
+    </div>
+    <div id="mg-stats-grid" class="mg-stats-grid"></div>
+    <div id="mg-delivery-box" class="mg-delivery-box">
+      <div id="mg-del-name" class="mg-del-title">—</div>
+      <div id="mg-del-cue" class="mg-del-cue">—</div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN PROJECTOR-READY KIDS ZONE OVERLAY (Ages 4-5) -->
+  <div id="kids-zone-overlay" class="kids-overlay hidden" role="dialog" aria-modal="true" aria-label="Kids Zone Arcade"></div>
+
+  <!-- SLIDE-OVER DRILLS HUB DRAWER -->
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+  <aside class="drawer" id="drawer-drills" aria-label="Drills Hub Library">
+    <div class="drawer-head">
+      <div><span class="kicker">REPO DRILLS BRIDGE · 64 ADULT · 8 KIDS</span><h3 style="margin:0;">Drills Hub Coach</h3></div>
+      <button type="button" class="btn btn-sm" id="drawer-close">✕ Close</button>
+    </div>
+    <div class="drawer-body">
+      <div class="flex-row" style="margin-bottom:8px;">
+        <select id="drawer-section-filter" style="width:100%;" aria-label="Filter drills by section">
+          <option value="all">All Sections</option>
+        </select>
+      </div>
+      <div class="flex-row" style="margin-bottom:10px;">
+        <select id="drawer-fault-filter" style="flex:1;" aria-label="Filter drills by fault">
+          <option value="all">All Faults</option>
+          <option value="flipping_floater">Flipping / Early Release</option>
+          <option value="early_cast">Early Cast</option>
+          <option value="over_hold">Over-Hold Block</option>
+          <option value="steep_dig">Steep Dig / Mat Fat</option>
+          <option value="steep_chop">Steep Chop / Out-to-In</option>
+          <option value="pop_up">Driver Pop-Up</option>
+          <option value="low_hook_trap">Low Snap Hook</option>
+          <option value="hooded_trap">Hooded Hook / Pull Trap</option>
+          <option value="strike_toe">Toe Strike</option>
+          <option value="strike_heel">Heel Strike</option>
+          <option value="strike_fat">Heavy / Fat Strike</option>
+          <option value="strike_thin">Thin Strike</option>
+        </select>
+        <select id="drawer-mode-filter" aria-label="Filter drills by mode">
+          <option value="all">All Modes</option>
+          <option value="real">Real Balls</option>
+          <option value="almost">Kids Asleep</option>
+          <option value="sore">Gym-Sore</option>
+        </select>
+      </div>
+      <div id="drawer-detail" class="sub-well" style="margin-bottom:10px;border-color:var(--cyan-bd);"></div>
+      <div id="drawer-list"></div>
+    </div>
+  </aside>
+
+  <!-- NATIVE DIALOGS (<dialog closedby="any">) -->
+  <dialog class="studio-dlg" id="dlg-obs" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">100% Transparent Browser Sources (127.0.0.1)</span><h3>OBS Studio Overlays (11 Widgets)</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-obs">✕</button>
+    </div>
+    <div id="obs-server-warning" class="sub-well hidden" style="border-color:var(--red-bd);margin-bottom:8px;"></div>
+    <div id="obs-url-list"></div>
+  </dialog>
+
+  <dialog class="studio-dlg" id="dlg-tempo" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">3:1 &amp; 2:1 Audio Metronome · 6 Sound Sets · Rest Between Swings</span><h3>Tour Tempo &amp; Voice</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-tempo">✕</button>
+    </div>
+    <div class="grid-2">
+      <label class="sub-well">Preset<select id="select-tempo" style="width:100%;margin-top:4px;"><option value="off">Off</option><option value="24/8">24/8 Tour (3:1)</option><option value="27/9">27/9 Smooth (3:1)</option><option value="21/7">21/7 Brisk (3:1)</option><option value="18/9">18/9 Short Game (2:1)</option></select></label>
+      <label class="sub-well">Sound Set<select id="select-tempo-sound" style="width:100%;margin-top:4px;"><option value="tones">Tones (rising)</option><option value="woodblock">Woodblock</option><option value="click">Click (sharp)</option><option value="beep">Beep (classic)</option><option value="soft">Soft (late night)</option><option value="swoosh">Swoosh</option></select></label>
+      <label class="sub-well">Rest Gap<select id="select-tempo-gap" style="width:100%;margin-top:4px;"><option value="0">Non-stop</option><option value="3">3 s rest</option><option value="5">5 s rest</option><option value="8">8 s rest</option><option value="10">10 s rest</option><option value="15">15 s rest</option><option value="20">20 s rest</option><option value="30">30 s rest</option></select></label>
+      <div class="sub-well" style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
+        <button type="button" class="btn btn-cyan" id="btn-tempo-toggle">▶ Start / Stop Tempo</button>
+        <div class="muted mono" id="tmp-status-txt" style="font-size:11px;">Ready</div>
+      </div>
+    </div>
+    <div class="sub-well mt-12">
+      <div class="head-row" style="margin-bottom:6px;">
+        <div><span class="kicker">Visual Default · Optional Chime</span><h4 style="margin:0;color:#fff;">Breath &amp; Quiet-Eye Pacer</h4></div>
+        <label style="font-size:11px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="chk-breath-audio" /> Audio Chimes</label>
+      </div>
+      <div class="grid-2" style="align-items:center;">
+        <select id="select-breath-protocol" aria-label="Breath pacer protocol">
+          <option value="sigh">Physiological Sigh (Wired / Tense)</option>
+          <option value="box">Box 4-4-4-4 (Scattered)</option>
+          <option value="coherent">Coherent Calm 5-5 (Locked In)</option>
+          <option value="energize">Energize Prime (Flat / Tired)</option>
+        </select>
+        <button type="button" class="btn btn-sm btn-emerald" id="btn-dlg-breath-toggle">▶ Start Breath Pacer</button>
+      </div>
+      <div id="dlg-breath-status" class="muted mono mt-8" style="font-size:11.5px;">Ready — soften to panoramic peripheral gaze before starting.</div>
+    </div>
+  </dialog>
+
+  <dialog class="studio-dlg" id="dlg-cal" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">Empirical Bayes Welford Gaussian Priors (≥3 shots locks club)</span><h3>Bag Club Calibration Status</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-cal">✕</button>
+    </div>
+    <div id="cal-clubs-badges" class="flex-row"></div>
+    <div class="flex-row mt-12" style="justify-content:flex-end;">
+      <button type="button" class="btn btn-sm btn-danger" id="btn-reset-cal">Reset Calibration</button>
+    </div>
+  </dialog>
+
+  <dialog class="studio-dlg" id="dlg-csv" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">FSX Pro / FSX 2020 Export &amp; Live File Watcher</span><h3>FSX CSV Import</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-csv">✕</button>
+    </div>
+    <p class="muted">Import an FSX CSV session once or watch <code>LastShot.csv</code> live.</p>
+    <div class="flex-row">
+      <button type="button" class="btn btn-primary" id="btn-csv-import-once">Import FSX CSV Session</button>
+      <button type="button" class="btn btn-cyan" id="btn-csv-watch">Watch LastShot.csv Live</button>
+      <button type="button" class="btn hidden" id="btn-csv-stop">Stop Watching</button>
+    </div>
+    <p id="csv-status-msg" class="muted mono mt-8" style="font-size:11px;"></p>
+  </dialog>
+
+  <dialog class="studio-dlg" id="dlg-settings" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">Profile, Mat Type, Auto-Switch &amp; Static Lofts</span><h3>ShotLab Settings</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-settings">✕</button>
+    </div>
+    <div class="grid-2">
+      <label class="sub-well">Driver Baseline Speed (mph)<input type="number" id="set-driver-speed" min="65" max="135" step="1" style="width:100%;margin-top:4px;" /></label>
+      <label class="sub-well">Handedness<select id="set-handedness" style="width:100%;margin-top:4px;"><option value="RH">Right-Handed (RH)</option><option value="LH">Left-Handed (LH)</option></select></label>
+      <label class="sub-well" title="Pressure altitude. To match FSX Premier on Device Barometer, enter the elevation Premier shows that day (can be below 0 on a high-pressure day).">Altitude (ft)<input type="number" id="set-altitude" min="-2000" max="10000" step="10" style="width:100%;margin-top:4px;" /></label>
+      <label class="sub-well" title="Set to the same temperature as FSX Premier / GSPro so carry matches (the flight model was fitted at 80 °F)">Air Temp (°F)<input type="number" id="set-air-temp" min="20" max="115" step="1" style="width:100%;margin-top:4px;" /></label>
+      <label class="sub-well">Hitting Mat Type<select id="set-mat-type" style="width:100%;margin-top:4px;"><option value="fiberbuilt">Fiberbuilt Strip</option><option value="divot">Divot Action</option><option value="firm">Firm Turf</option></select></label>
+      <label class="sub-well">GSPro Auto-Switch Conf (%)<input type="number" id="set-autoswitch-conf" min="70" max="99" step="1" style="width:100%;margin-top:4px;" /></label>
+      <label class="sub-well">OBS Auto-Hide (sec, 0=stay)<input type="number" id="set-obs-autohide" min="0" max="300" step="1" style="width:100%;margin-top:4px;" /></label>
+    </div>
+    <div class="flex-row mt-8">
+      <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-audio-chimes" /> R/Y/G Grade Chimes</label>
+      <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-audio-caddie" /> Voice Caddie</label>
+    </div>
+    <div class="mt-12" id="replay-settings-mount"></div>
+    <div class="mt-12">
+      <span class="kicker">Custom Static Lofts (°)</span>
+      <div id="custom-lofts-grid" class="grid-4" style="gap:6px;"></div>
+    </div>
+    <div class="flex-row mt-12" style="justify-content:flex-end;">
+      <button type="button" class="btn" data-close-dlg="dlg-settings">Cancel</button>
+      <button type="button" class="btn btn-primary" id="btn-save-settings">Save Settings</button>
+    </div>
+  </dialog>
+
+  <dialog class="studio-dlg" id="dlg-checkin" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">Post-Round &amp; Session Mind/Flow Reflection</span><h3>60-Second Check-In</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-checkin">✕</button>
+    </div>
+    <div class="grid-2">
+      <label class="sub-well">Round Score (optional)<input type="number" id="chk-round-score" min="55" max="140" placeholder="Optional (e.g. 82)" value="" style="width:100%;margin-top:4px;" /></label>
+      <div class="sub-well" role="group" aria-label="Round misses to convert into next sim plan">
+        <div>Misses to Fix Next Session</div>
+        <div class="chk-struggle-grid">
+          <label class="chk-struggle-pill"><input type="checkbox" data-chk-struggle="driver_ob" /> Driver OB</label>
+          <label class="chk-struggle-pill"><input type="checkbox" data-chk-struggle="approach_fat" /> Iron Fat/Thin</label>
+          <label class="chk-struggle-pill"><input type="checkbox" data-chk-struggle="wedges" /> ≤100y Wedges</label>
+          <label class="chk-struggle-pill"><input type="checkbox" data-chk-struggle="putting_3putt" /> 3-Putts</label>
+          <label class="chk-struggle-pill"><input type="checkbox" data-chk-struggle="pressure_close" /> Closing Pressure</label>
+        </div>
+      </div>
+    </div>
+    <div class="sub-well mt-8">
+      <span class="kicker">Mind &amp; Flow Session Log</span>
+      <div class="grid-3 mt-8">
+        <label style="font-size:11px;">Flow Rating (1–5)
+          <select id="chk-flow-rating" style="width:100%;margin-top:4px;">
+            <option value="5">5 · Deep Flow</option>
+            <option value="4" selected>4 · Smooth / Absorbed</option>
+            <option value="3">3 · Mixed Focus</option>
+            <option value="2">2 · Analytical / Tense</option>
+            <option value="1">1 · In My Head</option>
+          </select>
+        </label>
+        <label style="font-size:11px;">Process Commitment (1–5)
+          <select id="chk-process-rating" style="width:100%;margin-top:4px;">
+            <option value="5">5 · Full Play Box</option>
+            <option value="4" selected>4 · Solid Routine</option>
+            <option value="3">3 · Drifted Occasionally</option>
+            <option value="2">2 · Mechanical Mid-Swing</option>
+            <option value="1">1 · Ball Raking</option>
+          </select>
+        </label>
+        <label style="font-size:11px;">Mind State
+          <select id="chk-mind-state" style="width:100%;margin-top:4px;">
+            <option value="locked">Locked In</option>
+            <option value="wired">Wired / Stressed</option>
+            <option value="scattered">Scattered</option>
+            <option value="flat">Flat / Tired</option>
+          </select>
+        </label>
+      </div>
+      <label style="font-size:11.5px;display:inline-flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer;">
+        <input type="checkbox" id="chk-mind-warmup" /> Completed "Get the Mind Right" Warmup before session
+      </label>
+    </div>
+    <div class="flex-row mt-12" style="justify-content:flex-end;gap:8px;">
+      <button type="button" class="btn btn-xs" id="btn-clear-round-checkin" style="margin-right:auto;">Clear Round Check-In</button>
+      <button type="button" class="btn btn-primary" id="btn-save-checkin">Save Check-In</button>
+    </div>
+  </dialog>
+
+  <dialog class="studio-dlg" id="dlg-park" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">Capture New Thought Without Breaking Active 7-Day Block</span><h3>Park It Idea Capture</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-park">✕</button>
+    </div>
+    <textarea id="park-input" rows="3" placeholder="e.g., Trail elbow stays forward of hip at P6..." style="width:100%;"></textarea>
+    <div class="flex-row mt-12" style="justify-content:flex-end;">
+      <button type="button" class="btn btn-amber" id="btn-save-park">🅿 Save to Parking Lot</button>
+    </div>
+  </dialog>
+
+  <dialog class="studio-dlg" id="dlg-wedge" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">Printable Course Pocket Card &amp; 9:16 Lock Screen</span><h3>Wedge Clock Matrix</h3></div>
+      <div class="flex-row">
+        <button type="button" class="btn btn-sm btn-emerald" id="btn-export-wedge-png">📱 Save Phone Card (PNG)</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-print-wedge">🖨 Print</button>
+        <button type="button" class="btn btn-sm" data-close-dlg="dlg-wedge">✕</button>
+      </div>
+    </div>
+    <div id="wedge-print-body"></div>
+    <div id="wedge-phone-wrap" class="wedge-phone-wrap mt-12">
+      <span class="kicker">Phone Lock-Screen Preview (1080×1920)</span>
+      <canvas id="wedge-phone-canvas" width="1080" height="1920" aria-label="Phone lock-screen wedge yardage card preview"></canvas>
+    </div>
+  </dialog>
+
+  <dialog class="studio-dlg" id="dlg-keys" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">ShotLab Studio + SimWatch Global Keys</span><h3>Keyboard Shortcuts</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-keys">✕</button>
+    </div>
+    <div id="keys-dlg-body"></div>
+  </dialog>
+
+  <!-- POPOVERS & TOAST -->
+  <div id="metric-popover" class="metric-popover" role="dialog" aria-hidden="true"></div>
+  <div id="hover-popover" class="hover-popover hidden" role="tooltip"></div>
+  <div id="chart-tooltip" class="chart-tooltip"></div>
+  <div id="toast" class="toast" popover="manual" role="status" aria-live="polite"></div>
+
+  <script src="svg.js"></script>
+  <script src="charts.js"></script>
+  <script src="challenges.js"></script>
+  <script src="audio.js"></script>
+  <script src="kids.js"></script>
+  <script src="shortGame.js"></script>
+  <script src="../engine/physics.js"></script>
+  <script src="vendor/three.bundle.min.js"></script>
+  <script src="links3d.js"></script>
+  <script src="courses/windsorGolfClub.js"></script>
+  <script src="golfGame.js"></script>
+  <script src="gameLabController.js"></script>
+  <script src="app.js"></script>
+  <script src="shotVideo.js"></script>
+</body>
+</html>
