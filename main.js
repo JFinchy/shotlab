@@ -164,11 +164,16 @@ const VALID_MODE_LOCKS = new Set(['lab', 'flow', 'clutch']);
 const VALID_CHALLENGE_DIFFICULTIES = new Set(['standard', 'auto_flow', 'stretch_4', 'tour']);
 const VALID_STRUGGLE_KEYS = new Set(['driver_ob', 'approach_fat', 'wedges', 'putting_3putt', 'pressure_close']);
 const VALID_GAMELAB_TRACKS = new Set(['links', 'unreal', 'gspro']);
-const VALID_LINKS_COURSES = new Set(['shotlab_links', 'windsor_front9', 'windsor_back9', 'windsor_18']);
+const VALID_LINKS_COURSES = new Set([
+  'shotlab_links',
+  'windsor_front9', 'windsor_back9', 'windsor_18',
+  'woodcreek_front9', 'woodcreek_back9', 'woodcreek_18',
+  'morgan_creek_front9', 'morgan_creek_back9', 'morgan_creek_18',
+]);
 const VALID_OPCD_STAGES = new Set(['lidar_dem', 'osm_splines', 'terrain_sculpt', 'unity_materials', 'gspro_package']);
 const VALID_GAMELAB_RENDERERS = new Set(['3d', '2d']);
 const VALID_GAMELAB_MODES = new Set(['solo', 'ctp', 'scramble']);
-const VALID_TEE_PRESETS = new Set(['back', 'middle', 'forward', 'kid']);
+const VALID_TEE_PRESETS = new Set(['black', 'gold', 'blue', 'white', 'green', 'red', 'back', 'middle', 'forward', 'kid']);
 const VALID_CAMERA_MODES = new Set(['tee', 'chase', 'pin']);
 const BLOCKED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 

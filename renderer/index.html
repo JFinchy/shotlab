@@ -935,11 +935,28 @@
               <button type="button" data-gl-cam="pin">Pin</button>
             </div>
             <button type="button" class="btn btn-xs" id="gl-cam-reset" title="Reset camera [R]">Reset [R]</button>
+            <button type="button" class="btn btn-xs btn-cyan" id="gl-map-toggle" title="Toggle overhead hole minimap [M]">Map [M]</button>
+            <button type="button" class="btn btn-xs" id="gl-grid-toggle" title="Toggle green slope grid [G]">Grid [G]</button>
+            <button type="button" class="btn btn-xs" id="gl-flyover-btn" title="3D aerial hole flyover [F]">Flyover [F]</button>
             <select id="gl-course-select" aria-label="Game Lab course">
-              <option value="shotlab_links">ShotLab Links (9H)</option>
-              <option value="windsor_front9">Windsor GC — Front 9</option>
-              <option value="windsor_back9">Windsor GC — Back 9</option>
-              <option value="windsor_18">Windsor GC — Full 18</option>
+              <optgroup label="Showcase">
+                <option value="shotlab_links">ShotLab Links (9H)</option>
+              </optgroup>
+              <optgroup label="Windsor, CA">
+                <option value="windsor_front9">Windsor GC — Front 9</option>
+                <option value="windsor_back9">Windsor GC — Back 9</option>
+                <option value="windsor_18">Windsor GC — Full 18</option>
+              </optgroup>
+              <optgroup label="Roseville, CA — Woodcreek">
+                <option value="woodcreek_front9">Woodcreek GC — Front 9</option>
+                <option value="woodcreek_back9">Woodcreek GC — Back 9</option>
+                <option value="woodcreek_18">Woodcreek GC — Full 18</option>
+              </optgroup>
+              <optgroup label="Roseville, CA — Morgan Creek">
+                <option value="morgan_creek_front9">Morgan Creek GC — Front 9</option>
+                <option value="morgan_creek_back9">Morgan Creek GC — Back 9</option>
+                <option value="morgan_creek_18">Morgan Creek GC — Full 18</option>
+              </optgroup>
             </select>
             <select id="gl-mode-select" aria-label="Game Lab mode">
               <option value="solo">Solo 9H</option>
@@ -966,6 +983,7 @@
           <div class="links-canvas-wrap">
             <canvas id="links-3d-canvas" width="640" height="360" aria-label="ShotLab Links 3D WebGL golf hole"></canvas>
             <canvas id="links-canvas" width="640" height="360" aria-label="ShotLab Links 2.5D golf hole" style="display:none;"></canvas>
+            <canvas id="gl-minimap-canvas" class="gl-minimap" width="136" height="216" aria-label="Hole overhead minimap"></canvas>
             <div class="gl-vp-hud" id="gl-viewport-hud" aria-hidden="true"></div>
           </div>
           <div id="gl-links-sidebar" style="display:flex;flex-direction:column;gap:8px;">
@@ -976,6 +994,8 @@
             <div class="sub-well" id="gl-links-leaderboard" style="max-height:140px;overflow-y:auto;"></div>
           </div>
         </div>
+
+        <div class="sub-well gl-scorecard-well" id="gl-links-scorecard"></div>
       </div>
 
       <!-- TRACK B: UNREAL 5.8 / 5.9 NATIVE MCP + SIMWATCH BRIDGE CONSOLE (STATIC FORM CONTROLS) -->
@@ -1076,8 +1096,10 @@
               <div class="sub-well" id="gl-gs-draft-card">
                 <div class="head-row" style="margin-bottom:6px;">
                   <span class="kicker" style="margin:0;">COURSE DRAFT → VALIDATED DRILLS HUB SNIPPET</span>
-                  <div class="flex-row" style="gap:6px;">
+                  <div class="flex-row" style="gap:6px;flex-wrap:wrap;">
                     <button type="button" class="btn btn-xs" id="gl-gs-preset-windsor">🍷 Load Windsor GC</button>
+                    <button type="button" class="btn btn-xs" id="gl-gs-preset-woodcreek">🌲 Woodcreek</button>
+                    <button type="button" class="btn btn-xs" id="gl-gs-preset-morgancreek">⛳ Morgan Creek</button>
                     <button type="button" class="btn btn-xs btn-cyan" id="gl-gs-copy-snippet">📋 Copy Validated JS</button>
                   </div>
                 </div>
@@ -1114,7 +1136,7 @@
                   <label class="chk-struggle-pill"><input type="checkbox" value="fantasy-group" /> fantasy-group</label>
                 </div>
                 <pre class="mono mt-8" id="gl-gs-draft-preview" style="margin-bottom:4px;font-size:10px;color:#cbd5e1;background:rgba(2,6,23,0.65);padding:7px;border-radius:6px;max-height:110px;overflow:auto;white-space:pre-wrap;"></pre>
-                <div class="dim" style="font-size:10px;">CLI check (SimWatch companion repo): <code>python courses/opcd_toolkit/validate_course_pack.py courses/opcd_toolkit/starter_neighborhood_pack</code></div>
+                <div class="dim" style="font-size:10px;">CLI check (SimWatch companion repo): <code id="gl-gs-cli-hint">python courses/opcd_toolkit/validate_course_pack.py courses/opcd_toolkit/starter_neighborhood_pack</code></div>
               </div>
             </div>
           </div>
@@ -1401,6 +1423,8 @@
   <script src="vendor/three.bundle.min.js"></script>
   <script src="links3d.js"></script>
   <script src="courses/windsorGolfClub.js"></script>
+  <script src="courses/woodcreekGolfClub.js"></script>
+  <script src="courses/morganCreekGolfClub.js"></script>
   <script src="golfGame.js"></script>
   <script src="gameLabController.js"></script>
   <script src="app.js"></script>

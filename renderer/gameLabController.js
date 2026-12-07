@@ -1,8 +1,8 @@
 /**
  * ShotLab 05 Game Lab Controller (UMD module).
  * Orchestrates Track A (ShotLab Links 3D WebGL + 2.5D Fallback, Solo/CTP/Family Scramble),
- * Track B (Unreal 5.8/5.9 MCP Bridge & live shot-source status), and
- * Track C (GSPro OPCD Course Prep & Validated Snippet Generator).
+ * Track B (Unreal 5.8/5.9 MCP Bridge & OpenConnect :921 Receiver), and
+ * Track C (GSPro OPCD Neighborhood Prep & Validated Snippet Generator).
  */
 (function (root) {
   'use strict';
@@ -36,7 +36,51 @@
     bestFor: ['Sonoma Oak Tee Windows', 'Wedge Matrix Prep', 'Forced-Carry Par 3s'],
     drillNote: 'Windsor Golf Club (Windsor, CA) OPCD v4 build pairing Fred Bliss Sonoma oak corridors with validated green contours.',
     recommendedDrills: ['driver-startline-fairway-challenge', 'wedge-clock-matrix-calibration'],
+    cliPackPath: 'courses/windsor_golf_club',
   };
+
+  const WOODCREEK_DRAFT_PRESET = {
+    id: 'woodcreek_golf_club_ca_opcd_gsp',
+    name: 'Woodcreek Golf Club',
+    location: 'Roseville, CA',
+    designer: 'Robert Muir Graves (original) / ShotLab-OPCD',
+    difficulty: 'moderate',
+    holes: 18,
+    par: 72,
+    altitudeFt: 125,
+    tees: { gold: 6518, blue: 6041, white: 5483, red: 4739, junior: 3750, par3: 2300 },
+    holeRange: '133-552y',
+    categories: ['forgiving-scoring', 'drills-playground'],
+    bestFor: ['Oak Wetlands Corridors', 'Wedge Matrix Prep', 'Creekside Par 4s'],
+    drillNote: 'Woodcreek Golf Club (Roseville, CA) OPCD v4 build pairing Robert Muir Graves oak-lined wetlands with validated green contours.',
+    recommendedDrills: ['driver-startline-fairway-challenge', 'wedge-clock-matrix-calibration'],
+    cliPackPath: 'courses/woodcreek_golf_club',
+  };
+
+  const MORGAN_CREEK_DRAFT_PRESET = {
+    id: 'morgan_creek_golf_club_ca_opcd_gsp',
+    name: 'Morgan Creek Golf Club',
+    location: 'Roseville, CA',
+    designer: 'Kyle Phillips (original) / ShotLab-OPCD',
+    difficulty: 'challenging',
+    holes: 18,
+    par: 72,
+    altitudeFt: 165,
+    tees: { black: 6893, gold: 6557, blue: 6163, white: 5441, green: 5309, junior: 3950, par3: 2550 },
+    holeRange: '167-569y',
+    categories: ['bucket-majors', 'drills-playground'],
+    bestFor: ['Kyle Phillips Strategic Bunkers', 'Sierra Foothill Wind Control', 'Wedge Matrix Prep'],
+    drillNote: 'Morgan Creek Golf Club (Roseville, CA) OPCD v4 build pairing Kyle Phillips foothill corridors and ponds with validated green contours.',
+    recommendedDrills: ['driver-startline-fairway-challenge', 'wedge-clock-matrix-calibration'],
+    cliPackPath: 'courses/morgan_creek_golf_club',
+  };
+
+  function matchDraftPreset(rawName) {
+    if (/^windsor golf club$/i.test(rawName)) return WINDSOR_DRAFT_PRESET;
+    if (/^woodcreek golf club$/i.test(rawName)) return WOODCREEK_DRAFT_PRESET;
+    if (/^morgan creek golf club$/i.test(rawName)) return MORGAN_CREEK_DRAFT_PRESET;
+    return null;
+  }
 
   function createGameLabController(deps = {}) {
     const {
@@ -52,6 +96,12 @@
     let activeTrack = 'links';
     let rendererMode = '3d';
     let cameraMode = 'tee';
+    let showMinimap = true;
+    let greenGridOverride = null;
+    let flyoverActive = false;
+    let minimapAimTarget = null;
+    let lastMinimapTransform = null;
+    let scorecardCollapsed = false;
     let opcdStage = 'lidar_dem';
     let opcdCompleted = [];
     let selectedCourseId = null;
@@ -70,14 +120,121 @@
     let lastPushedRouting = null;
     let resizeObserver = null;
     let resizeWindowHandler = null;
+    let keydownHandler = null;
     let resizeTimer = null;
     let ctpAdvanceTimer = null;
     let syncedFromStudio = false;
     let initialized = false;
 
+    const TEE_COLOR_FALLBACKS = {
+      black: '#1e293b',
+      gold: '#f59e0b',
+      blue: '#3b82f6',
+      white: '#f8fafc',
+      green: '#22c55e',
+      red: '#ef4444',
+      back: '#1e293b',
+      middle: '#f8fafc',
+      forward: '#ef4444',
+      kid: '#00e5ff',
+    };
+
+    const TEE_ALIASES = {
+      back: ['black', 'gold'],
+      black: ['gold', 'back'],
+      gold: ['black', 'back'],
+      blue: ['back', 'black', 'gold'],
+      middle: ['white'],
+      white: ['middle'],
+      forward: ['red', 'green'],
+      red: ['green', 'forward'],
+      green: ['red', 'forward'],
+    };
+
     const getShortGameApi = () => (typeof window !== 'undefined' ? window.ShotLabShortGame : root.ShotLabShortGame);
     const getGolfGameApi = () => (typeof window !== 'undefined' ? window.ShotLabGolfGame : root.ShotLabGolfGame);
     const getLinks3DApi = () => (typeof window !== 'undefined' ? window.ShotLabLinks3D : root.ShotLabLinks3D);
+
+    function resolveHoleYardage(GG, hole, preset) {
+      if (!hole) return 0;
+      const presetId = typeof preset === 'string' ? preset : (preset?.id || 'back');
+      if (GG && typeof GG.getHoleYardage === 'function') {
+        const y = Number(GG.getHoleYardage(hole, presetId));
+        if (Number.isFinite(y) && y > 0) return Math.round(y);
+      }
+      const scale = typeof preset === 'object' && Number.isFinite(Number(preset?.scale))
+        ? Number(preset.scale)
+        : (GG?.TEE_PRESETS?.[presetId]?.scale ?? 1.0);
+      return Math.round((Number(hole.yds) || 0) * scale);
+    }
+
+    function getCourseTeePresets(GG, courseId, activeHoles) {
+      const holes = Array.isArray(activeHoles) ? activeHoles : [];
+      let raw = null;
+      if (GG && typeof GG.getTeePresets === 'function') {
+        const res = GG.getTeePresets(courseId);
+        if (Array.isArray(res) && res.length) raw = res;
+      }
+      if (!raw) {
+        const dict = GG?.TEE_PRESETS || {
+          back: { id: 'back', label: 'Back (100%)', shortLabel: 'Back', scale: 1.0 },
+          middle: { id: 'middle', label: 'Middle (85%)', shortLabel: 'Mid', scale: 0.85 },
+          forward: { id: 'forward', label: 'Forward (65%)', shortLabel: 'Fwd', scale: 0.65 },
+          kid: { id: 'kid', label: 'Kid 4–5 (40%)', shortLabel: 'Kid', scale: 0.40 },
+        };
+        raw = Object.values(dict);
+      }
+      return raw.map((p) => {
+        const id = String(p.id || 'back');
+        const scale = Number.isFinite(Number(p.scale)) ? Number(p.scale) : 1.0;
+        const computedYds = holes.reduce((acc, h) => acc + resolveHoleYardage(GG, h, { id, scale }), 0);
+        const totalYds = holes.length === 9 && computedYds > 0
+          ? computedYds
+          : (Number.isFinite(Number(p.totalYds)) && Number(p.totalYds) > 0 ? Math.round(Number(p.totalYds)) : computedYds);
+        const shortLabel = p.shortLabel || String(p.label || id).split(/\s*[·(]/)[0].trim() || id;
+        return {
+          id,
+          label: String(p.label || shortLabel),
+          shortLabel,
+          color: p.color || TEE_COLOR_FALLBACKS[id] || '#f8fafc',
+          totalYds,
+          rating: Number.isFinite(Number(p.rating)) ? Number(p.rating) : null,
+          slope: Number.isFinite(Number(p.slope)) ? Number(p.slope) : null,
+          scale,
+        };
+      });
+    }
+
+    function findActiveTeePreset(presets, teeId) {
+      if (!Array.isArray(presets) || !presets.length) {
+        return { id: teeId || 'back', label: 'Back', shortLabel: 'Back', color: '#f59e0b', totalYds: 0, rating: null, slope: null, scale: 1.0 };
+      }
+      const exact = presets.find((p) => p.id === teeId);
+      if (exact) return exact;
+      const alias = TEE_ALIASES[teeId];
+      if (Array.isArray(alias)) {
+        for (const cand of alias) {
+          const mapped = presets.find((p) => p.id === cand);
+          if (mapped) return mapped;
+        }
+      } else if (alias) {
+        const mapped = presets.find((p) => p.id === alias);
+        if (mapped) return mapped;
+      }
+      return presets[0];
+    }
+
+    function formatTeeOptionLabel(preset) {
+      if (!preset) return 'Back';
+      if (preset.id === 'kid') {
+        return preset.label.includes('40%') ? preset.label : `${preset.label} (40%)`;
+      }
+      if (preset.totalYds > 0) {
+        const cleanBase = preset.label.replace(/\s*·\s*[\d,]+y\b/i, '').trim();
+        return `${cleanBase} · ${preset.totalYds.toLocaleString()}y`;
+      }
+      return preset.label;
+    }
 
     function stop2dLinksAnim() {
       if (linksAnimRaf) {
@@ -92,6 +249,7 @@
         clearTimeout(ctpAdvanceTimer);
         ctpAdvanceTimer = null;
       }
+      flyoverActive = false;
       links3d?.cancelAnimations?.();
     }
 
@@ -116,6 +274,7 @@
     }
 
     function dispose3D() {
+      flyoverActive = false;
       if (links3d) {
         try { links3d.dispose(); } catch {}
         links3d = null;
@@ -164,7 +323,592 @@
         window.removeEventListener('resize', resizeWindowHandler);
         resizeWindowHandler = null;
       }
+      if (keydownHandler) {
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('keydown', keydownHandler, true);
+        } else if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('keydown', keydownHandler, true);
+        }
+        keydownHandler = null;
+      }
       initialized = false;
+    }
+
+    function renderMinimap(hole, gs) {
+      const cvs = $('gl-minimap-canvas');
+      if (!cvs || !hole || !gs || typeof cvs.getContext !== 'function') return false;
+      const ctx = cvs.getContext('2d');
+      if (!ctx) return false;
+      const GG = getGolfGameApi();
+
+      const W = Number(cvs.width) || 136;
+      const H = Number(cvs.height) || 216;
+      ctx.save?.();
+      if (typeof ctx.setTransform === 'function') ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+
+      const isSonoma = hole.theme === 'sonoma_oak';
+      const bgGrad = typeof ctx.createLinearGradient === 'function'
+        ? ctx.createLinearGradient(0, 0, 0, H)
+        : null;
+      if (bgGrad) {
+        bgGrad.addColorStop(0, isSonoma ? '#1c3221' : '#0c2334');
+        bgGrad.addColorStop(1, isSonoma ? '#112217' : '#0a1c28');
+        ctx.fillStyle = bgGrad;
+      } else {
+        ctx.fillStyle = isSonoma ? '#172b1c' : '#0b2030';
+      }
+      ctx.fillRect(0, 0, W, H);
+
+      // Compute clean bounding box covering tees, green, fairways, bunkers, ball, and nearby landmarks
+      let minX = -32;
+      let maxX = 32;
+      let minY = -14;
+      let maxY = (Number(hole.yds) || 150) + 22;
+
+      const expand = (px, py, pad = 12) => {
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+        minX = Math.min(minX, px - pad);
+        maxX = Math.max(maxX, px + pad);
+        minY = Math.min(minY, py - pad);
+        maxY = Math.max(maxY, py + pad);
+      };
+      if (hole.green) {
+        expand(hole.green.cx, hole.green.cy, Math.max(hole.green.rx || 14, hole.green.ry || 14) + 8);
+      }
+      for (const fw of hole.fairways || []) {
+        expand(fw.cx, fw.cy, Math.max(fw.rx || 16, fw.ry || 30) + 6);
+      }
+      for (const b of hole.bunkers || []) {
+        expand(b.cx, b.cy, Math.max(b.rx || 5, b.ry || 5) + 6);
+      }
+      if (gs.ballPos) expand(gs.ballPos.x, gs.ballPos.y, 10);
+
+      const teeOrigins = GG && typeof GG.getAllTeeOrigins === 'function'
+        ? (GG.getAllTeeOrigins(hole) || [])
+        : [];
+      for (const t of teeOrigins) {
+        if (t) expand(Number(t.x) || 0, Number(t.y) || 0, 10);
+      }
+
+      const landmarks = Array.isArray(hole.landmarks) ? hole.landmarks : [];
+      const maxLmY = (Number(hole.yds) || 300) + 95;
+      for (const lm of landmarks) {
+        if (!lm) continue;
+        const pts = [];
+        if (lm.x != null && lm.y != null) pts.push([Number(lm.x), Number(lm.y)]);
+        if (lm.x1 != null && lm.y1 != null) pts.push([Number(lm.x1), Number(lm.y1)]);
+        if (lm.x2 != null && lm.y2 != null) pts.push([Number(lm.x2), Number(lm.y2)]);
+        for (const [lx, ly] of pts) {
+          if (Number.isFinite(lx) && Number.isFinite(ly) && Math.abs(lx) <= 130 && ly >= -45 && ly <= maxLmY) {
+            expand(lx, ly, 12);
+          }
+        }
+      }
+
+      const padX = 11;
+      const topPad = 24;
+      const botPad = 18;
+      const usableW = Math.max(20, W - padX * 2);
+      const usableH = Math.max(20, H - topPad - botPad);
+      const worldW = Math.max(40, maxX - minX);
+      const worldH = Math.max(60, maxY - minY);
+      const scale = Math.min(usableW / worldW, usableH / worldH);
+      const midWorldX = (minX + maxX) * 0.5;
+      const midWorldY = (minY + maxY) * 0.5;
+      const cxPx = W * 0.5;
+      const cyPx = topPad + usableH * 0.5;
+
+      const mapX = (wx) => cxPx + (wx - midWorldX) * scale;
+      const mapY = (wy) => cyPx - (wy - midWorldY) * scale;
+      const holeKey = `${gs.courseId || 'shotlab_links'}:${hole.id}`;
+      lastMinimapTransform = {
+        holeKey,
+        W,
+        H,
+        mapX,
+        mapY,
+        invX: (px) => midWorldX + (px - cxPx) / scale,
+        invY: (py) => midWorldY - (py - cyPx) / scale,
+      };
+
+      // Native grass / oak brush / riparian creek ravine zones (subtle underlay)
+      for (const nz of hole.nativeZones || []) {
+        if (!nz) continue;
+        const nx0 = nz.xMin != null ? Number(nz.xMin) : minX;
+        const nx1 = nz.xMax != null ? Number(nz.xMax) : maxX;
+        const ny0 = nz.yMin != null ? Number(nz.yMin) : minY;
+        const ny1 = nz.yMax != null ? Number(nz.yMax) : maxY;
+        const px0 = mapX(nx0);
+        const px1 = mapX(nx1);
+        const py0 = mapY(ny1);
+        const py1 = mapY(ny0);
+        const rx = Math.min(px0, px1);
+        const ry = Math.min(py0, py1);
+        const rw = Math.max(2, Math.abs(px1 - px0));
+        const rh = Math.max(2, Math.abs(py1 - py0));
+        ctx.fillStyle = nz.kind === 'riparian_creek'
+          ? 'rgba(38, 66, 36, 0.76)'
+          : (nz.kind === 'oak_brush' ? 'rgba(62, 84, 42, 0.56)' : 'rgba(104, 112, 54, 0.44)');
+        ctx.fillRect(rx, ry, rw, rh);
+        if (nz.kind === 'riparian_creek') {
+          ctx.strokeStyle = 'rgba(22, 130, 160, 0.55)';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          if (rh >= rw) {
+            ctx.moveTo(rx + rw * 0.5, ry + 2);
+            ctx.lineTo(rx + rw * 0.5, ry + rh - 2);
+          } else {
+            ctx.moveTo(rx + 2, ry + rh * 0.5);
+            ctx.lineTo(rx + rw - 2, ry + rh * 0.5);
+          }
+          ctx.stroke();
+        }
+      }
+
+      // Water zones
+      const waterBoxes = Array.isArray(hole.waterZones) && hole.waterZones.length
+        ? hole.waterZones
+        : (hole.waterZone ? [hole.waterZone] : []);
+      ctx.fillStyle = isSonoma ? 'rgba(20, 130, 160, 0.52)' : 'rgba(14, 165, 233, 0.46)';
+      if (hole.waterType === 'island') {
+        const y0 = mapY(maxY - 6);
+        const y1 = mapY(Math.max(26, minY + 10));
+        ctx.fillRect(padX * 0.5, Math.min(y0, y1), W - padX, Math.abs(y1 - y0));
+      } else {
+        for (const wz of waterBoxes) {
+          const x0 = wz.xMin != null ? wz.xMin : minX;
+          const x1 = wz.xMax != null ? wz.xMax : maxX;
+          const y0 = wz.yMin != null ? wz.yMin : minY;
+          const y1 = wz.yMax != null ? wz.yMax : maxY;
+          const px0 = mapX(x0);
+          const px1 = mapX(x1);
+          const py0 = mapY(y1);
+          const py1 = mapY(y0);
+          ctx.fillRect(Math.min(px0, px1), Math.min(py0, py1), Math.max(2, Math.abs(px1 - px0)), Math.max(2, Math.abs(py1 - py0)));
+        }
+      }
+
+      // Fairways
+      const drawEllipse = (cx, cy, rx, ry, fillStyle, strokeStyle = null) => {
+        const px = mapX(cx);
+        const py = mapY(cy);
+        const prx = Math.max(2.5, Math.abs(rx) * scale);
+        const pry = Math.max(2.5, Math.abs(ry) * scale);
+        ctx.beginPath();
+        if (typeof ctx.ellipse === 'function') {
+          ctx.ellipse(px, py, prx, pry, 0, 0, Math.PI * 2);
+        } else {
+          ctx.arc(px, py, Math.max(prx, pry), 0, Math.PI * 2);
+        }
+        ctx.fillStyle = fillStyle;
+        ctx.fill();
+        if (strokeStyle) {
+          ctx.strokeStyle = strokeStyle;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      };
+
+      for (const fw of hole.fairways || []) {
+        drawEllipse(fw.cx, fw.cy, fw.rx, fw.ry, isSonoma ? 'rgba(47, 152, 86, 0.88)' : 'rgba(43, 143, 81, 0.86)');
+      }
+
+      // Bunkers
+      for (const b of hole.bunkers || []) {
+        drawEllipse(b.cx, b.cy, b.rx, b.ry, '#e6d3a0', 'rgba(180, 152, 95, 0.8)');
+      }
+
+      // Trees (subtle oak/pine canopies)
+      ctx.fillStyle = isSonoma ? 'rgba(92, 138, 65, 0.45)' : 'rgba(34, 108, 60, 0.48)';
+      for (const t of hole.trees || []) {
+        const tx = mapX(Number(t.x) || 0);
+        const ty = mapY(Number(t.y) || 0);
+        const tr = Math.max(1.8, (Number(t.r) || 2.8) * scale * (t.hero ? 1.3 : 0.9));
+        ctx.beginPath();
+        ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Green & Pin
+      if (hole.green) {
+        drawEllipse(hole.green.cx, hole.green.cy, hole.green.rx, hole.green.ry, '#34d399', '#a7f3d0');
+        const pinPx = mapX(hole.green.cx);
+        const pinPy = mapY(hole.green.cy);
+        ctx.beginPath();
+        ctx.arc(pinPx, pinPy, 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#0f172a';
+        ctx.fill();
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(pinPx, pinPy);
+        ctx.lineTo(pinPx, pinPy - 9);
+        ctx.stroke();
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath();
+        ctx.moveTo(pinPx, pinPy - 9);
+        ctx.lineTo(pinPx + 6, pinPy - 6.8);
+        ctx.lineTo(pinPx, pinPy - 4.6);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Landmarks (fences, bridges, silos, barns, clubhouse) with smart twin-silo grouping & clean short labels
+      const silos = [];
+      const labeledPoints = [];
+      for (const lm of landmarks) {
+        if (!lm || !lm.type) continue;
+        if (lm.type === 'fence' && lm.x1 != null && lm.x2 != null) {
+          ctx.strokeStyle = 'rgba(214, 178, 128, 0.75)';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(mapX(Number(lm.x1) || 0), mapY(Number(lm.y1) || 0));
+          ctx.lineTo(mapX(Number(lm.x2) || 0), mapY(Number(lm.y2) || 0));
+          ctx.stroke();
+          continue;
+        }
+        const lx = Number(lm.x ?? ((Number(lm.x1) + Number(lm.x2)) * 0.5)) || 0;
+        const ly = Number(lm.y ?? ((Number(lm.y1) + Number(lm.y2)) * 0.5)) || 0;
+        if (Math.abs(lx) > 155 || ly < -55 || ly > (Number(hole.yds) || 350) + 120) continue;
+        const px = mapX(lx);
+        const py = mapY(ly);
+        if (lm.type === 'silo') {
+          silos.push({ px, py, lx, ly });
+          ctx.fillStyle = '#e2e8f0';
+          ctx.strokeStyle = '#475569';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (lm.type === 'bridge') {
+          ctx.fillStyle = '#d97706';
+          ctx.fillRect(px - 3.5, py - 2, 7, 4);
+          labeledPoints.push({ type: 'bridge', px, py, text: 'Bridge', color: '#fde68a' });
+        } else if (lm.type === 'clubhouse') {
+          ctx.fillStyle = '#f59e0b';
+          ctx.fillRect(px - 4.5, py - 3.5, 9, 7);
+          labeledPoints.push({ type: 'clubhouse', px, py, text: 'Clubhouse', color: '#fef3c7' });
+        } else if (lm.type === 'barn') {
+          ctx.fillStyle = '#f87171';
+          ctx.fillRect(px - 3.8, py - 3, 7.6, 6);
+          labeledPoints.push({ type: 'barn', px, py, text: 'Barn', color: '#fecaca' });
+        } else if (lm.type === 'house') {
+          ctx.fillStyle = 'rgba(212, 199, 176, 0.72)';
+          ctx.fillRect(px - 2.6, py - 2.2, 5.2, 4.4);
+        }
+      }
+      if (silos.length >= 2) {
+        const avgX = silos.reduce((a, s) => a + s.px, 0) / silos.length;
+        const avgY = silos.reduce((a, s) => a + s.py, 0) / silos.length;
+        labeledPoints.push({ type: 'silo', px: avgX, py: avgY, text: `${silos.length} Silos`, color: '#e2e8f0' });
+      } else if (silos.length === 1) {
+        labeledPoints.push({ type: 'silo', px: silos[0].px, py: silos[0].py, text: 'Silo', color: '#e2e8f0' });
+      }
+
+      // Skip 'Barn' text label when '2 Silos' is already shown on the same hole to prevent label collision
+      const finalLabels = silos.length >= 2
+        ? labeledPoints.filter((lp) => lp.type !== 'barn')
+        : labeledPoints;
+
+      if (finalLabels.length) {
+        ctx.font = 'bold 8.5px ui-monospace, SFMono-Regular, monospace';
+        ctx.textAlign = 'center';
+        for (const lp of finalLabels.slice(0, 4)) {
+          const txt = String(lp.text);
+          const pillW = Math.min(W - 8, Math.max(30, Math.round(txt.length * 5.2 + 8)));
+          const halfW = pillW * 0.5;
+          const minCx = Math.max(22, halfW + 4);
+          const maxCx = Math.min(W - 22, W - halfW - 4);
+          const tx = maxCx >= minCx ? Math.max(minCx, Math.min(maxCx, lp.px)) : W * 0.5;
+          const ty = Math.max(topPad + 6, Math.min(H - 8, lp.py - 5));
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+          ctx.fillRect(tx - halfW, ty - 7.5, pillW, 9.5);
+          ctx.fillStyle = lp.color;
+          ctx.fillText(txt, tx, ty);
+        }
+      }
+
+      // Tee boxes
+      for (const tee of teeOrigins) {
+        if (!tee) continue;
+        const tx = mapX(Number(tee.x) || 0);
+        const ty = mapY(Number(tee.y) || 0);
+        ctx.fillStyle = tee.color || TEE_COLOR_FALLBACKS[tee.id] || '#f8fafc';
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.7)';
+        ctx.lineWidth = 0.8;
+        ctx.fillRect(tx - 3.5, ty - 2, 7, 4);
+        ctx.strokeRect(tx - 3.5, ty - 2, 7, 4);
+      }
+
+      // Aim line from ballPos
+      const ball = gs.ballPos || { x: 0, y: 0 };
+      const pinX = hole.green?.cx ?? 0;
+      const pinY = hole.green?.cy ?? hole.yds ?? 137;
+      if (gs.lie !== 'holed') {
+        const rem = Math.max(1, Math.hypot(pinX - ball.x, pinY - ball.y));
+        const aimRad = Math.atan2(pinX - ball.x, pinY - ball.y) + ((Number(gs.aimOffsetDeg) || 0) * Math.PI / 180);
+        const ax = ball.x + Math.sin(aimRad) * rem;
+        const ay = ball.y + Math.cos(aimRad) * rem;
+        ctx.save?.();
+        ctx.setLineDash?.([3, 3]);
+        ctx.strokeStyle = 'rgba(0, 229, 255, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(mapX(ball.x), mapY(ball.y));
+        ctx.lineTo(mapX(ax), mapY(ay));
+        ctx.stroke();
+        ctx.restore?.();
+      }
+
+      // Last flight trail
+      const fl = gs.lastFlight && gs.lastFlight.holeIdx === gs.holeIdx ? gs.lastFlight : null;
+      if (fl && fl.from && fl.to) {
+        ctx.strokeStyle = fl.outcome === 'water' ? '#fb7185' : '#22d3ee';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        if (Array.isArray(fl.points3d) && fl.points3d.length >= 2) {
+          for (let i = 0; i < fl.points3d.length; i += 1) {
+            const pt = fl.points3d[i];
+            const px = mapX(Number(pt.z) || 0);
+            const py = mapY(Number(pt.x) || 0);
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+        } else {
+          ctx.moveTo(mapX(fl.from.x), mapY(fl.from.y));
+          ctx.lineTo(mapX(fl.to.x), mapY(fl.to.y));
+        }
+        ctx.stroke();
+      }
+
+      // Pulsing ball marker
+      if (gs.lie !== 'holed') {
+        const bx = mapX(ball.x);
+        const by = mapY(ball.y);
+        ctx.beginPath();
+        ctx.arc(bx, by, 5.4, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 229, 255, 0.28)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.0, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.strokeStyle = '#00e5ff';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      // Clicked target crosshair reticle & carry distance pill
+      if (minimapAimTarget && minimapAimTarget.holeKey === holeKey && gs.lie !== 'holed') {
+        const tx = mapX(minimapAimTarget.x);
+        const ty = mapY(minimapAimTarget.y);
+        ctx.save?.();
+        ctx.strokeStyle = '#00e5ff';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 5.5, 0, Math.PI * 2);
+        ctx.moveTo(tx - 8, ty);
+        ctx.lineTo(tx - 3, ty);
+        ctx.moveTo(tx + 3, ty);
+        ctx.lineTo(tx + 8, ty);
+        ctx.moveTo(tx, ty - 8);
+        ctx.lineTo(tx, ty - 3);
+        ctx.moveTo(tx, ty + 3);
+        ctx.lineTo(tx, ty + 8);
+        ctx.stroke();
+
+        const aimTxt = `Aim ${minimapAimTarget.carryYds}y`;
+        ctx.font = 'bold 8.5px ui-monospace, SFMono-Regular, monospace';
+        ctx.textAlign = 'center';
+        const pillW = Math.min(W - 8, Math.max(42, Math.round(aimTxt.length * 5.2 + 8)));
+        const pillX = Math.max(pillW * 0.5 + 4, Math.min(W - pillW * 0.5 - 4, tx));
+        const pillY = ty < topPad + 18 ? (ty + 15) : (ty - 8);
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+        ctx.fillRect(pillX - pillW * 0.5, pillY - 7.5, pillW, 10);
+        ctx.strokeStyle = 'rgba(0, 229, 255, 0.65)';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(pillX - pillW * 0.5, pillY - 7.5, pillW, 10);
+        ctx.fillStyle = '#67e8f9';
+        ctx.fillText(aimTxt, pillX, pillY);
+        ctx.restore?.();
+      }
+
+      // Top radar header strip
+      ctx.fillStyle = 'rgba(6, 12, 24, 0.86)';
+      ctx.fillRect(0, 0, W, 19);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = 'bold 9.5px ui-monospace, SFMono-Regular, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`H#${hole.num} RADAR`, 7, 13);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${gs.remainingYds ?? hole.yds}y`, W - 7, 13);
+
+      // Subtle interactive footer hint
+      ctx.fillStyle = 'rgba(6, 12, 24, 0.78)';
+      ctx.fillRect(0, H - 13, W, 13);
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+      ctx.font = '7.5px ui-monospace, SFMono-Regular, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('Click map to aim', W * 0.5, H - 4);
+
+      ctx.restore?.();
+      return true;
+    }
+
+    function renderScorecard(gs, activeCourse, activeHoles, activeTeePreset, GG) {
+      const scEl = $('gl-links-scorecard');
+      if (!scEl || !Array.isArray(activeHoles) || !activeHoles.length) return;
+
+      const scores = Array.isArray(gs.holeScores) ? gs.holeScores : [];
+      const sig = `${gs.courseId || 'shotlab_links'}|${activeTeePreset?.id || 'back'}|${gs.holeIdx}|${scores.join(',')}|${scorecardCollapsed ? 1 : 0}`;
+      if (scEl.dataset.sig === sig) return;
+      scEl.dataset.sig = sig;
+
+      const is18 = activeHoles.length > 9;
+      const frontHoles = activeHoles.slice(0, 9);
+      const backHoles = is18 ? activeHoles.slice(9, 18) : [];
+
+      const ydsFor = (h) => resolveHoleYardage(GG, h, activeTeePreset);
+      const sumYds = (arr) => arr.reduce((a, h) => a + ydsFor(h), 0);
+      const sumPar = (arr) => arr.reduce((a, h) => a + (Number(h.par) || 4), 0);
+      const sumScores = (offset, len) => {
+        let total = 0;
+        let count = 0;
+        for (let k = 0; k < len; k += 1) {
+          const v = scores[offset + k];
+          if (typeof v === 'number') {
+            total += v;
+            count += 1;
+          }
+        }
+        return count > 0 ? total : null;
+      };
+
+      const frontYds = sumYds(frontHoles);
+      const backYds = sumYds(backHoles);
+      const totYds = frontYds + backYds;
+      const frontPar = sumPar(frontHoles);
+      const backPar = sumPar(backHoles);
+      const totPar = frontPar + backPar;
+      const frontScore = sumScores(0, frontHoles.length);
+      const backScore = is18 ? sumScores(9, backHoles.length) : null;
+      const totScore = sumScores(0, activeHoles.length);
+
+      const doneCount = scores.filter((s) => typeof s === 'number').length;
+      const donePar = activeHoles.reduce((a, h, i) => a + (typeof scores[i] === 'number' ? (Number(h.par) || 4) : 0), 0);
+      const toPar = totScore !== null ? (totScore - donePar) : null;
+      const toParStr = toPar === null ? 'E' : (toPar === 0 ? 'E' : (toPar > 0 ? `+${toPar}` : `${toPar}`));
+
+      const renderScoreCell = (sc, par, isCur) => {
+        const curCls = isCur ? ' gl-sc-cur' : '';
+        if (typeof sc !== 'number') {
+          return `<td class="${curCls}"><span class="dim">—</span></td>`;
+        }
+        const diff = sc - par;
+        const badgeCls = diff <= -2
+          ? 'eagle'
+          : diff === -1
+            ? 'birdie'
+            : diff === 0
+              ? 'par'
+              : diff === 1
+                ? 'bogey'
+                : 'double';
+        return `<td class="${curCls}"><span class="gl-sc-badge ${badgeCls}">${esc(sc)}</span></td>`;
+      };
+
+      const renderHoleCols = (arr, offset) => arr.map((h, i) => {
+        const idx = offset + i;
+        const isCur = idx === gs.holeIdx;
+        return `<th class="${isCur ? 'gl-sc-cur' : ''}"><button type="button" class="gl-sc-hole-btn ${isCur ? 'active' : ''}" data-gl-sc-hole="${idx}" title="Jump to Hole #${esc(h.num)}: ${esc(h.name)}">${esc(h.num)}</button></th>`;
+      }).join('');
+
+      const renderYdsCols = (arr, offset) => arr.map((h, i) => {
+        const isCur = (offset + i) === gs.holeIdx;
+        return `<td class="gl-sc-yds ${isCur ? 'gl-sc-cur' : ''}">${esc(ydsFor(h))}</td>`;
+      }).join('');
+
+      const renderParCols = (arr, offset) => arr.map((h, i) => {
+        const isCur = (offset + i) === gs.holeIdx;
+        return `<td class="gl-sc-par ${isCur ? 'gl-sc-cur' : ''}">${esc(h.par)}</td>`;
+      }).join('');
+
+      const renderScoreCols = (arr, offset) => arr.map((h, i) => {
+        const idx = offset + i;
+        return renderScoreCell(scores[idx], Number(h.par) || 4, idx === gs.holeIdx);
+      }).join('');
+
+      const ratingSlopeTxt = (activeTeePreset?.rating != null && activeTeePreset?.slope != null)
+        ? ` · ${activeTeePreset.rating}/${activeTeePreset.slope}`
+        : '';
+      const frontSumLbl = /_back9$/.test(activeCourse?.id || '') ? 'IN' : 'OUT';
+
+      scEl.innerHTML = `
+        <div class="gl-sc-head">
+          <div class="gl-sc-meta">
+            <span class="kicker" style="margin:0;">BROADCAST SCORECARD</span>
+            <strong>${esc(activeCourse?.name || 'ShotLab Links')}</strong>
+            <span class="mono" style="display:inline-flex;align-items:center;gap:5px;color:#cbd5e1;">
+              <span class="gl-tee-dot" style="background:${esc(activeTeePreset?.color || '#f59e0b')};"></span>
+              ${esc(activeTeePreset?.shortLabel || 'Back')} · ${esc(totYds.toLocaleString())}y${esc(ratingSlopeTxt)}
+            </span>
+            <span class="badge ${toPar !== null && toPar < 0 ? 'badge-green' : toPar !== null && toPar > 0 ? 'badge-amber' : 'badge-cyan'}">${doneCount ? `Thru ${doneCount} · ${esc(toParStr)}` : `Par ${esc(totPar)}`}</span>
+          </div>
+          <button type="button" class="btn btn-xs" id="gl-sc-toggle">${scorecardCollapsed ? '▼ Show Scorecard' : '▲ Hide Card'}</button>
+        </div>
+        ${scorecardCollapsed ? '' : `
+          <div class="gl-sc-scroll">
+            <table class="gl-sc-table" aria-label="Course broadcast scorecard">
+              <thead>
+                <tr>
+                  <th class="gl-sc-lbl">HOLE</th>
+                  ${renderHoleCols(frontHoles, 0)}
+                  <th class="gl-sc-sum">${esc(frontSumLbl)}</th>
+                  ${is18 ? `${renderHoleCols(backHoles, 9)}<th class="gl-sc-sum">IN</th><th class="gl-sc-sum">TOT</th>` : ''}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="gl-sc-lbl">YDS</td>
+                  ${renderYdsCols(frontHoles, 0)}
+                  <td class="gl-sc-sum">${esc(frontYds.toLocaleString())}</td>
+                  ${is18 ? `${renderYdsCols(backHoles, 9)}<td class="gl-sc-sum">${esc(backYds.toLocaleString())}</td><td class="gl-sc-sum tot">${esc(totYds.toLocaleString())}</td>` : ''}
+                </tr>
+                <tr>
+                  <td class="gl-sc-lbl">PAR</td>
+                  ${renderParCols(frontHoles, 0)}
+                  <td class="gl-sc-sum">${esc(frontPar)}</td>
+                  ${is18 ? `${renderParCols(backHoles, 9)}<td class="gl-sc-sum">${esc(backPar)}</td><td class="gl-sc-sum tot">${esc(totPar)}</td>` : ''}
+                </tr>
+                <tr>
+                  <td class="gl-sc-lbl">SCORE</td>
+                  ${renderScoreCols(frontHoles, 0)}
+                  <td class="gl-sc-sum">${frontScore !== null ? esc(frontScore) : '—'}</td>
+                  ${is18 ? `${renderScoreCols(backHoles, 9)}<td class="gl-sc-sum">${backScore !== null ? esc(backScore) : '—'}</td><td class="gl-sc-sum tot">${totScore !== null ? esc(totScore) : '—'}</td>` : ''}
+                </tr>
+              </tbody>
+            </table>
+          </div>`}`;
+
+      const toggleBtn = $('gl-sc-toggle');
+      if (toggleBtn) {
+        toggleBtn.onclick = () => {
+          scorecardCollapsed = !scorecardCollapsed;
+          renderLinks(getState(), false);
+        };
+      }
+      scEl.querySelectorAll('[data-gl-sc-hole]').forEach((btn) => {
+        btn.onclick = () => {
+          stopLinksAnim();
+          linksAnimFlightRef = null;
+          minimapAimTarget = null;
+          golfGameStore.loadHole(Number(btn.dataset.glScHole));
+          renderLinks(getState(), false);
+        };
+      });
     }
 
     function refreshLeaderboard() {
@@ -225,8 +969,13 @@
             const loadGs = (animateNewFlight && gs.lastFlight && gs.lastFlight.from)
               ? { ...gs, ballPos: gs.lastFlight.from }
               : gs;
+            greenGridOverride = null;
             links3d.loadHole(hole, loadGs);
+            links3d.setGreenGridVisible?.(null);
             loadedHoleKey3d = hKey;
+            if (minimapAimTarget && minimapAimTarget.holeKey !== hKey) {
+              minimapAimTarget = null;
+            }
           }
           if (links3d.getCameraMode() !== cameraMode) {
             links3d.setCameraMode(cameraMode);
@@ -325,6 +1074,13 @@
       const activeHoles = golfGameStore.getCourseHoles?.()
         || GG.getCourseHoles?.(gs.courseId)
         || GG.LINKS_HOLES;
+      const teePresets = getCourseTeePresets(GG, gs.courseId || 'shotlab_links', activeHoles);
+      const activePresetKey = gs.gameMode === 'scramble'
+        ? ((gs.players || [])[gs.activePlayerIdx]?.teePreset || gs.teePreset || teePresets[0]?.id || 'back')
+        : (gs.teePreset || teePresets[0]?.id || 'back');
+      const activeTeePreset = findActiveTeePreset(teePresets, activePresetKey);
+      const selectedTeePreset = findActiveTeePreset(teePresets, gs.teePreset || teePresets[0]?.id || 'back');
+      const is3dActive = webglAvail && rendererMode === '3d';
 
       // Sync top controls
       if (typeof document !== 'undefined' && document.querySelectorAll) {
@@ -335,6 +1091,12 @@
           b.classList.toggle('active', b.dataset.glCam === cameraMode);
         });
       }
+      const mapBtn = $('gl-map-toggle');
+      if (mapBtn) {
+        mapBtn.classList?.toggle?.('btn-cyan', showMinimap);
+        mapBtn.textContent = showMinimap ? 'Map [M]' : 'Map: OFF [M]';
+      }
+      syncGridAndFlyoverButtons(is3dActive);
       const courseSel = $('gl-course-select');
       if (courseSel) courseSel.value = gs.courseId || 'shotlab_links';
       const modeSel = $('gl-mode-select');
@@ -346,7 +1108,12 @@
       }
       const teeSel = $('gl-tee-select');
       if (teeSel) {
-        teeSel.value = gs.teePreset || 'back';
+        const teeSig = `${gs.courseId || 'shotlab_links'}|${activeHoles.length}|${teePresets.map((p) => `${p.id}:${p.totalYds}:${p.label}`).join(',')}`;
+        if (teeSel.dataset.sig !== teeSig) {
+          teeSel.dataset.sig = teeSig;
+          teeSel.innerHTML = teePresets.map((p) => `<option value="${esc(p.id)}">${esc(formatTeeOptionLabel(p))}</option>`).join('');
+        }
+        teeSel.value = selectedTeePreset.id;
         teeSel.disabled = gs.gameMode === 'scramble';
       }
 
@@ -357,20 +1124,22 @@
         routingBadge.className = `badge ${isArcade ? 'badge-amber' : 'badge-green'}`;
       }
 
+      const holeTeeYds = resolveHoleYardage(GG, hole, activeTeePreset);
       const titleEl = $('gl-links-title');
       if (titleEl) {
         const coursePrefix = activeCourse.id !== 'shotlab_links' ? `${activeCourse.name} · ` : '';
-        titleEl.textContent = `${coursePrefix}Hole #${hole.num}: ${hole.name} · Par ${hole.par} · ${gs.remainingYds}y (${hole.windLabel})${webglAvail && rendererMode === '3d' ? '' : ' · 2.5D'}`;
+        titleEl.textContent = `${coursePrefix}Hole #${hole.num}: ${hole.name} · Par ${hole.par} · ${holeTeeYds}y (${hole.windLabel})${is3dActive ? '' : ' · 2.5D'}`;
       }
 
       const holesEl = $('gl-links-holes');
       if (holesEl) {
         const isCompact18 = activeHoles.length > 9;
-        const holesSig = `${gs.courseId || 'shotlab_links'}|${gs.holeIdx}|${(gs.holeScores || []).join(',')}`;
+        const holesSig = `${gs.courseId || 'shotlab_links'}|${activeTeePreset.id}|${gs.holeIdx}|${(gs.holeScores || []).join(',')}`;
         if (holesEl.dataset.sig !== holesSig) {
           holesEl.dataset.sig = holesSig;
           holesEl.innerHTML = activeHoles.map((h, i) => {
             const sc = gs.holeScores[i];
+            const hYds = resolveHoleYardage(GG, h, activeTeePreset);
             const scoreCls = gs.holeIdx === i
               ? 'btn-cyan'
               : (typeof sc === 'number'
@@ -378,8 +1147,8 @@
                 : '');
             const pillTxt = isCompact18
               ? `#${h.num}${sc != null ? `·${sc}` : ''}`
-              : `#${h.num} (${h.yds}y)${sc != null ? ` · ${sc}` : ''}`;
-            const titleAttr = ` title="Hole #${h.num}: ${esc(h.name)} · Par ${h.par} · ${h.yds}y"`;
+              : `#${h.num} (${hYds}y)${sc != null ? ` · ${sc}` : ''}`;
+            const titleAttr = ` title="Hole #${h.num}: ${esc(h.name)} · Par ${h.par} · ${hYds}y"`;
             const compactStyle = isCompact18 ? ' style="padding:2px 6px;min-width:34px;"' : '';
             return `<button type="button" class="btn btn-xs ${scoreCls}" data-gl-hole="${i}"${titleAttr}${compactStyle}>${pillTxt}</button>`;
           }).join('');
@@ -387,6 +1156,7 @@
             b.onclick = () => {
               stopLinksAnim();
               linksAnimFlightRef = null;
+              minimapAimTarget = null;
               golfGameStore.loadHole(Number(b.dataset.glHole));
               renderLinks(getState(), false);
             };
@@ -440,6 +1210,7 @@
         const dzBtn = $('gl-btn-dropzone');
         if (dzBtn) {
           dzBtn.onclick = () => {
+            minimapAimTarget = null;
             golfGameStore.useDropZone();
             renderLinks(getState(), false);
           };
@@ -448,59 +1219,103 @@
 
       const vpHud = $('gl-viewport-hud');
       if (vpHud) {
-        const is3dActive = webglAvail && rendererMode === '3d';
         const camLabel = cameraMode === 'chase' ? 'Chase Cam' : cameraMode === 'pin' ? 'Pin Cam' : 'Tee Cam';
-        const activePresetKey = gs.gameMode === 'scramble'
-          ? ((gs.players || [])[gs.activePlayerIdx]?.teePreset || gs.teePreset || 'back')
-          : (gs.teePreset || 'back');
-        const teeLabel = GG.TEE_PRESETS?.[activePresetKey]?.label || 'Back';
         const windDeg = Number.isFinite(Number(hole.windDirDeg))
           ? Number(hole.windDirDeg)
           : Math.round(Math.atan2(hole.windVecX || 0, hole.windVecY || 0) * (180 / Math.PI));
+        const pinX = hole.green?.cx ?? 0;
+        const pinY = hole.green?.cy ?? hole.yds ?? 137;
+        const teeOrigin = GG.computeTeeOrigin ? GG.computeTeeOrigin(hole, activeTeePreset.id) : { x: 0, y: 0 };
+        const teeElevFt = GG.getHoleTerrainHeightFt
+          ? GG.getHoleTerrainHeightFt(hole, teeOrigin.x, teeOrigin.y)
+          : (Number(hole.terrainProfile?.teeElevFt) || 0);
+        const pinElevFt = GG.getHoleTerrainHeightFt
+          ? GG.getHoleTerrainHeightFt(hole, pinX, pinY)
+          : (Number(hole.terrainProfile?.greenElevFt) || 0);
+        const elevDeltaFt = Math.round(pinElevFt - teeElevFt);
+        const elevCls = elevDeltaFt >= 1 ? 'up' : elevDeltaFt <= -1 ? 'down' : '';
+        const elevTxt = elevDeltaFt >= 1
+          ? `Tee→Pin ↑${elevDeltaFt} ft`
+          : elevDeltaFt <= -1
+            ? `Tee→Pin ↓${Math.abs(elevDeltaFt)} ft`
+            : 'Tee→Pin Level';
+
+        const ratingSlopeTxt = (activeTeePreset.rating != null && activeTeePreset.slope != null)
+          ? ` · ${activeTeePreset.rating} / ${activeTeePreset.slope}`
+          : '';
+
         const fl = gs.lastFlight && gs.lastFlight.holeIdx === gs.holeIdx ? gs.lastFlight : null;
         const flOutcomeTxt = fl
           ? (fl.outcome === 'water' ? 'Splash' : fl.outcome === 'holed' ? 'HOLED' : `${fl.proxFt} ft`)
           : '';
+        const flTotalTxt = fl && Number.isFinite(Number(fl.totalYds)) ? `${Math.round(Number(fl.totalYds))}y tot` : '';
+        const flSpeedRaw = fl ? (fl.ballSpeedMph ?? fl.ballSpeed) : null;
+        const flSpeedTxt = Number.isFinite(Number(flSpeedRaw)) && Number(flSpeedRaw) > 0
+          ? `${Math.round(Number(flSpeedRaw))} mph`
+          : '';
+        let flOfflineVal = null;
+        if (fl && Number.isFinite(Number(fl.offlineYds))) {
+          flOfflineVal = Number(fl.offlineYds);
+        } else if (fl && fl.from && fl.to && Number.isFinite(Number(fl.to.x)) && Number.isFinite(Number(fl.from.x))) {
+          flOfflineVal = Number(fl.to.x) - Number(fl.from.x);
+        }
+        const flOfflineTxt = flOfflineVal !== null
+          ? (Math.abs(flOfflineVal) < 0.5 ? '0y off' : `${Math.round(Math.abs(flOfflineVal))}y ${flOfflineVal > 0 ? 'R' : 'L'}`)
+          : '';
+        const flLie = fl ? String(fl.outcome === 'water' ? 'water' : (fl.outcome === 'holed' ? 'holed' : (fl.lie || fl.outcome || gs.lie || 'fairway'))).toLowerCase() : '';
+
         const vpLeftTop = is3dActive ? `
           <div class="gl-vp-pill">
-            <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
-              <circle cx="11" cy="11" r="9.5" fill="rgba(15,23,42,0.85)" stroke="rgba(56,189,248,0.45)" stroke-width="1.2"/>
+            <svg width="24" height="24" viewBox="0 0 22 22" aria-hidden="true">
+              <circle cx="11" cy="11" r="9.5" fill="rgba(15,23,42,0.88)" stroke="rgba(56,189,248,0.5)" stroke-width="1.2"/>
               <g transform="rotate(${esc(windDeg)} 11 11)">
                 <line x1="11" y1="16.5" x2="11" y2="5.5" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"/>
                 <polygon points="11,3.5 8.2,8.5 13.8,8.5" fill="#38bdf8"/>
               </g>
             </svg>
             <div>
-              <div><strong>#${esc(hole.num)} ${esc(hole.name)}</strong> · Par ${esc(hole.par)}</div>
-              <div class="vp-sub mono">${esc(remTxt)} left · ${esc(hole.windLabel)}</div>
+              <div><strong>#${esc(hole.num)} ${esc(hole.name)}</strong> · Par ${esc(hole.par)} · <span class="mono">${esc(holeTeeYds)}y</span></div>
+              <div class="gl-vp-meta-row mono">
+                <span class="vp-sub">${esc(remTxt)} left</span>
+                <span class="gl-vp-elev ${elevCls}">${esc(elevTxt)}</span>
+                <span class="gl-vp-wind">${esc(hole.windLabel)}</span>
+              </div>
             </div>
           </div>` : '<div></div>';
+
         const vpRightTop = `
           <div class="gl-vp-pill mono">
-            <span>${esc(is3dActive ? `3D · ${camLabel}` : '2.5D Fallback')}</span>
-            <span class="vp-sub">${esc(teeLabel)} Tee</span>
+            <span class="gl-tee-dot" style="background:${esc(activeTeePreset.color)};"></span>
+            <span><strong>${esc(activeTeePreset.shortLabel)}</strong>${esc(ratingSlopeTxt)}</span>
+            <span class="vp-sub">${esc(is3dActive ? `3D · ${camLabel}` : '2.5D Fallback')}</span>
           </div>`;
-        const vpLeftBot = fl ? `
+
+        const vpShotStrip = fl ? `
           <div class="gl-vp-pill ${fl.outcome === 'water' ? 'water' : 'shot'} mono">
             <strong>${esc(fl.club)}</strong>
             <span>${esc(fl.carryYds)}y carry</span>
+            ${flTotalTxt ? `<span>${esc(flTotalTxt)}</span>` : ''}
             <span>${esc(fl.apexFt)}ft apex</span>
-            <span class="vp-sub">${esc(flOutcomeTxt)}</span>
-          </div>` : '<div></div>';
-        const vpRightBot = is3dActive
-          ? '<div class="gl-vp-hint mono">Drag: Orbit · Scroll: Zoom · [R] Reset</div>'
-          : '<div></div>';
+            ${flSpeedTxt ? `<span>${esc(flSpeedTxt)}</span>` : ''}
+            ${flOfflineTxt ? `<span>${esc(flOfflineTxt)}</span>` : ''}
+            <span class="gl-vp-lie-badge ${esc(flLie)}">${esc(flLie.toUpperCase())}</span>
+            ${flOutcomeTxt ? `<span class="vp-sub">${esc(flOutcomeTxt)}</span>` : ''}
+          </div>` : '';
+
+        const vpHint = is3dActive
+          ? '<div class="gl-vp-hint mono">[M] Map · [G] Grid · [F] Flyover · [R] Reset</div>'
+          : '';
 
         vpHud.innerHTML = `
           <div class="gl-vp-row">${vpLeftTop}${vpRightTop}</div>
-          <div class="gl-vp-row bottom">${vpLeftBot}${vpRightBot}</div>`;
+          <div class="gl-vp-row bottom"><div class="gl-vp-bot-stack">${vpShotStrip}${vpHint}</div></div>`;
       }
 
       const playersEl = $('gl-links-players');
       if (playersEl) {
         if (gs.gameMode === 'scramble' && Array.isArray(gs.players)) {
           playersEl.style.display = 'block';
-          const playersSig = `${gs.activePlayerIdx}|${gs.players.map((p) => `${p.id}:${p.name}:${p.teePreset}`).join(',')}|${(gs.scrambleCandidates || []).map((c) => `${c.playerId}:${c.proxFt}:${c.lie}`).join(',')}`;
+          const playersSig = `${gs.courseId || 'shotlab_links'}|${gs.activePlayerIdx}|${gs.players.map((p) => `${p.id}:${p.name}:${p.teePreset}`).join(',')}|${(gs.scrambleCandidates || []).map((c) => `${c.playerId}:${c.proxFt}:${c.lie}`).join(',')}`;
           if (playersEl.dataset.sig !== playersSig) {
             playersEl.dataset.sig = playersSig;
             const candByPlayer = new Map((gs.scrambleCandidates || []).map((c) => [c.playerId, c]));
@@ -512,15 +1327,13 @@
               ${gs.players.map((pl, idx) => {
                 const cand = candByPlayer.get(pl.id);
                 const isTurn = idx === gs.activePlayerIdx;
+                const plTee = findActiveTeePreset(teePresets, pl.teePreset);
                 return `
                   <div class="gl-player-row ${isTurn ? 'active' : ''}">
                     <span><strong>${esc(pl.name)}</strong> ${cand ? `<span class="badge badge-green">${esc(cand.proxFt)}ft (${esc(cand.lie)})</span>` : (isTurn ? '<span class="badge badge-cyan">HITTING</span>' : '<span class="dim">Waiting</span>')}</span>
                     <span class="flex-row" style="gap:4px;">
                       <select data-gl-ptee="${idx}" aria-label="${esc(pl.name)} tee" style="font-size:10.5px;">
-                        <option value="back" ${pl.teePreset === 'back' ? 'selected' : ''}>Back 100%</option>
-                        <option value="middle" ${pl.teePreset === 'middle' ? 'selected' : ''}>Mid 85%</option>
-                        <option value="forward" ${pl.teePreset === 'forward' ? 'selected' : ''}>Fwd 65%</option>
-                        <option value="kid" ${pl.teePreset === 'kid' ? 'selected' : ''}>Kid 40%</option>
+                        ${teePresets.map((tp) => `<option value="${esc(tp.id)}" ${plTee.id === tp.id ? 'selected' : ''}>${esc(tp.shortLabel)}${tp.id === 'kid' ? ' 40%' : (tp.totalYds ? ` · ${tp.totalYds.toLocaleString()}y` : '')}</option>`).join('')}
                       </select>
                       ${gs.players.length > 2 ? `<button type="button" class="btn btn-xs" data-gl-premove="${idx}" title="Remove player">✕</button>` : ''}
                     </span>
@@ -533,7 +1346,8 @@
                 const cur = (gs.players || []).map((p) => ({ ...p }));
                 if (cur.length >= 4) return;
                 const nIdx = cur.length + 1;
-                cur.push({ id: `p${nIdx}_${Date.now()}`, name: `Player ${nIdx}`, teePreset: 'forward' });
+                const defaultFwd = teePresets.find((t) => t.id === 'red' || t.id === 'forward')?.id || teePresets[teePresets.length - 1]?.id || 'forward';
+                cur.push({ id: `p${nIdx}_${Date.now()}`, name: `Player ${nIdx}`, teePreset: defaultFwd });
                 golfGameStore.setPlayers?.(cur);
                 renderLinks(getState(), false);
               };
@@ -587,7 +1401,8 @@
             </div>`;
           aimEl.querySelectorAll('[data-gl-aim]').forEach((b) => {
             b.onclick = () => {
-              golfGameStore.setAim(Number(b.dataset.glAim));
+              minimapAimTarget = null;
+              (golfGameStore.setAimOffset || golfGameStore.setAim)?.(Number(b.dataset.glAim));
               renderLinks(getState(), false);
             };
           });
@@ -604,6 +1419,7 @@
             nextBtn.onclick = () => {
               stopLinksAnim();
               linksAnimFlightRef = null;
+              minimapAimTarget = null;
               golfGameStore.nextHole();
               renderLinks(getState(), false);
             };
@@ -623,7 +1439,17 @@
       if (!roundsLoaded) refreshLeaderboard();
       else renderLeaderboard();
 
+      renderScorecard(gs, activeCourse, activeHoles, activeTeePreset, GG);
       updateViewport3DOr2D(hole, gs, animateNewFlight, webglAvail);
+
+      const minimapCvs = $('gl-minimap-canvas');
+      if (minimapCvs) {
+        const showMapNow = Boolean(showMinimap && links3d && links3d.isMounted());
+        if (minimapCvs.style) minimapCvs.style.display = showMapNow ? 'block' : 'none';
+        if (showMapNow) {
+          renderMinimap(hole, gs);
+        }
+      }
     }
 
     function renderUnreal(snap = getState()) {
@@ -720,9 +1546,9 @@
         });
       }
       const categories = checkedCats.length ? checkedCats : ['forgiving-scoring'];
-      const isWindsorDraft = /^windsor golf club$/i.test(rawName);
-      const slugBase = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'local_course';
-      const courseId = isWindsorDraft ? WINDSOR_DRAFT_PRESET.id : `${slugBase.slice(0, 40)}_opcd_gsp`;
+      const matchedPreset = matchDraftPreset(rawName);
+      const slugBase = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'neighborhood_course';
+      const courseId = matchedPreset ? matchedPreset.id : `${slugBase.slice(0, 40)}_opcd_gsp`;
       const courseObj = {
         id: courseId,
         name: rawName,
@@ -730,24 +1556,24 @@
         designer,
         par,
         holes,
-        altitudeFt: isWindsorDraft ? WINDSOR_DRAFT_PRESET.altitudeFt : 85,
-        tees: isWindsorDraft
-          ? { ...WINDSOR_DRAFT_PRESET.tees }
+        altitudeFt: matchedPreset ? matchedPreset.altitudeFt : 85,
+        tees: matchedPreset
+          ? { ...matchedPreset.tees }
           : { black: 6720, white: 6180, green: 5440, red: 4860, junior: 0, par3: 1450 },
-        holeRange: isWindsorDraft ? WINDSOR_DRAFT_PRESET.holeRange : '115-520y',
+        holeRange: matchedPreset ? matchedPreset.holeRange : '115-520y',
         favorite: true,
         rating: 5,
         difficulty: diff,
         categories,
         drillFocus: 'wedges',
-        bestFor: isWindsorDraft
-          ? WINDSOR_DRAFT_PRESET.bestFor.slice()
+        bestFor: matchedPreset
+          ? matchedPreset.bestFor.slice()
           : ['Driver Start-Line Trees', 'Wedge Matrix Prep', 'Slope Putting'],
-        drillNote: isWindsorDraft
-          ? WINDSOR_DRAFT_PRESET.drillNote
+        drillNote: matchedPreset
+          ? matchedPreset.drillNote
           : `${rawName} OPCD v4 build pairing target tee windows with validated green contours.`,
-        recommendedDrills: isWindsorDraft
-          ? WINDSOR_DRAFT_PRESET.recommendedDrills.slice()
+        recommendedDrills: matchedPreset
+          ? matchedPreset.recommendedDrills.slice()
           : ['driver-startline-fairway-challenge', 'wedge-clock-matrix-calibration'],
       };
       const roundObj = {
@@ -768,6 +1594,14 @@
       const preEl = $('gl-gs-draft-preview');
       if (preEl) {
         preEl.textContent = buildCourseDraftSnippet();
+      }
+      const cliEl = $('gl-gs-cli-hint');
+      if (cliEl) {
+        const rawName = ($('gl-gs-draft-name')?.value || '').trim();
+        const matchedPreset = matchDraftPreset(rawName);
+        cliEl.textContent = matchedPreset && matchedPreset.cliPackPath
+          ? `python courses/opcd_toolkit/validate_course_pack.py ${matchedPreset.cliPackPath}`
+          : 'python courses/opcd_toolkit/validate_course_pack.py courses/opcd_toolkit/starter_neighborhood_pack';
       }
     }
 
@@ -987,10 +1821,16 @@
         }
         if (gl.selectedCourseId) selectedCourseId = gl.selectedCourseId;
         if (golfGameStore) {
-          if (gl.linksCourseId) golfGameStore.setCourse?.(gl.linksCourseId);
+          if (gl.linksCourseId && gl.linksCourseId !== golfGameStore.state?.courseId) {
+            golfGameStore.setCourse?.(gl.linksCourseId);
+          }
           if (typeof gl.gimmeFt === 'number') golfGameStore.setGimmeFt(gl.gimmeFt);
-          if (gl.teePreset) golfGameStore.setTeePreset?.(gl.teePreset);
-          if (gl.gameMode) golfGameStore.setGameMode?.(gl.gameMode);
+          if (gl.teePreset && gl.teePreset !== golfGameStore.state?.teePreset) {
+            golfGameStore.setTeePreset?.(gl.teePreset);
+          }
+          if (gl.gameMode && gl.gameMode !== golfGameStore.state?.gameMode) {
+            golfGameStore.setGameMode?.(gl.gameMode);
+          }
         }
       }
 
@@ -1019,6 +1859,7 @@
       const mgRes = golfGameStore.applyShot(shot);
       if (mgRes?.recorded) {
         linksAnimFlightRef = null;
+        minimapAimTarget = null;
         if (golfGameStore.state.gameMode === 'ctp' && golfGameStore.state.ctpComplete) {
           const nonWater = (golfGameStore.state.ctpResults || []).filter((r) => r && r.outcome !== 'water' && Number.isFinite(r.proxFt));
           if (nonWater.length > 0) {
@@ -1035,10 +1876,135 @@
       return false;
     }
 
+    function isGreenGridEffectivelyVisible() {
+      const autoOn = Boolean(cameraMode === 'pin' || golfGameStore?.state?.lie === 'green');
+      return greenGridOverride !== null ? greenGridOverride : autoOn;
+    }
+
+    function syncGridAndFlyoverButtons(is3d = Boolean(links3d && links3d.isMounted())) {
+      const gridBtn = $('gl-grid-toggle');
+      if (gridBtn) {
+        const vis = is3d && isGreenGridEffectivelyVisible();
+        gridBtn.classList?.toggle?.('btn-cyan', vis);
+        gridBtn.textContent = vis ? 'Grid: ON [G]' : 'Grid [G]';
+        gridBtn.disabled = !is3d;
+      }
+      const flyBtn = $('gl-flyover-btn');
+      if (flyBtn) {
+        const activeNow = Boolean(flyoverActive && links3d && links3d.isFlyoverActive?.());
+        if (!activeNow && flyoverActive) flyoverActive = false;
+        flyBtn.classList?.toggle?.('btn-amber', activeNow);
+        flyBtn.textContent = activeNow ? '■ Stop [F]' : 'Flyover [F]';
+        flyBtn.disabled = !is3d && !activeNow;
+      }
+    }
+
     function resetCamera() {
       if (activeTrack === 'links' && links3d && links3d.isMounted()) {
+        flyoverActive = false;
         links3d.resetCamera();
+        syncGridAndFlyoverButtons(true);
       }
+    }
+
+    function toggleMinimap(forceVal = null) {
+      showMinimap = typeof forceVal === 'boolean' ? forceVal : !showMinimap;
+      if (activeTrack === 'links') {
+        renderLinks(getState(), false);
+      }
+      return showMinimap;
+    }
+
+    function toggleGreenGrid(forceVal = null) {
+      const is3d = Boolean(links3d && links3d.isMounted());
+      if (!is3d) {
+        syncGridAndFlyoverButtons(false);
+        return false;
+      }
+      const autoOn = Boolean(cameraMode === 'pin' || golfGameStore?.state?.lie === 'green');
+      const curVis = isGreenGridEffectivelyVisible();
+      const nextVis = forceVal === null || forceVal === undefined ? !curVis : Boolean(forceVal);
+      greenGridOverride = nextVis === autoOn ? null : nextVis;
+      links3d.setGreenGridVisible?.(greenGridOverride !== null ? greenGridOverride : nextVis);
+      syncGridAndFlyoverButtons(true);
+      return isGreenGridEffectivelyVisible();
+    }
+
+    function toggleFlyover() {
+      if (!links3d || !links3d.isMounted() || activeTrack !== 'links') {
+        flyoverActive = false;
+        syncGridAndFlyoverButtons(false);
+        return false;
+      }
+      if (flyoverActive || links3d.isFlyoverActive?.()) {
+        flyoverActive = false;
+        links3d.cancelAnimations?.();
+        syncGridAndFlyoverButtons(true);
+        return false;
+      }
+      const started = Boolean(links3d.startFlyover?.(() => {
+        flyoverActive = false;
+        syncGridAndFlyoverButtons(Boolean(links3d && links3d.isMounted()));
+      }));
+      flyoverActive = started && Boolean(links3d.isFlyoverActive?.());
+      syncGridAndFlyoverButtons(Boolean(links3d && links3d.isMounted()));
+      return started;
+    }
+
+    function handleMinimapClick(ev) {
+      if (!ev || !golfGameStore || activeTrack !== 'links') return null;
+      const gs = golfGameStore.state;
+      const hole = golfGameStore.currentHole?.();
+      const cvs = $('gl-minimap-canvas');
+      if (!gs || !hole || !cvs || gs.lie === 'holed') return null;
+      const holeKey = `${gs.courseId || 'shotlab_links'}:${hole.id}`;
+      if (!lastMinimapTransform || lastMinimapTransform.holeKey !== holeKey) {
+        renderMinimap(hole, gs);
+      }
+      const xf = lastMinimapTransform;
+      if (!xf || xf.holeKey !== holeKey) return null;
+
+      let px;
+      let py;
+      if (typeof cvs.getBoundingClientRect === 'function' && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+        const rect = cvs.getBoundingClientRect();
+        const rw = Math.max(1, Number(rect.width) || xf.W);
+        const rh = Math.max(1, Number(rect.height) || xf.H);
+        px = ((ev.clientX - rect.left) / rw) * xf.W;
+        py = ((ev.clientY - rect.top) / rh) * xf.H;
+      } else {
+        px = Number(ev.offsetX ?? ev.x);
+        py = Number(ev.offsetY ?? ev.y);
+      }
+      if (!Number.isFinite(px) || !Number.isFinite(py)) return null;
+      // Ignore clicks on top radar header strip & bottom footer hint strip
+      if (py < 19 || py > xf.H - 13) return null;
+
+      const wx = xf.invX(px);
+      const wy = xf.invY(py);
+      const ball = gs.ballPos || { x: 0, y: 0 };
+      const pinX = hole.green?.cx ?? 0;
+      const pinY = hole.green?.cy ?? hole.yds ?? 137;
+      const dxTarget = wx - ball.x;
+      const dyTarget = wy - ball.y;
+      const carryYds = Math.round(Math.hypot(dxTarget, dyTarget));
+      if (carryYds < 2) return null;
+
+      const pinAngle = Math.atan2(pinX - ball.x, pinY - ball.y);
+      const clickAngle = Math.atan2(dxTarget, dyTarget);
+      const rawDeg = Math.atan2(Math.sin(clickAngle - pinAngle), Math.cos(clickAngle - pinAngle)) * (180 / Math.PI);
+      const clampedDeg = Math.max(-20, Math.min(20, Math.round(rawDeg)));
+
+      (golfGameStore.setAimOffset || golfGameStore.setAim)?.(clampedDeg);
+      minimapAimTarget = {
+        holeKey,
+        x: wx,
+        y: wy,
+        carryYds,
+        aimDeg: clampedDeg,
+      };
+      renderLinks(getState(), false);
+      return minimapAimTarget;
     }
 
     function init() {
@@ -1075,11 +2041,51 @@
       if ($('gl-cam-reset')) {
         $('gl-cam-reset').onclick = () => resetCamera();
       }
+      if ($('gl-map-toggle')) {
+        $('gl-map-toggle').onclick = () => toggleMinimap();
+      }
+      if ($('gl-grid-toggle')) {
+        $('gl-grid-toggle').onclick = () => toggleGreenGrid();
+      }
+      if ($('gl-flyover-btn')) {
+        $('gl-flyover-btn').onclick = () => toggleFlyover();
+      }
+      if ($('gl-minimap-canvas')) {
+        $('gl-minimap-canvas').onclick = (ev) => handleMinimapClick(ev);
+      }
+      if (!keydownHandler) {
+        keydownHandler = (ev) => {
+          if (!ev || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+          const k = String(ev.key || '').toLowerCase();
+          if (k !== 'm' && k !== 'g' && k !== 'f') return;
+          const tag = String(ev.target?.tagName || '').toUpperCase();
+          if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+          if (typeof document !== 'undefined' && document.querySelector?.('dialog[open]')) return;
+          const modeEl = $('mode-gamelab');
+          if (modeEl && modeEl.classList && !modeEl.classList.contains('active')) return;
+          if (activeTrack !== 'links') return;
+          const mgOv = $('mat-glance-overlay');
+          if (mgOv && mgOv.classList && !mgOv.classList.contains('hidden')) return;
+          const kzOv = $('kids-zone-overlay');
+          if (kzOv && kzOv.classList && !kzOv.classList.contains('hidden')) return;
+          ev.stopImmediatePropagation?.();
+          ev.stopPropagation?.();
+          if (k === 'm') toggleMinimap();
+          else if (k === 'g') toggleGreenGrid();
+          else if (k === 'f') toggleFlyover();
+        };
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('keydown', keydownHandler, true);
+        } else if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('keydown', keydownHandler, true);
+        }
+      }
       if ($('gl-course-select')) {
         $('gl-course-select').onchange = (e) => {
           const courseId = golfGameStore?.setCourse?.(e.target.value) || 'shotlab_links';
           stopLinksAnim();
           linksAnimFlightRef = null;
+          minimapAimTarget = null;
           loadedHoleKey3d = null;
           api.updateStudioState?.({ gameLab: { linksCourseId: courseId } });
           renderLinks(getState(), false);
@@ -1090,6 +2096,7 @@
           const mode = golfGameStore?.setGameMode?.(e.target.value) || 'solo';
           stopLinksAnim();
           linksAnimFlightRef = null;
+          minimapAimTarget = null;
           api.updateStudioState?.({ gameLab: { gameMode: mode } });
           syncRoutingMode(getState());
           renderLinks(getState(), false);
@@ -1098,6 +2105,7 @@
       if ($('gl-tee-select')) {
         $('gl-tee-select').onchange = (e) => {
           const tee = golfGameStore?.setTeePreset?.(e.target.value) || 'back';
+          minimapAimTarget = null;
           api.updateStudioState?.({ gameLab: { teePreset: tee } });
           renderLinks(getState(), false);
         };
@@ -1139,18 +2147,21 @@
 
       if ($('mg-btn-sim')) {
         $('mg-btn-sim').onclick = () => {
+          minimapAimTarget = null;
           golfGameStore?.simulateTestSwing('good');
           renderLinks(getState(), true);
         };
       }
       if ($('mg-btn-sim-slice')) {
         $('mg-btn-sim-slice').onclick = () => {
+          minimapAimTarget = null;
           golfGameStore?.simulateTestSwing('slice');
           renderLinks(getState(), true);
         };
       }
       if ($('mg-btn-sim-water')) {
         $('mg-btn-sim-water').onclick = () => {
+          minimapAimTarget = null;
           golfGameStore?.simulateTestSwing('water');
           renderLinks(getState(), true);
         };
@@ -1159,6 +2170,7 @@
         $('mg-btn-reset').onclick = () => {
           stopLinksAnim();
           linksAnimFlightRef = null;
+          minimapAimTarget = null;
           golfGameStore?.resetRound();
           renderLinks(getState(), false);
         };
@@ -1206,7 +2218,7 @@
         };
       }
 
-      // Track C static filter toolbar + Course Draft form
+      // Track C static filter toolbar + Neighborhood Draft form
       if ($('gl-gs-cat')) {
         $('gl-gs-cat').onchange = (e) => {
           courseCategory = e.target.value || 'ALL';
@@ -1230,23 +2242,37 @@
           chk.onchange = () => updateDraftPreview();
         });
       }
+      const applyDraftPreset = (preset, toastMsg) => {
+        if (!preset) return;
+        if ($('gl-gs-draft-name')) $('gl-gs-draft-name').value = preset.name;
+        if ($('gl-gs-draft-loc')) $('gl-gs-draft-loc').value = preset.location;
+        if ($('gl-gs-draft-designer')) $('gl-gs-draft-designer').value = preset.designer;
+        if ($('gl-gs-draft-diff')) $('gl-gs-draft-diff').value = preset.difficulty;
+        if ($('gl-gs-draft-holes')) $('gl-gs-draft-holes').value = String(preset.holes);
+        if ($('gl-gs-draft-par')) $('gl-gs-draft-par').value = String(preset.par);
+        const catWrap = $('gl-gs-draft-cats');
+        if (catWrap && typeof catWrap.querySelectorAll === 'function') {
+          const presetCatSet = new Set(preset.categories);
+          catWrap.querySelectorAll('input[type="checkbox"]').forEach((chk) => {
+            chk.checked = presetCatSet.has(chk.value);
+          });
+        }
+        updateDraftPreview();
+        showToast(toastMsg || `Loaded ${preset.name} OPCD draft preset!`);
+      };
       if ($('gl-gs-preset-windsor')) {
         $('gl-gs-preset-windsor').onclick = () => {
-          if ($('gl-gs-draft-name')) $('gl-gs-draft-name').value = WINDSOR_DRAFT_PRESET.name;
-          if ($('gl-gs-draft-loc')) $('gl-gs-draft-loc').value = WINDSOR_DRAFT_PRESET.location;
-          if ($('gl-gs-draft-designer')) $('gl-gs-draft-designer').value = WINDSOR_DRAFT_PRESET.designer;
-          if ($('gl-gs-draft-diff')) $('gl-gs-draft-diff').value = WINDSOR_DRAFT_PRESET.difficulty;
-          if ($('gl-gs-draft-holes')) $('gl-gs-draft-holes').value = String(WINDSOR_DRAFT_PRESET.holes);
-          if ($('gl-gs-draft-par')) $('gl-gs-draft-par').value = String(WINDSOR_DRAFT_PRESET.par);
-          const catWrap = $('gl-gs-draft-cats');
-          if (catWrap && typeof catWrap.querySelectorAll === 'function') {
-            const presetCatSet = new Set(WINDSOR_DRAFT_PRESET.categories);
-            catWrap.querySelectorAll('input[type="checkbox"]').forEach((chk) => {
-              chk.checked = presetCatSet.has(chk.value);
-            });
-          }
-          updateDraftPreview();
-          showToast('Loaded Windsor Golf Club OPCD draft preset!');
+          applyDraftPreset(WINDSOR_DRAFT_PRESET, 'Loaded Windsor Golf Club OPCD draft preset!');
+        };
+      }
+      if ($('gl-gs-preset-woodcreek')) {
+        $('gl-gs-preset-woodcreek').onclick = () => {
+          applyDraftPreset(WOODCREEK_DRAFT_PRESET, 'Loaded Woodcreek Golf Club OPCD draft preset!');
+        };
+      }
+      if ($('gl-gs-preset-morgancreek')) {
+        $('gl-gs-preset-morgancreek').onclick = () => {
+          applyDraftPreset(MORGAN_CREEK_DRAFT_PRESET, 'Loaded Morgan Creek Golf Club OPCD draft preset!');
         };
       }
       if ($('gl-gs-copy-snippet')) {
@@ -1293,12 +2319,22 @@
       onLeaveMode,
       destroy,
       resetCamera,
+      toggleMinimap,
+      toggleGreenGrid,
+      toggleFlyover,
+      handleMinimapClick,
+      renderMinimap,
       handleIncomingShot,
       buildCourseDraftSnippet,
+      buildNeighborhoodDraftSnippet: buildCourseDraftSnippet,
       getActiveTrack: () => activeTrack,
       getSelectedCourseId: () => selectedCourseId,
       getRendererMode: () => rendererMode,
       getCameraMode: () => cameraMode,
+      isMinimapVisible: () => showMinimap,
+      isGreenGridVisible: () => isGreenGridEffectivelyVisible(),
+      getMinimapAimTarget: () => minimapAimTarget,
+      isFlyoverActive: () => Boolean(flyoverActive && links3d && links3d.isFlyoverActive?.()),
       isLinks3DMounted: () => Boolean(links3d && links3d.isMounted()),
     };
   }

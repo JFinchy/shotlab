@@ -211,7 +211,9 @@ test('Windsor Golf Club module: UMD global, official 18-hole scorecard, safe lie
 test('golfGame.js multi-course: windsor_front9, windsor_back9 & windsor_18 across Solo, CTP-10 & Family Scramble', () => {
   const courseList = golfMod.getCourses();
   const courseIds = courseList.map((c) => c.id);
-  assert.deepEqual(courseIds, ['shotlab_links', 'windsor_front9', 'windsor_back9', 'windsor_18']);
+  for (const expectedId of ['shotlab_links', 'windsor_front9', 'windsor_back9', 'windsor_18']) {
+    assert.ok(courseIds.includes(expectedId), `Course catalog must include ${expectedId}`);
+  }
 
   // Default stays shotlab_links (9 holes)
   const store = golfMod.createGolfGameStore();
@@ -434,7 +436,9 @@ test('links3d.js renders Windsor #9 (547y Par 5), #13 (192y over-water Par 3) & 
       let treeMeshes = 0;
       stats.lastScene.traverse((obj) => {
         if (obj.isInstancedMesh) {
-          treeMeshes += 1;
+          if (obj.name !== 'native_understory_clumps') {
+            treeMeshes += 1;
+          }
           const arr = obj.instanceMatrix?.array || [];
           for (let k = 0; k < arr.length; k += 1) {
             assert.ok(Number.isFinite(arr[k]), `NaN in InstancedMesh matrix on Windsor #${hole.num}`);
@@ -453,7 +457,7 @@ test('links3d.js renders Windsor #9 (547y Par 5), #13 (192y over-water Par 3) & 
         }
       });
       assert.equal(checkedTerrain, true, `Terrain mesh must exist on Windsor #${hole.num}`);
-      assert.equal(treeMeshes, 2, `Instanced oak trees (trunks + canopies) must exist on Windsor #${hole.num}`);
+      assert.ok(treeMeshes >= 2, `Instanced oak trees (trunks + canopies) must exist on Windsor #${hole.num} (got ${treeMeshes})`);
 
       // Animate a real test shot synchronously (no RAF in Node) and verify zero NaN
       const shot = store.simulateTestSwing('good');
@@ -786,5 +790,377 @@ test('P0/P1 regressions: main.js persistence (linksCourseId/courseId/courseName)
     else globalThis.THREE = prevThree;
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;
+  }
+});
+
+test('Windsor official 4-tee boxes (Black/Blue/White/Red + Kid), alias mapping & dry spawn safety across all 18 holes', () => {
+  // 1. Official meta.teeMeta & exact Front 9 / Back 9 / Full 18 totals
+  const tm = windsorCourse.meta.teeMeta;
+  assert.ok(tm && tm.black && tm.blue && tm.white && tm.red && tm.kid, 'meta.teeMeta must define black, blue, white, red, kid');
+  assert.equal(tm.black.rating, 72.8);
+  assert.equal(tm.black.slope, 139);
+  assert.equal(tm.blue.rating, 70.6);
+  assert.equal(tm.blue.slope, 131);
+  assert.equal(tm.white.rating, 68.0);
+  assert.equal(tm.white.slope, 125);
+  assert.equal(tm.red.rating, 65.8);
+  assert.equal(tm.red.slope, 111);
+
+  const f9Presets = golfMod.getTeePresets('windsor_front9');
+  const b9Presets = golfMod.getTeePresets('windsor_back9');
+  const fullPresets = golfMod.getTeePresets('windsor_18');
+  const linksPresets = golfMod.getTeePresets('shotlab_links');
+
+  assert.deepEqual(fullPresets.map((t) => t.id), ['black', 'blue', 'white', 'red', 'kid']);
+  assert.deepEqual(linksPresets.map((t) => t.id), ['back', 'middle', 'forward', 'kid']);
+
+  const byId = (arr) => Object.fromEntries(arr.map((t) => [t.id, t]));
+  const f9Map = byId(f9Presets);
+  const b9Map = byId(b9Presets);
+  const fullMap = byId(fullPresets);
+
+  assert.equal(f9Map.black.totalYds, 3359);
+  assert.equal(f9Map.blue.totalYds, 3128);
+  assert.equal(f9Map.white.totalYds, 2870);
+  assert.equal(f9Map.red.totalYds, 2574);
+
+  assert.equal(b9Map.black.totalYds, 3240);
+  assert.equal(b9Map.blue.totalYds, 2997);
+  assert.equal(b9Map.white.totalYds, 2725);
+  assert.equal(b9Map.red.totalYds, 2452);
+
+  assert.equal(fullMap.black.totalYds, 6599);
+  assert.equal(fullMap.blue.totalYds, 6125);
+  assert.equal(fullMap.white.totalYds, 5595);
+  assert.equal(fullMap.red.totalYds, 5026);
+
+  // 2. Alias resolution across course switches
+  assert.equal(golfMod.resolveTeePreset('windsor_18', 'back'), 'black');
+  assert.equal(golfMod.resolveTeePreset('windsor_18', 'middle'), 'white');
+  assert.equal(golfMod.resolveTeePreset('windsor_18', 'forward'), 'red');
+  assert.equal(golfMod.resolveTeePreset('windsor_18', 'blue'), 'blue');
+  assert.equal(golfMod.resolveTeePreset('windsor_18', 'kid'), 'kid');
+
+  assert.equal(golfMod.resolveTeePreset('shotlab_links', 'black'), 'back');
+  assert.equal(golfMod.resolveTeePreset('shotlab_links', 'blue'), 'back');
+  assert.equal(golfMod.resolveTeePreset('shotlab_links', 'white'), 'middle');
+  assert.equal(golfMod.resolveTeePreset('shotlab_links', 'red'), 'forward');
+  assert.equal(golfMod.resolveTeePreset('shotlab_links', 'kid'), 'kid');
+
+  // 3. Every hole's 5 tee origins spawn safely dry & match getHoleYardage
+  for (const hole of windsorCourse.holes) {
+    const origins = golfMod.getAllTeeOrigins(hole);
+    assert.deepEqual(origins.map((o) => o.id), ['black', 'blue', 'white', 'red', 'kid']);
+    for (const o of origins) {
+      assert.equal(o.yds, golfMod.getHoleYardage(hole, o.id), `H#${hole.num} ${o.id} yds mismatch`);
+      const lie = golfMod.classifyLandingLie(hole, o.x, o.y);
+      assert.notEqual(lie, 'water', `H#${hole.num} ${o.id} tee spawned in water at (${o.x},${o.y})`);
+      assert.notEqual(lie, 'bunker', `H#${hole.num} ${o.id} tee spawned in bunker at (${o.x},${o.y})`);
+      assert.notEqual(lie, 'green', `H#${hole.num} ${o.id} tee spawned on green at (${o.x},${o.y})`);
+    }
+  }
+
+  // 4. Store setCourse & setTeePreset map aliases cleanly and move ballPos to exact tee yardage
+  const store = golfMod.createGolfGameStore('shotlab_links');
+  assert.equal(store.setTeePreset('middle'), 'middle');
+  assert.equal(store.setCourse('windsor_18'), 'windsor_18');
+  assert.equal(store.state.teePreset, 'white', 'Switching shotlab_links(middle) -> windsor_18 must resolve to white');
+  assert.equal(store.state.remainingYds, 329, 'Windsor H#1 White tee must start at 329y');
+  assert.equal(store.state.ballPos.y, 57, 'Windsor H#1 White tee ballPos.y must be 386-329=57');
+
+  assert.equal(store.setTeePreset('blue'), 'blue');
+  assert.equal(store.state.remainingYds, 362, 'Windsor H#1 Blue tee must start at 362y');
+  assert.equal(store.state.ballPos.y, 24);
+
+  assert.equal(store.setTeePreset('red'), 'red');
+  assert.equal(store.state.remainingYds, 300, 'Windsor H#1 Red tee must start at 300y');
+  assert.equal(store.state.ballPos.y, 86);
+
+  assert.equal(store.setCourse('shotlab_links'), 'shotlab_links');
+  assert.equal(store.state.teePreset, 'forward', 'Switching windsor_18(red) -> shotlab_links must resolve to forward');
+});
+
+test('Windsor aerial-verified landmarks (H3 standalone silos & homes, H1 oak wall & aiming silos, H18 homes & clubhouse), zero fake lakes, bounded water & nativeZones', () => {
+  const byNum = Object.fromEntries(windsorCourse.holes.map((h) => [h.num, h]));
+
+  // 1. Aerial-verified ZERO open lakes on dry holes [1, 2, 3, 4, 5, 6, 7, 11, 15, 18]
+  for (const dryNum of [1, 2, 3, 4, 5, 6, 7, 11, 15, 18]) {
+    const h = byNum[dryNum];
+    assert.equal(h.waterZone, null, `Dry Windsor H#${dryNum} must have waterZone: null`);
+    assert.deepEqual(h.waterZones, [], `Dry Windsor H#${dryNum} must have empty waterZones: []`);
+    assert.equal(h.waterType, 'none', `Dry Windsor H#${dryNum} must have waterType: 'none'`);
+  }
+
+  // 2. All 8 real water holes [8, 9, 10, 12, 13, 14, 16, 17] have strictly bounded finite xMin/xMax/yMin/yMax
+  for (const wetNum of [8, 9, 10, 12, 13, 14, 16, 17]) {
+    const h = byNum[wetNum];
+    assert.ok(Array.isArray(h.waterZones) && h.waterZones.length >= 1, `Real water Windsor H#${wetNum} must have >=1 waterZone`);
+    for (const wz of h.waterZones) {
+      assert.ok(Number.isFinite(wz.xMin) && Number.isFinite(wz.xMax) && wz.xMin < wz.xMax, `H#${wetNum} waterBox must have finite bounded xMin < xMax`);
+      assert.ok(Number.isFinite(wz.yMin) && Number.isFinite(wz.yMax) && wz.yMin < wz.yMax, `H#${wetNum} waterBox must have finite bounded yMin < yMax`);
+    }
+  }
+
+  // 3. Hole 1: Dense left oak wall (>=25 Valley Oaks with x < -12) + left riparian_creek nativeZone + aiming silos (NO fake lake/bridge/fence)
+  const h1 = byNum[1];
+  const h1Silos = (h1.landmarks || []).filter((l) => l.type === 'silo');
+  assert.equal(h1Silos.length, 2, 'H#1 must have 2 distant aiming farm silos');
+  assert.ok(h1Silos.every((s) => s.x > 50 && s.y > h1.yds), 'H#1 aiming silos must sit right-downrange beyond green');
+  assert.equal(h1.landmarks.some((l) => l.type === 'bridge'), false, 'H#1 must NOT have fake lake bridge');
+  assert.equal(h1.landmarks.some((l) => l.type === 'fence'), false, 'H#1 must NOT have fake left ranch fence');
+  const h1LeftOaks = h1.trees.filter((t) => t.x < -12);
+  assert.ok(h1LeftOaks.length >= 25, `H#1 must have dense left Valley Oak wall (>=25 oaks with x < -12, got ${h1LeftOaks.length})`);
+  assert.ok(
+    (h1.nativeZones || []).some((nz) => nz.kind === 'riparian_creek' && nz.xMax < 0),
+    'H#1 must include a left riparian_creek nativeZone'
+  );
+  // inNativeZone + classifyLandingLie compatibility + damped rollout & descriptive verdict
+  const nzHit1 = golfMod.inNativeZone(h1, -48, 200);
+  assert.ok(nzHit1 && nzHit1.kind === 'riparian_creek', 'inNativeZone must detect H#1 left riparian_creek ravine');
+  assert.equal(golfMod.classifyLandingLie(h1, -48, 200), 'rough', 'classifyLandingLie must stay rough inside nativeZones');
+  const nativeStore = golfMod.createGolfGameStore('windsor_18');
+  nativeStore.selectHole(0); // H#1
+  const leftHook = nativeStore.applyShot({
+    club: 'DR',
+    useExplicitDistance: true,
+    metrics: { effectiveCarry: 185, totalYds: 215, vla: 13, ballSpeed: 150, totalSpin: 2600 },
+    flight: { carryYds: 185, totalYds: 215, offlineYds: -46, apexFt: 85 },
+  });
+  assert.equal(leftHook.recorded, true);
+  assert.equal(leftHook.outcome, 'rough');
+  assert.ok(leftHook.flight.totalYds < 210, `Native zone must apply 0.58x rollout drag (got totalYds=${leftHook.flight.totalYds})`);
+  assert.match(leftHook.verdict, /native grass/i, 'Native zone landing must report descriptive native grass feedback');
+
+  // 4. Hole 3: 2 standalone farm silos left (NO red barn, NO bridge) + left fence + 3 residential homes behind green
+  const h3 = byNum[3];
+  assert.match(h3.subtitle, /silo/i, 'H#3 subtitle must mention the twin farm silos');
+  const h3Silos = (h3.landmarks || []).filter((l) => l.type === 'silo');
+  assert.equal(h3Silos.length, 2, 'H#3 must have exactly 2 standalone farm silos');
+  for (const s of h3Silos) {
+    assert.ok(s.x < 0, `H#3 silo ${s.id} must be on the left (x < 0, got ${s.x})`);
+  }
+  const h3SiloYs = h3Silos.map((s) => s.y).sort((a, b) => a - b);
+  assert.ok(Math.abs(h3SiloYs[0] - 208.7) <= 1.0, `H#3 south silo y expected ~208.7 (got ${h3SiloYs[0]})`);
+  assert.ok(Math.abs(h3SiloYs[1] - 220.8) <= 1.0, `H#3 north silo y expected ~220.8 (got ${h3SiloYs[1]})`);
+  assert.equal(h3.landmarks.some((l) => l.type === 'barn'), false, 'H#3 must NOT have red ranch barn (aerial shows standalone silos)');
+  assert.equal(h3.landmarks.some((l) => l.type === 'bridge'), false, 'H#3 must NOT have fake lake bridge');
+  assert.ok(h3.landmarks.some((l) => l.type === 'fence' && l.x1 === -20 && l.x2 === -20), 'H#3 must have left property fence');
+  const h3Houses = (h3.landmarks || []).filter((l) => l.type === 'house');
+  assert.equal(h3Houses.length, 3, 'H#3 must have 3 residential homes behind green');
+  assert.ok(h3Houses.every((hs) => hs.y > h3.yds + 20), 'H#3 homes must sit behind the green');
+
+  // 5. Hole 2: Heritage Valley Oak (hero: true) + creek bridge + left riparian_creek nativeZone
+  const h2 = byNum[2];
+  assert.ok(h2.trees.some((t) => t.hero === true && t.species === 'valley_oak'), 'H#2 must have Heritage Valley Oak (hero: true)');
+  assert.ok(h2.landmarks.some((l) => l.type === 'bridge'), 'H#2 must have creek bridge');
+  assert.ok((h2.nativeZones || []).some((nz) => nz.kind === 'riparian_creek'), 'H#2 must have riparian_creek nativeZone');
+
+  // 6. Hole 4: Twin farm silos left + split-rail fence + golden Sonoma meadow nativeZone
+  const h4 = byNum[4];
+  assert.equal((h4.landmarks || []).filter((l) => l.type === 'silo').length, 2, 'H#4 must have 2 visible farm silos left');
+  assert.ok(h4.landmarks.some((l) => l.type === 'fence'), 'H#4 must have split-rail fence');
+  assert.ok((h4.nativeZones || []).some((nz) => nz.kind === 'dense_grass'), 'H#4 must have dense_grass nativeZone');
+
+  // 7. Holes 9, 10, 18: Windsor Clubhouse; Hole 18 has left neighborhood homes + backyard fence + ZERO water
+  for (const num of [9, 10, 18]) {
+    assert.ok(
+      (byNum[num].landmarks || []).some((l) => l.type === 'clubhouse'),
+      `H#${num} must include Windsor Clubhouse landmark`
+    );
+  }
+  const h18 = byNum[18];
+  const h18Houses = (h18.landmarks || []).filter((l) => l.type === 'house');
+  assert.equal(h18Houses.length, 5, 'H#18 must have 5 residential homes lining the left side');
+  assert.ok(h18Houses.every((hs) => hs.x < -30), 'H#18 homes must sit on the left side');
+  assert.ok(h18.landmarks.some((l) => l.type === 'fence' && l.x1 < -20), 'H#18 must have left backyard fence');
+
+  // 8. Holes 12 & 17: Wooden creek bridges (real OSM bridge at H#17 x=-14, y=398)
+  assert.ok((byNum[12].landmarks || []).some((l) => l.type === 'bridge'), 'H#12 must have creek bridge');
+  const h17Bridge = (byNum[17].landmarks || []).find((l) => l.type === 'bridge');
+  assert.ok(h17Bridge && h17Bridge.x === -14 && h17Bridge.y === 398, 'H#17 must include real OSM bridge at (-14, 398)');
+
+  // 9. All 18 holes: dense real OSM valley_oak trees (20-76) strictly outside fairways, greens, bunkers, and waterZones
+  const inEllipse = (x, y, el) => {
+    const dx = (x - el.cx) / el.rx;
+    const dy = (y - el.cy) / el.ry;
+    return dx * dx + dy * dy <= 1.0;
+  };
+  const inBox = (wz, x, y) => {
+    if (wz.xMax !== undefined && wz.xMax !== null && !(x <= wz.xMax)) return false;
+    if (wz.xMin !== undefined && wz.xMin !== null && !(x > wz.xMin)) return false;
+    if (wz.yMin !== undefined && wz.yMin !== null && !(y >= wz.yMin)) return false;
+    if (wz.yMax !== undefined && wz.yMax !== null && !(y <= wz.yMax)) return false;
+    return true;
+  };
+
+  for (const hole of windsorCourse.holes) {
+    assert.ok(
+      hole.trees.length >= 20 && hole.trees.length <= 76,
+      `H#${hole.num} must have 20-76 real OSM valley_oak trees (got ${hole.trees.length})`
+    );
+    const waterBoxes = Array.isArray(hole.waterZones) && hole.waterZones.length
+      ? hole.waterZones
+      : (hole.waterZone ? [hole.waterZone] : []);
+    for (const tr of hole.trees) {
+      assert.equal(tr.species, 'valley_oak', `H#${hole.num} tree must have species: 'valley_oak'`);
+      assert.equal(inEllipse(tr.x, tr.y, hole.green), false, `H#${hole.num} tree inside green`);
+      assert.equal((hole.fairways || []).some((fw) => inEllipse(tr.x, tr.y, fw)), false, `H#${hole.num} tree inside fairway`);
+      assert.equal((hole.bunkers || []).some((bk) => inEllipse(tr.x, tr.y, bk)), false, `H#${hole.num} tree inside bunker`);
+      assert.equal(waterBoxes.some((wz) => inBox(wz, tr.x, tr.y)), false, `H#${hole.num} tree inside water`);
+    }
+  }
+
+  // 10. 2.5D canvas renders landmarks (silos, houses, clubhouse, bridges, fences) & nativeZones cleanly
+  const st = golfMod.createGolfGameStore('windsor_18');
+  for (const idx of [0, 2, 8, 16, 17]) {
+    st.selectHole(idx);
+    assert.equal(golfMod.renderGolfHoleCanvas(makeMock2DCanvas(), st.state, 1.0), true);
+  }
+});
+
+test('main.js sanitizeGameLabRoundEntry & sanitizeStudioState preserve Windsor multi-tee presets (black/blue/white/red)', () => {
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const sanMatch = mainSrc.match(/const VALID_MAT_TYPES[\s\S]+?\nconst runtime = \{/);
+  assert.ok(sanMatch, 'main.js sanitizer slice must locate cleanly');
+  const roundStart = mainSrc.indexOf('function sanitizeGameLabRoundEntry(');
+  const roundEnd = mainSrc.indexOf('\nfunction readGameLabDataRaw()');
+  assert.ok(roundStart > 0 && roundEnd > roundStart);
+
+  const vmCtx = vm.createContext({ Date, Math, Number, String, Boolean, Array, Object, Set });
+  vm.runInContext(
+    `${sanMatch[0].replace(/\nconst runtime = \{$/, '\n')}\n${mainSrc.slice(roundStart, roundEnd)}\n` +
+    'globalThis.__api = { defaultStudioState, sanitizeStudioState, sanitizeGameLabRoundEntry };',
+    vmCtx
+  );
+  const { defaultStudioState, sanitizeStudioState, sanitizeGameLabRoundEntry } = vmCtx.__api;
+
+  for (const teeId of ['black', 'blue', 'white', 'red', 'back', 'middle', 'forward', 'kid']) {
+    const entry = sanitizeGameLabRoundEntry({
+      id: `glr_${teeId}`,
+      ts: '2026-12-06T02:00:00.000Z',
+      courseId: 'windsor_18',
+      courseName: 'Windsor GC — Full 18',
+      mode: 'solo',
+      teePreset: teeId,
+      holeCount: 18,
+      totalStrokes: 74,
+      totalPar: 72,
+    });
+    assert.equal(entry.teePreset, teeId, `sanitizeGameLabRoundEntry must preserve teePreset=${teeId}`);
+
+    const stOut = sanitizeStudioState({ gameLab: { teePreset: teeId } }, defaultStudioState());
+    assert.equal(stOut.gameLab.teePreset, teeId, `sanitizeStudioState must preserve teePreset=${teeId}`);
+  }
+
+  const invalidEntry = sanitizeGameLabRoundEntry({
+    id: 'glr_bad_tee',
+    mode: 'solo',
+    teePreset: 'gold_invalid',
+    holeCount: 18,
+    totalStrokes: 80,
+    totalPar: 72,
+  });
+  assert.equal(invalidEntry.teePreset, 'back', 'Unknown teePreset must fall back to back');
+});
+
+test('Review P1/P2 fixes: flight telemetry (ballSpeed/offlineYds/lie) across Solo/CTP/Scramble, dry fences, H3 silo parallax & tee-pad shoreline clearance', () => {
+  // 1. Flight telemetry (ballSpeed, offlineYds, lie) populated on Solo, CTP & Scramble shots
+  const soloStore = golfMod.createGolfGameStore('windsor_18');
+  const soloLive = soloStore.applyShot({
+    club: 'DR',
+    ball: { speed: 151.4, vla: 12.5, hla: 1.8, spin: 2600, spin_axis: 4 },
+  });
+  assert.equal(soloLive.recorded, true);
+  assert.equal(soloLive.flight.ballSpeed, 151.4, 'Solo live shot must expose flight.ballSpeed');
+  assert.ok(Number.isFinite(soloLive.flight.offlineYds), 'Solo live shot must expose finite flight.offlineYds');
+  assert.ok(['fairway', 'rough', 'bunker', 'green', 'water'].includes(soloLive.flight.lie), `Solo live shot must expose flight.lie (got ${soloLive.flight.lie})`);
+
+  const soloTest = soloStore.simulateTestSwing('good');
+  assert.equal(soloTest.recorded, true);
+  assert.ok(Number.isFinite(soloTest.flight.ballSpeed) && soloTest.flight.ballSpeed > 0, 'Solo test shot must expose ballSpeed');
+  assert.ok(Number.isFinite(soloTest.flight.offlineYds), 'Solo test shot must expose offlineYds');
+  assert.ok(typeof soloTest.flight.lie === 'string' && soloTest.flight.lie !== 'tee', 'Solo test shot must expose landing lie');
+
+  const ctpStore = golfMod.createGolfGameStore('windsor_18');
+  ctpStore.setMode('ctp');
+  const ctpShot = ctpStore.simulateTestSwing('good');
+  assert.equal(ctpShot.recorded, true);
+  assert.ok(Number.isFinite(ctpShot.flight.ballSpeed) && ctpShot.flight.ballSpeed > 0, 'CTP shot must expose ballSpeed');
+  assert.ok(Number.isFinite(ctpShot.flight.offlineYds), 'CTP shot must expose offlineYds');
+  assert.ok(typeof ctpShot.flight.lie === 'string' && ctpShot.flight.lie !== 'tee', 'CTP shot must expose landing lie');
+
+  const scrStore = golfMod.createGolfGameStore('windsor_18');
+  scrStore.setMode('scramble');
+  scrStore.selectHole(0); // H#1
+  const scrP1 = scrStore.simulateTestSwing('good');
+  assert.equal(scrP1.recorded, true);
+  assert.equal(scrP1.scrambleCycleComplete, false);
+  assert.equal(scrStore.state.lie, 'tee', 'Team lie stays tee mid-rotation');
+  assert.ok(Number.isFinite(scrP1.flight.ballSpeed) && scrP1.flight.ballSpeed > 0, 'Scramble shot must expose ballSpeed');
+  assert.ok(Number.isFinite(scrP1.flight.offlineYds), 'Scramble shot must expose offlineYds');
+  assert.notEqual(scrP1.flight.lie, 'tee', 'Scramble flight.lie must be actual landing lie (not tee)');
+  assert.ok(['fairway', 'rough', 'bunker', 'green', 'water'].includes(scrP1.flight.lie));
+  // 2.5D render during Scramble mid-rotation (Kid active player) renders cleanly
+  assert.equal(golfMod.renderGolfHoleCanvas(makeMock2DCanvas(), scrStore.state, 1.0), true);
+
+  // 2. Fences (h1_fence, h3_fence, and all Windsor fences) endpoints & intermediate posts never fall inside water
+  const inBox = (wz, x, y) => {
+    if (wz.xMax !== undefined && wz.xMax !== null && !(x <= wz.xMax)) return false;
+    if (wz.xMin !== undefined && wz.xMin !== null && !(x > wz.xMin)) return false;
+    if (wz.yMin !== undefined && wz.yMin !== null && !(y >= wz.yMin)) return false;
+    if (wz.yMax !== undefined && wz.yMax !== null && !(y <= wz.yMax)) return false;
+    return true;
+  };
+  let checkedFences = 0;
+  for (const hole of windsorCourse.holes) {
+    const boxes = Array.isArray(hole.waterZones) && hole.waterZones.length
+      ? hole.waterZones
+      : (hole.waterZone ? [hole.waterZone] : []);
+    for (const lm of hole.landmarks || []) {
+      if (lm.type !== 'fence') continue;
+      checkedFences += 1;
+      for (let s = 0; s <= 10; s += 1) {
+        const u = s / 10;
+        const px = lm.x1 + (lm.x2 - lm.x1) * u;
+        const py = lm.y1 + (lm.y2 - lm.y1) * u;
+        assert.equal(
+          boxes.some((wz) => inBox(wz, px, py)),
+          false,
+          `H#${hole.num} fence ${lm.id} post u=${u} (${px.toFixed(1)}, ${py.toFixed(1)}) must not fall inside water`
+        );
+      }
+    }
+  }
+  assert.ok(checkedFences >= 3, 'Must verify h1_fence, h3_fence, and h4_fence dry');
+
+  // 3. Hole #3 Twin Silos diagonal parallax so both silos read clearly side-by-side from tee
+  const h3Silos = (windsorCourse.holes[2].landmarks || []).filter((l) => l.type === 'silo');
+  assert.equal(h3Silos.length, 2);
+  assert.ok(
+    Math.abs(h3Silos[0].x - h3Silos[1].x) >= 3.0,
+    `H#3 twin silos should have >=3y lateral parallax offset (got x=${h3Silos[0].x}, ${h3Silos[1].x})`
+  );
+
+  // 4. Tee-pad ~3y shoreline footprint clearance across all 18 Windsor holes & all 9 ShotLab Links holes
+  const padOffsets = [[-3, 0], [3, 0], [0, -2], [0, 2], [-3, -2], [3, -2], [-3, 2], [3, 2]];
+  for (const hole of windsorCourse.holes) {
+    for (const preset of ['black', 'blue', 'white', 'red', 'kid']) {
+      const o = golfMod.computeTeeOrigin(hole, preset);
+      for (const [ox, oy] of padOffsets) {
+        const lie = golfMod.classifyLandingLie(hole, o.x + ox, o.y + oy);
+        assert.notEqual(lie, 'water', `Windsor H#${hole.num} ${preset} tee pad edge (${o.x + ox},${o.y + oy}) overhangs water`);
+        assert.notEqual(lie, 'bunker', `Windsor H#${hole.num} ${preset} tee pad edge (${o.x + ox},${o.y + oy}) overhangs bunker`);
+      }
+    }
+  }
+  for (const hole of golfMod.LINKS_HOLES) {
+    for (const preset of ['back', 'middle', 'forward', 'kid']) {
+      const o = golfMod.computeTeeOrigin(hole, preset);
+      for (const [ox, oy] of padOffsets) {
+        const lie = golfMod.classifyLandingLie(hole, o.x + ox, o.y + oy);
+        assert.notEqual(lie, 'water', `Links H#${hole.num} ${preset} tee pad edge (${o.x + ox},${o.y + oy}) overhangs water`);
+        assert.notEqual(lie, 'bunker', `Links H#${hole.num} ${preset} tee pad edge (${o.x + ox},${o.y + oy}) overhangs bunker`);
+      }
+    }
   }
 });

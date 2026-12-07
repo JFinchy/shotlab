@@ -187,6 +187,9 @@
     let shadowMesh = null;
     let aimLine = null;
     let gimmeMesh = null;
+    let greenGridGroup = null;
+    let greenGridUserOverride = null;
+    let greenGridAutoVisible = false;
     let teeMarkers = [];
     let currentGimmeFt = null;
 
@@ -206,8 +209,11 @@
     let flightRafId = null;
     let splashRafId = null;
     let camTransRafId = null;
+    let flyoverRafId = null;
     let renderRafId = null;
     let flightAnimActive = false;
+    let flyoverActive = false;
+    let flyoverDoneCb = null;
     let suppressControlsChange = false;
     let activeFlightRef = null;
     let activeFlightCb = null;
@@ -224,11 +230,23 @@
       return null;
     }
 
+    function cancelFlyover(notify = true) {
+      flyoverRafId = cancelRaf(flyoverRafId);
+      const wasActive = flyoverActive;
+      flyoverActive = false;
+      const cb = flyoverDoneCb;
+      flyoverDoneCb = null;
+      if (notify && wasActive && cb) {
+        cb({ completed: false });
+      }
+    }
+
     function cancelAllAnimations() {
       flightRafId = cancelRaf(flightRafId);
       splashRafId = cancelRaf(splashRafId);
       camTransRafId = cancelRaf(camTransRafId);
       renderRafId = cancelRaf(renderRafId);
+      cancelFlyover(true);
       flightAnimActive = false;
       activeFlightRef = null;
       activeFlightCb = null;
@@ -489,6 +507,7 @@
 
     function computeTerrainBounds(hole) {
       let maxAbsX = 72;
+      let minY = -28;
       let maxDownY = (hole.yds || 137) + 46;
       const expandEllipse = (el) => {
         if (!el) return;
@@ -507,8 +526,51 @@
         maxAbsX = Math.max(maxAbsX, Math.abs(t.x || 0) + (t.r || 3) + 20);
         maxDownY = Math.max(maxDownY, (t.y || 0) + (t.r || 3) + 22);
       }
-      maxAbsX = Math.min(165, Math.ceil(maxAbsX));
-      return { minX: -maxAbsX, maxX: maxAbsX, minY: -28, maxY: Math.ceil(maxDownY) };
+      for (const lm of hole.landmarks || []) {
+        if (!lm) continue;
+        const padX = Math.max(Number(lm.r) || 0, (Number(lm.w) || 0) * 0.6) + 18;
+        const padY = Math.max(Number(lm.r) || 0, (Number(lm.d) || 0) * 0.6) + 18;
+        if (lm.x != null && Number.isFinite(Number(lm.x))) {
+          maxAbsX = Math.max(maxAbsX, Math.abs(Number(lm.x)) + padX);
+        }
+        if (lm.y != null && Number.isFinite(Number(lm.y))) {
+          maxDownY = Math.max(maxDownY, Number(lm.y) + padY);
+          minY = Math.min(minY, Number(lm.y) - padY);
+        }
+        if (lm.x1 != null && Number.isFinite(Number(lm.x1))) {
+          maxAbsX = Math.max(maxAbsX, Math.abs(Number(lm.x1)) + 14);
+        }
+        if (lm.x2 != null && Number.isFinite(Number(lm.x2))) {
+          maxAbsX = Math.max(maxAbsX, Math.abs(Number(lm.x2)) + 14);
+        }
+        if (lm.y1 != null && Number.isFinite(Number(lm.y1))) {
+          maxDownY = Math.max(maxDownY, Number(lm.y1) + 14);
+          minY = Math.min(minY, Number(lm.y1) - 14);
+        }
+        if (lm.y2 != null && Number.isFinite(Number(lm.y2))) {
+          maxDownY = Math.max(maxDownY, Number(lm.y2) + 14);
+          minY = Math.min(minY, Number(lm.y2) - 14);
+        }
+      }
+      maxAbsX = Math.min(185, Math.ceil(maxAbsX));
+      minY = Math.max(-95, Math.floor(minY));
+      maxDownY = Math.min((hole.yds || 350) + 160, Math.ceil(maxDownY));
+      return { minX: -maxAbsX, maxX: maxAbsX, minY, maxY: maxDownY };
+    }
+
+    function findNativeZone(hole, xYds, yYds) {
+      const zones = Array.isArray(hole?.nativeZones) ? hole.nativeZones : [];
+      let matched = null;
+      for (const nz of zones) {
+        if (!nz) continue;
+        if (nz.xMin != null && xYds < Number(nz.xMin)) continue;
+        if (nz.xMax != null && xYds > Number(nz.xMax)) continue;
+        if (nz.yMin != null && yYds < Number(nz.yMin)) continue;
+        if (nz.yMax != null && yYds > Number(nz.yMax)) continue;
+        if (nz.kind === 'riparian_creek') return nz;
+        if (!matched) matched = nz;
+      }
+      return matched;
     }
 
     function buildTerrainMesh(THREE, hole, bounds) {
@@ -516,7 +578,7 @@
       const spanY = bounds.maxY - bounds.minY;
       const midY = (bounds.minY + bounds.maxY) * 0.5;
       const segX = clamp(Math.round(spanX / 2.2), 88, 128);
-      const segY = clamp(Math.round(spanY / 2.8), 72, 196);
+      const segY = clamp(Math.round(spanY / 2.8), 72, 220);
       const isSonoma = hole.theme === 'sonoma_oak';
 
       const geo = new THREE.PlaneGeometry(spanX, spanY, segX, segY);
@@ -529,6 +591,7 @@
       const colors = new Float32Array(count * 3);
       const col = typeof THREE.Color === 'function' ? new THREE.Color() : { r: 0.2, g: 0.5, b: 0.3, setHex() {} };
       const bunkers = Array.isArray(hole.bunkers) ? hole.bunkers : [];
+      const hasNativeZones = Array.isArray(hole.nativeZones) && hole.nativeZones.length > 0;
 
       for (let i = 0; i < count; i += 1) {
         const xYds = posAttr.getX(i);
@@ -559,13 +622,25 @@
         } else if (lie === 'fairway') {
           const stripe = Math.floor((yYds + 200) / 7.5) % 2 === 0;
           col.setHex(isSonoma ? (stripe ? 0x2f9856 : 0x27854a) : (stripe ? 0x2b8f51 : 0x247d46));
-        } else if (isSonoma) {
-          const absX = Math.abs(xYds);
-          if (absX > 46 && hFt > 8) col.setHex(0x7c7a45);
-          else if (hFt > 7.5 || absX > 34) col.setHex(0x5b6e3a);
-          else col.setHex(0x3b5c32);
         } else {
-          col.setHex(hFt > 7 ? 0x206139 : 0x1a502f);
+          const nz = hasNativeZones ? findNativeZone(hole, xYds, yYds) : null;
+          if (nz) {
+            const wave = Math.sin(xYds * 0.24 + yYds * 0.16);
+            if (nz.kind === 'riparian_creek') {
+              col.setHex(wave > 0.15 ? 0x2d4627 : 0x233820);
+            } else if (nz.kind === 'oak_brush') {
+              col.setHex(wave > 0.0 ? 0x4b5f31 : 0x3c4f28);
+            } else {
+              col.setHex(wave > 0.1 ? 0x72743c : 0x5d6734);
+            }
+          } else if (isSonoma) {
+            const absX = Math.abs(xYds);
+            if (absX > 46 && hFt > 8) col.setHex(0x7c7a45);
+            else if (hFt > 7.5 || absX > 34) col.setHex(0x5b6e3a);
+            else col.setHex(0x3b5c32);
+          } else {
+            col.setHex(hFt > 7 ? 0x206139 : 0x1a502f);
+          }
         }
         colors[i * 3] = col.r;
         colors[i * 3 + 1] = col.g;
@@ -587,6 +662,82 @@
       const mesh = new THREE.Mesh(geo, mat);
       mesh.receiveShadow = true;
       return mesh;
+    }
+
+    function parseHexColor(val, fallback) {
+      if (typeof val === 'number' && Number.isFinite(val)) return val;
+      if (typeof val === 'string') {
+        const s = val.trim().replace(/^#/, '');
+        if (/^[0-9a-f]{6}$/i.test(s)) return parseInt(s, 16);
+        if (/^[0-9a-f]{3}$/i.test(s)) {
+          return parseInt(s[0] + s[0] + s[1] + s[1] + s[2] + s[2], 16);
+        }
+      }
+      return fallback;
+    }
+
+    function buildSonomaFoothills(THREE, hole) {
+      if (hole.theme !== 'sonoma_oak' || !THREE.CylinderGeometry || !THREE.Group) return null;
+      const grp = new THREE.Group();
+      grp.name = 'sonoma_foothills';
+
+      const midY = hole.yds ? hole.yds * 0.5 : 180;
+      const centerV = toThreeSceneCoords(midY, currentWaterSurfaceFt - 1.5, 0);
+      const layers = [
+        { radiusTop: 760, radiusBot: 790, segs: 96, baseH: 42, amp1: 26, amp2: 17, amp3: 10, phase: 0.4, botHex: 0x394b34, topHex: 0x4c646d },
+        { radiusTop: 650, radiusBot: 685, segs: 72, baseH: 22, amp1: 14, amp2: 9, amp3: 6, phase: 2.1, botHex: 0x32452b, topHex: 0x44593c },
+      ];
+
+      for (const lyr of layers) {
+        const geo = new THREE.CylinderGeometry(lyr.radiusTop, lyr.radiusBot, 1, lyr.segs, 1, true);
+        const posAttr = geo.attributes && geo.attributes.position;
+        const count = posAttr ? posAttr.count : 0;
+        const colors = new Float32Array(count * 3);
+        const cBot = typeof THREE.Color === 'function' ? new THREE.Color(lyr.botHex) : { r: 0.22, g: 0.29, b: 0.20 };
+        const cTop = typeof THREE.Color === 'function' ? new THREE.Color(lyr.topHex) : { r: 0.30, g: 0.39, b: 0.43 };
+
+        for (let i = 0; i < count; i += 1) {
+          const vx = posAttr.getX(i);
+          const vy = posAttr.getY(i);
+          const vz = posAttr.getZ(i);
+          const theta = Math.atan2(vz, vx);
+          if (vy > 0) {
+            const ridgeH = Math.max(
+              10,
+              lyr.baseH
+                + lyr.amp1 * Math.sin(2 * theta + lyr.phase)
+                + lyr.amp2 * Math.cos(5 * theta - lyr.phase * 1.3)
+                + lyr.amp3 * Math.sin(9 * theta + lyr.phase * 2.1)
+                + 4.5 * Math.cos(14 * theta + lyr.phase)
+            );
+            posAttr.setY(i, ridgeH);
+            colors[i * 3] = cTop.r;
+            colors[i * 3 + 1] = cTop.g;
+            colors[i * 3 + 2] = cTop.b;
+          } else {
+            posAttr.setY(i, -16);
+            colors[i * 3] = cBot.r;
+            colors[i * 3 + 1] = cBot.g;
+            colors[i * 3 + 2] = cBot.b;
+          }
+        }
+        if (posAttr) posAttr.needsUpdate = true;
+        if (typeof geo.setAttribute === 'function' && THREE.Float32BufferAttribute) {
+          geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        }
+        geo.computeBoundingSphere?.();
+
+        const mat = new THREE.MeshBasicMaterial({
+          vertexColors: true,
+          side: THREE.DoubleSide,
+          fog: false,
+        });
+        const ring = new THREE.Mesh(geo, mat);
+        ring.position?.set(centerV.x, centerV.y, centerV.z);
+        grp.add(ring);
+      }
+
+      return grp;
     }
 
     function buildHorizonSkirt(THREE, hole) {
@@ -937,78 +1088,1147 @@
       if (!trees.length || !THREE.InstancedMesh || !THREE.Matrix4) return [];
 
       const isSonoma = hole.theme === 'sonoma_oak';
-      const trunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 1, 7);
-      const trunkColor = isSonoma ? 0x4a3423 : 0x543822;
-      const trunkMat = new THREE.MeshLambertMaterial
-        ? new THREE.MeshLambertMaterial({ color: trunkColor })
-        : new THREE.MeshStandardMaterial({ color: trunkColor, roughness: 0.9 });
-      const canopyGeo = THREE.ConeGeometry
-        ? new THREE.ConeGeometry(1, 1, 8)
-        : new THREE.CylinderGeometry(0, 1, 1, 8);
+      const oakTrees = [];
+      const pineTrees = [];
+      for (const t of trees) {
+        if (!t) continue;
+        if (t.species === 'valley_oak' || (!t.species && isSonoma)) {
+          oakTrees.push(t);
+        } else {
+          pineTrees.push(t);
+        }
+      }
+
+      const out = [];
       const supportsInstanceColor = typeof THREE.InstancedMesh.prototype?.setColorAt === 'function';
-      const fallbackCanopyHex = isSonoma ? 0x356933 : 0x1f6236;
-      const canopyMat = new THREE.MeshLambertMaterial
-        ? new THREE.MeshLambertMaterial({ color: supportsInstanceColor ? 0xffffff : fallbackCanopyHex })
-        : new THREE.MeshStandardMaterial({ color: supportsInstanceColor ? 0xffffff : fallbackCanopyHex, roughness: 0.86 });
-
-      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length);
-      const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, trees.length * 3);
-      trunks.castShadow = true;
-      canopies.castShadow = true;
-
       const mat4 = new THREE.Matrix4();
       const pos = new THREE.Vector3();
       const quat = typeof THREE.Quaternion === 'function' ? new THREE.Quaternion() : null;
+      const yAxis = typeof THREE.Vector3 === 'function' ? new THREE.Vector3(0, 1, 0) : null;
       const scl = new THREE.Vector3();
-      const tierHexes = isSonoma ? [0x27542b, 0x356933, 0x4b7d3b] : [0x174b2b, 0x206639, 0x2c7d46];
-      const tintHexes = isSonoma ? [0x3a642e, 0x4f7836, 0x62853e] : [0x1b5732, 0x1e6037, 0x267241];
-      const oakSpread = isSonoma ? 1.18 : 1.0;
       const tierCol = typeof THREE.Color === 'function' ? new THREE.Color() : null;
 
-      for (let i = 0; i < trees.length; i += 1) {
-        const t = trees[i];
-        const x = Number(t.x) || 0;
-        const y = Number(t.y) || 0;
-        const r = Math.max(1.2, Number(t.r) || 2.8);
-        const h = Math.max(4.0, Number(t.h) || 9.0);
-        const trunkH = h * 0.28;
-        const baseFt = sampleHeightFt(hole, x, y);
-        const baseV = toThreeSceneCoords(y, baseFt, x);
+      // 1. California Valley Oaks: sturdy flared trunk + 5 organic flattened/rounded foliage puffs
+      if (oakTrees.length > 0) {
+        const trunkGeo = new THREE.CylinderGeometry(0.30, 0.56, 1, 8);
+        const trunkMat = THREE.MeshLambertMaterial
+          ? new THREE.MeshLambertMaterial({ color: 0x4a3525 })
+          : new THREE.MeshStandardMaterial({ color: 0x4a3525, roughness: 0.92 });
+        const canopyGeo = THREE.IcosahedronGeometry
+          ? new THREE.IcosahedronGeometry(1, 1)
+          : new THREE.SphereGeometry(1, 8, 6);
+        const canopyMat = THREE.MeshLambertMaterial
+          ? new THREE.MeshLambertMaterial({ color: supportsInstanceColor ? 0xffffff : 0x3f6e33 })
+          : new THREE.MeshStandardMaterial({ color: supportsInstanceColor ? 0xffffff : 0x3f6e33, roughness: 0.88 });
 
-        pos.set(baseV.x, baseV.y + trunkH * 0.5, baseV.z);
-        scl.set(r * 0.30, trunkH, r * 0.30);
-        if (quat && typeof mat4.compose === 'function') {
-          mat4.compose(pos, quat, scl);
-        }
-        trunks.setMatrixAt(i, mat4);
+        const oakTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, oakTrees.length);
+        const oakCanopies = new THREE.InstancedMesh(canopyGeo, canopyMat, oakTrees.length * 5);
+        oakTrunks.name = 'valley_oak_trunks';
+        oakCanopies.name = 'valley_oak_canopies';
+        oakTrunks.castShadow = true;
+        oakCanopies.castShadow = true;
 
-        const jitter = 0.94 + ((i * 37) % 13) * 0.01;
-        const tiers = [
-          { hFrac: 0.44, rMult: 1.04 * oakSpread * jitter, centerFrac: 0.42 },
-          { hFrac: 0.38, rMult: 0.78 * oakSpread * jitter, centerFrac: 0.66 },
-          { hFrac: 0.34, rMult: 0.50 * oakSpread * jitter, centerFrac: 0.88 },
-        ];
-        for (let k = 0; k < 3; k += 1) {
-          const td = tiers[k];
-          const coneH = h * td.hFrac;
-          pos.set(baseV.x, baseV.y + trunkH + h * td.centerFrac - coneH * 0.15, baseV.z);
-          scl.set(r * td.rMult, coneH, r * td.rMult);
+        const shadeHexes = [0x2a5328, 0x325e2c, 0x3a6932];
+        const midHexes = [0x417135, 0x4d7e3a, 0x3b6830];
+        const sunHexes = [0x598940, 0x679547, 0x749f4f];
+
+        for (let i = 0; i < oakTrees.length; i += 1) {
+          const t = oakTrees[i];
+          const x = Number(t.x) || 0;
+          const y = Number(t.y) || 0;
+          const r = Math.max(1.2, Number(t.r) || 3.0);
+          const h = Math.max(4.5, Number(t.h) || 10.0);
+          const trunkH = h * 0.34;
+          const oakSpread = (t.hero ? 1.38 : 1.24) * (0.94 + ((i * 29) % 13) * 0.01);
+          const baseFt = sampleHeightFt(hole, x, y);
+          const baseV = toThreeSceneCoords(y, baseFt, x);
+          const baseAng = ((i * 137.5) % 360) * DEG_TO_RAD;
+
+          if (quat && yAxis && typeof quat.setFromAxisAngle === 'function') {
+            quat.setFromAxisAngle(yAxis, baseAng);
+          }
+          pos.set(baseV.x, baseV.y + trunkH * 0.5, baseV.z);
+          scl.set(r * 0.36, trunkH, r * 0.36);
           if (quat && typeof mat4.compose === 'function') {
             mat4.compose(pos, quat, scl);
           }
-          const idx = i * 3 + k;
-          canopies.setMatrixAt(idx, mat4);
-          if (supportsInstanceColor && typeof canopies.setColorAt === 'function' && tierCol) {
-            tierCol.setHex(k === 1 && (i % 3 === 0) ? tintHexes[i % tintHexes.length] : tierHexes[k]);
-            canopies.setColorAt(idx, tierCol);
+          oakTrunks.setMatrixAt(i, mat4);
+
+          const puffs = [
+            { ang: 0, radOff: 0.0, yFrac: 0.44, sx: 0.88, sy: 0.25, sz: 0.86, palette: midHexes },
+            { ang: baseAng, radOff: 0.52, yFrac: 0.30, sx: 0.68, sy: 0.20, sz: 0.64, palette: shadeHexes },
+            { ang: baseAng + 2.05, radOff: 0.54, yFrac: 0.28, sx: 0.66, sy: 0.19, sz: 0.68, palette: shadeHexes },
+            { ang: baseAng + 4.15, radOff: 0.48, yFrac: 0.34, sx: 0.62, sy: 0.21, sz: 0.60, palette: midHexes },
+            { ang: baseAng + 0.95, radOff: 0.22, yFrac: 0.54, sx: 0.58, sy: 0.18, sz: 0.56, palette: sunHexes },
+          ];
+          for (let k = 0; k < 5; k += 1) {
+            const pf = puffs[k];
+            const offR = r * pf.radOff * oakSpread;
+            const px = baseV.x + Math.cos(pf.ang) * offR;
+            const py = baseV.y + trunkH + h * pf.yFrac;
+            const pz = baseV.z + Math.sin(pf.ang) * offR;
+            if (quat && yAxis && typeof quat.setFromAxisAngle === 'function') {
+              quat.setFromAxisAngle(yAxis, pf.ang + k * 0.7);
+            }
+            pos.set(px, py, pz);
+            scl.set(r * pf.sx * oakSpread, h * pf.sy, r * pf.sz * oakSpread);
+            if (quat && typeof mat4.compose === 'function') {
+              mat4.compose(pos, quat, scl);
+            }
+            const idx = i * 5 + k;
+            oakCanopies.setMatrixAt(idx, mat4);
+            if (supportsInstanceColor && typeof oakCanopies.setColorAt === 'function' && tierCol) {
+              tierCol.setHex(pf.palette[(i + k) % pf.palette.length]);
+              oakCanopies.setColorAt(idx, tierCol);
+            }
+          }
+        }
+
+        if (oakTrunks.instanceMatrix) oakTrunks.instanceMatrix.needsUpdate = true;
+        if (oakCanopies.instanceMatrix) oakCanopies.instanceMatrix.needsUpdate = true;
+        if (oakCanopies.instanceColor) oakCanopies.instanceColor.needsUpdate = true;
+        out.push(oakTrunks, oakCanopies);
+      }
+
+      // 2. Layered Conifers (ShotLab Links pines & explicit pine trees)
+      if (pineTrees.length > 0) {
+        const trunkGeo = new THREE.CylinderGeometry(0.24, 0.42, 1, 7);
+        const trunkMat = THREE.MeshLambertMaterial
+          ? new THREE.MeshLambertMaterial({ color: 0x543822 })
+          : new THREE.MeshStandardMaterial({ color: 0x543822, roughness: 0.9 });
+        const canopyGeo = THREE.ConeGeometry
+          ? new THREE.ConeGeometry(1, 1, 8)
+          : new THREE.CylinderGeometry(0, 1, 1, 8);
+        const canopyMat = THREE.MeshLambertMaterial
+          ? new THREE.MeshLambertMaterial({ color: supportsInstanceColor ? 0xffffff : 0x1f6236 })
+          : new THREE.MeshStandardMaterial({ color: supportsInstanceColor ? 0xffffff : 0x1f6236, roughness: 0.86 });
+
+        const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, pineTrees.length);
+        const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, pineTrees.length * 3);
+        trunks.name = 'pine_trunks';
+        canopies.name = 'pine_canopies';
+        trunks.castShadow = true;
+        canopies.castShadow = true;
+
+        const tierHexes = [0x174b2b, 0x206639, 0x2c7d46];
+        const tintHexes = [0x1b5732, 0x1e6037, 0x267241];
+        if (quat && typeof quat.identity === 'function') quat.identity();
+
+        for (let i = 0; i < pineTrees.length; i += 1) {
+          const t = pineTrees[i];
+          const x = Number(t.x) || 0;
+          const y = Number(t.y) || 0;
+          const r = Math.max(1.2, Number(t.r) || 2.8);
+          const h = Math.max(4.0, Number(t.h) || 9.0);
+          const trunkH = h * 0.28;
+          const baseFt = sampleHeightFt(hole, x, y);
+          const baseV = toThreeSceneCoords(y, baseFt, x);
+
+          pos.set(baseV.x, baseV.y + trunkH * 0.5, baseV.z);
+          scl.set(r * 0.30, trunkH, r * 0.30);
+          if (quat && typeof mat4.compose === 'function') {
+            mat4.compose(pos, quat, scl);
+          }
+          trunks.setMatrixAt(i, mat4);
+
+          const jitter = 0.94 + ((i * 37) % 13) * 0.01;
+          const tiers = [
+            { hFrac: 0.44, rMult: 1.04 * jitter, centerFrac: 0.42 },
+            { hFrac: 0.38, rMult: 0.78 * jitter, centerFrac: 0.66 },
+            { hFrac: 0.34, rMult: 0.50 * jitter, centerFrac: 0.88 },
+          ];
+          for (let k = 0; k < 3; k += 1) {
+            const td = tiers[k];
+            const coneH = h * td.hFrac;
+            pos.set(baseV.x, baseV.y + trunkH + h * td.centerFrac - coneH * 0.15, baseV.z);
+            scl.set(r * td.rMult, coneH, r * td.rMult);
+            if (quat && typeof mat4.compose === 'function') {
+              mat4.compose(pos, quat, scl);
+            }
+            const idx = i * 3 + k;
+            canopies.setMatrixAt(idx, mat4);
+            if (supportsInstanceColor && typeof canopies.setColorAt === 'function' && tierCol) {
+              tierCol.setHex(k === 1 && (i % 3 === 0) ? tintHexes[i % tintHexes.length] : tierHexes[k]);
+              canopies.setColorAt(idx, tierCol);
+            }
+          }
+        }
+
+        if (trunks.instanceMatrix) trunks.instanceMatrix.needsUpdate = true;
+        if (canopies.instanceMatrix) canopies.instanceMatrix.needsUpdate = true;
+        if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
+        out.push(trunks, canopies);
+      }
+
+      return out;
+    }
+
+    function buildLandmarks(THREE, hole) {
+      const landmarks = Array.isArray(hole.landmarks) ? hole.landmarks : [];
+      if (!landmarks.length || !THREE.Group) return null;
+
+      const grp = new THREE.Group();
+      grp.name = 'landmarks';
+
+      for (const lm of landmarks) {
+        if (!lm || !lm.type) continue;
+
+        if (lm.type === 'silo' && THREE.CylinderGeometry) {
+          const x = Number(lm.x) || 0;
+          const y = Number(lm.y) || 0;
+          const r = Math.max(1.5, Number(lm.r) || 4.0);
+          const h = Math.max(6.0, Number(lm.h) || 18.0);
+          const rotRad = (Number(lm.rotDeg) || 0) * DEG_TO_RAD;
+          const baseFt = sampleHeightFt(hole, x, y);
+          const baseV = toThreeSceneCoords(y, baseFt, x);
+
+          const siloGrp = new THREE.Group();
+          siloGrp.name = `landmark_silo_${lm.id || 'silo'}`;
+          siloGrp.position?.set(baseV.x, baseV.y, baseV.z);
+          if (siloGrp.rotation) siloGrp.rotation.y = rotRad;
+
+          // Concrete foundation plinth with grounded slope skirt (-1.5 yd below base)
+          const baseMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9, metalness: 0.05 });
+          const baseMesh = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.07, r * 1.14, 2.0, 18), baseMat);
+          baseMesh.position?.set(0, -0.5, 0);
+          baseMesh.receiveShadow = true;
+          siloGrp.add(baseMesh);
+
+          // Main cylindrical galvanized/concrete silo body
+          const bodyMat = new THREE.MeshStandardMaterial({
+            color: parseHexColor(lm.color, 0xcbd5e1),
+            roughness: 0.52,
+            metalness: 0.28,
+          });
+          const bodyMesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.03, h, 18), bodyMat);
+          bodyMesh.position?.set(0, h * 0.5 + 0.35, 0);
+          bodyMesh.castShadow = true;
+          bodyMesh.receiveShadow = true;
+          siloGrp.add(bodyMesh);
+
+          // Metallic conical/domed roof cap
+          const roofH = Math.max(2.0, r * 0.88);
+          const roofMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.32, metalness: 0.58 });
+          const roofGeo = THREE.ConeGeometry
+            ? new THREE.ConeGeometry(r * 1.07, roofH, 18)
+            : new THREE.CylinderGeometry(0.15, r * 1.07, roofH, 18);
+          const roofMesh = new THREE.Mesh(roofGeo, roofMat);
+          roofMesh.position?.set(0, h + 0.35 + roofH * 0.5, 0);
+          roofMesh.castShadow = true;
+          siloGrp.add(roofMesh);
+
+          // 3 darker horizontal steel reinforcement hoop rings
+          const hoopMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.42, metalness: 0.62 });
+          const hoopGeo = new THREE.CylinderGeometry(r * 1.04, r * 1.04, Math.max(0.18, h * 0.024), 18);
+          for (const hf of [0.26, 0.54, 0.82]) {
+            const hoop = new THREE.Mesh(hoopGeo, hoopMat);
+            hoop.position?.set(0, h * hf + 0.35, 0);
+            siloGrp.add(hoop);
+          }
+
+          // Side unloading chute bar
+          if (THREE.BoxGeometry) {
+            const chuteW = Math.max(0.55, r * 0.32);
+            const chuteH = h * 0.86;
+            const chuteMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.48, metalness: 0.42 });
+            const chute = new THREE.Mesh(new THREE.BoxGeometry(chuteW, chuteH, chuteW), chuteMat);
+            chute.position?.set(r * 1.03, chuteH * 0.5 + 0.4, 0);
+            chute.castShadow = true;
+            siloGrp.add(chute);
+          }
+
+          grp.add(siloGrp);
+        } else if (lm.type === 'barn' && THREE.BoxGeometry) {
+          const x = Number(lm.x) || 0;
+          const y = Number(lm.y) || 0;
+          const w = Math.max(4.0, Number(lm.w) || 12.0);
+          const d = Math.max(4.0, Number(lm.d) || 16.0);
+          const h = Math.max(4.0, Number(lm.h) || 8.5);
+          const rotRad = (Number(lm.rotDeg) || 0) * DEG_TO_RAD;
+          const baseFt = sampleHeightFt(hole, x, y);
+          const baseV = toThreeSceneCoords(y, baseFt, x);
+
+          const barnGrp = new THREE.Group();
+          barnGrp.name = `landmark_barn_${lm.id || 'barn'}`;
+          barnGrp.position?.set(baseV.x, baseV.y, baseV.z);
+          if (barnGrp.rotation) barnGrp.rotation.y = rotRad;
+
+          const wallH = h * 0.62;
+          const roofH = h * 0.42;
+          // Grounded stone foundation skirt for sloped terrain
+          const barnPlinthMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.92, metalness: 0.02 });
+          const barnPlinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 1.8, d + 0.4), barnPlinthMat);
+          barnPlinth.position?.set(0, -0.82, 0);
+          barnPlinth.receiveShadow = true;
+          barnGrp.add(barnPlinth);
+
+          const wallMat = new THREE.MeshStandardMaterial({
+            color: parseHexColor(lm.color, 0x8b3a2b),
+            roughness: 0.86,
+            metalness: 0.04,
+          });
+          const walls = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, d), wallMat);
+          walls.position?.set(0, wallH * 0.5, 0);
+          walls.castShadow = true;
+          walls.receiveShadow = true;
+          barnGrp.add(walls);
+
+          // Pitched gable roof prism
+          const roofMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72, metalness: 0.16 });
+          if (THREE.Shape && THREE.ExtrudeGeometry) {
+            const shape = new THREE.Shape();
+            const halfW = w * 0.54;
+            shape.moveTo(-halfW, 0);
+            shape.lineTo(halfW, 0);
+            shape.lineTo(0, roofH);
+            shape.closePath();
+            const roofGeo = new THREE.ExtrudeGeometry(shape, { depth: d + 1.1, bevelEnabled: false });
+            const roof = new THREE.Mesh(roofGeo, roofMat);
+            roof.position?.set(0, wallH - 0.05, -(d + 1.1) * 0.5);
+            roof.castShadow = true;
+            roof.receiveShadow = true;
+            barnGrp.add(roof);
+          } else {
+            const slopeLen = Math.hypot(w * 0.54, roofH);
+            const slopeAng = Math.atan2(roofH, w * 0.54);
+            const slopeGeo = new THREE.BoxGeometry(slopeLen, 0.28, d + 1.1);
+            for (const side of [-1, 1]) {
+              const panel = new THREE.Mesh(slopeGeo, roofMat);
+              panel.position?.set(side * w * 0.27, wallH + roofH * 0.48, 0);
+              if (panel.rotation) panel.rotation.z = -side * slopeAng;
+              panel.castShadow = true;
+              barnGrp.add(panel);
+            }
+          }
+
+          // Contrasting white/cream trim & double barn doors
+          const trimMat = new THREE.MeshStandardMaterial({ color: 0xf1ece1, roughness: 0.8 });
+          const doorMat = new THREE.MeshStandardMaterial({ color: 0x6f2d21, roughness: 0.85 });
+          const doorW = w * 0.38;
+          const doorH = wallH * 0.68;
+          const door = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.22), doorMat);
+          door.position?.set(0, doorH * 0.5, d * 0.5 + 0.08);
+          barnGrp.add(door);
+
+          const frameGeo = new THREE.BoxGeometry(doorW + 0.5, 0.28, 0.28);
+          const topTrim = new THREE.Mesh(frameGeo, trimMat);
+          topTrim.position?.set(0, doorH + 0.12, d * 0.5 + 0.12);
+          barnGrp.add(topTrim);
+
+          const cornerGeo = new THREE.BoxGeometry(0.32, wallH, 0.32);
+          for (const sx of [-1, 1]) {
+            for (const sz of [-1, 1]) {
+              const post = new THREE.Mesh(cornerGeo, trimMat);
+              post.position?.set(sx * (w * 0.5 - 0.05), wallH * 0.5, sz * (d * 0.5 - 0.05));
+              barnGrp.add(post);
+            }
+          }
+
+          grp.add(barnGrp);
+        } else if (lm.type === 'clubhouse' && THREE.BoxGeometry) {
+          const x = Number(lm.x) || 0;
+          const y = Number(lm.y) || 0;
+          const w = Math.max(8.0, Number(lm.w) || 24.0);
+          const d = Math.max(6.0, Number(lm.d) || 16.0);
+          const h = Math.max(4.5, Number(lm.h) || 8.5);
+          const rotRad = (Number(lm.rotDeg) || 0) * DEG_TO_RAD;
+          const baseFt = sampleHeightFt(hole, x, y);
+          const baseV = toThreeSceneCoords(y, baseFt, x);
+
+          const chGrp = new THREE.Group();
+          chGrp.name = `landmark_clubhouse_${lm.id || 'clubhouse'}`;
+          chGrp.position?.set(baseV.x, baseV.y, baseV.z);
+          if (chGrp.rotation) chGrp.rotation.y = rotRad;
+
+          const wallH = h * 0.62;
+          const roofH = h * 0.42;
+
+          // Grounded stucco/stone foundation skirt for sloped terrain
+          const chPlinthMat = new THREE.MeshStandardMaterial({ color: 0x6b6258, roughness: 0.9, metalness: 0.02 });
+          const chPlinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 1.8, d + 0.4), chPlinthMat);
+          chPlinth.position?.set(0, -0.82, 0);
+          chPlinth.receiveShadow = true;
+          chGrp.add(chPlinth);
+
+          // Wine-country stucco pavilion walls
+          const stuccoMat = new THREE.MeshStandardMaterial({
+            color: parseHexColor(lm.color, 0xe8dcc4),
+            roughness: 0.82,
+            metalness: 0.02,
+          });
+          const mainWing = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, d), stuccoMat);
+          mainWing.position?.set(0, wallH * 0.5, 0);
+          mainWing.castShadow = true;
+          mainWing.receiveShadow = true;
+          chGrp.add(mainWing);
+
+          // Terracotta hipped roof
+          const tileMat = new THREE.MeshStandardMaterial({ color: 0x9c4a32, roughness: 0.72, metalness: 0.08 });
+          if (THREE.CylinderGeometry) {
+            const hipGeo = new THREE.CylinderGeometry(0.42, 1.0, roofH, 4);
+            hipGeo.rotateY?.(Math.PI / 4);
+            const hipRoof = new THREE.Mesh(hipGeo, tileMat);
+            hipRoof.position?.set(0, wallH + roofH * 0.48, 0);
+            hipRoof.scale?.set(w * 0.78, 1, d * 0.78);
+            hipRoof.castShadow = true;
+            hipRoof.receiveShadow = true;
+            chGrp.add(hipRoof);
+          }
+
+          // Warm lit panoramic windows
+          const winMat = new THREE.MeshStandardMaterial({
+            color: 0xfef3c7,
+            emissive: 0xd97706,
+            emissiveIntensity: 0.55,
+            roughness: 0.22,
+          });
+          const winGeo = new THREE.BoxGeometry(w * 0.76, wallH * 0.36, 0.16);
+          const frontWin = new THREE.Mesh(winGeo, winMat);
+          frontWin.position?.set(0, wallH * 0.56, d * 0.5 + 0.06);
+          chGrp.add(frontWin);
+          const backWin = new THREE.Mesh(winGeo, winMat);
+          backWin.position?.set(0, wallH * 0.56, -d * 0.5 - 0.06);
+          chGrp.add(backWin);
+
+          // Veranda overhang & timber posts (with grounded skirt underneath)
+          const deckMat = new THREE.MeshStandardMaterial({ color: 0x78593c, roughness: 0.88 });
+          const porchD = Math.min(4.2, d * 0.28);
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 1.6, porchD), deckMat);
+          deck.position?.set(0, -0.45, d * 0.5 + porchD * 0.5);
+          deck.receiveShadow = true;
+          chGrp.add(deck);
+
+          const eave = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 0.24, porchD + 0.4), tileMat);
+          eave.position?.set(0, wallH * 0.86, d * 0.5 + porchD * 0.5);
+          eave.castShadow = true;
+          chGrp.add(eave);
+
+          const postMat = new THREE.MeshStandardMaterial({ color: 0x4a3525, roughness: 0.88 });
+          const postGeo = new THREE.BoxGeometry(0.32, wallH * 0.84, 0.32);
+          const numPosts = 5;
+          for (let p = 0; p < numPosts; p += 1) {
+            const u = numPosts > 1 ? (p / (numPosts - 1) - 0.5) : 0;
+            const post = new THREE.Mesh(postGeo, postMat);
+            post.position?.set(u * w * 0.88, wallH * 0.42, d * 0.5 + porchD - 0.25);
+            post.castShadow = true;
+            chGrp.add(post);
+          }
+
+          grp.add(chGrp);
+        } else if (lm.type === 'bridge' && THREE.BoxGeometry) {
+          let cx = Number(lm.x) || 0;
+          let cy = Number(lm.y) || 0;
+          let length = Math.max(4.5, Number(lm.d) || 12.0);
+          let rotRad = (Number(lm.rotDeg) || 0) * DEG_TO_RAD;
+          if (Number.isFinite(Number(lm.x1)) && Number.isFinite(Number(lm.x2))
+            && Number.isFinite(Number(lm.y1)) && Number.isFinite(Number(lm.y2))) {
+            const x1 = Number(lm.x1);
+            const y1 = Number(lm.y1);
+            const x2 = Number(lm.x2);
+            const y2 = Number(lm.y2);
+            cx = (x1 + x2) * 0.5;
+            cy = (y1 + y2) * 0.5;
+            length = Math.max(4.5, Math.hypot(x2 - x1, y2 - y1));
+            rotRad = Math.atan2(x2 - x1, -(y2 - y1));
+          }
+          const w = Math.max(2.2, Number(lm.w) || 3.4);
+          const h = Math.max(1.0, Number(lm.h) || 1.6);
+          const groundFt = sampleHeightFt(hole, cx, cy);
+          const deckBaseFt = Math.max(groundFt, currentWaterSurfaceFt + 1.5);
+          const baseV = toThreeSceneCoords(cy, deckBaseFt, cx);
+
+          const brGrp = new THREE.Group();
+          brGrp.name = `landmark_bridge_${lm.id || 'bridge'}`;
+          brGrp.position?.set(baseV.x, baseV.y, baseV.z);
+          if (brGrp.rotation) brGrp.rotation.y = rotRad;
+
+          const deckMat = new THREE.MeshStandardMaterial({
+            color: parseHexColor(lm.color, 0x8c6239),
+            roughness: 0.88,
+          });
+          const railMat = new THREE.MeshStandardMaterial({ color: 0x6b4728, roughness: 0.9 });
+          const segs = 5;
+          const segLen = length / segs;
+          const archRise = Math.min(1.4, h * 0.45);
+          const deckGeo = new THREE.BoxGeometry(w, 0.24, segLen * 1.04);
+
+          for (let s = 0; s < segs; s += 1) {
+            const u = (s + 0.5) / segs;
+            const zOff = (u - 0.5) * length;
+            const archY = Math.sin(u * Math.PI) * archRise;
+            const slopeAng = Math.cos(u * Math.PI) * (archRise * Math.PI / length);
+            const plank = new THREE.Mesh(deckGeo, deckMat);
+            plank.position?.set(0, archY, zOff);
+            if (plank.rotation) plank.rotation.x = -slopeAng;
+            plank.castShadow = true;
+            plank.receiveShadow = true;
+            brGrp.add(plank);
+          }
+
+          // Left & right timber rail posts and rails
+          const postCount = 5;
+          const postH = Math.max(0.85, h * 0.68);
+          const postGeo = new THREE.BoxGeometry(0.22, postH, 0.22);
+          const railGeo = new THREE.BoxGeometry(0.16, 0.14, length * 0.98);
+          for (const side of [-1, 1]) {
+            const xEdge = side * (w * 0.5 - 0.14);
+            for (let p = 0; p < postCount; p += 1) {
+              const u = p / (postCount - 1);
+              const zOff = (u - 0.5) * (length * 0.92);
+              const archY = Math.sin(u * Math.PI) * archRise;
+              const post = new THREE.Mesh(postGeo, railMat);
+              post.position?.set(xEdge, archY + postH * 0.5, zOff);
+              post.castShadow = true;
+              brGrp.add(post);
+            }
+            for (const rf of [0.52, 0.92]) {
+              const rail = new THREE.Mesh(railGeo, railMat);
+              rail.position?.set(xEdge, archRise * 0.55 + postH * rf, 0);
+              rail.castShadow = true;
+              brGrp.add(rail);
+            }
+          }
+
+          grp.add(brGrp);
+        } else if (lm.type === 'fence' && THREE.BoxGeometry) {
+          const x1 = Number(lm.x1 ?? lm.x) || 0;
+          const y1 = Number(lm.y1 ?? lm.y) || 0;
+          const x2 = Number(lm.x2 ?? (x1 + (Number(lm.w) || 20))) || 0;
+          const y2 = Number(lm.y2 ?? y1) || 0;
+          const h = Math.max(0.8, Number(lm.h) || 1.4);
+          const totalLen = Math.hypot(x2 - x1, y2 - y1);
+          if (totalLen < 1.0) continue;
+
+          const fenceGrp = new THREE.Group();
+          fenceGrp.name = `landmark_fence_${lm.id || 'fence'}`;
+
+          const fenceMat = new THREE.MeshStandardMaterial({
+            color: parseHexColor(lm.color, 0x7c5c3e),
+            roughness: 0.92,
+          });
+          const spans = clamp(Math.round(totalLen / 4.5), 1, 26);
+          const postGeo = new THREE.BoxGeometry(0.22, h, 0.22);
+          const postPts = [];
+
+          for (let p = 0; p <= spans; p += 1) {
+            const u = p / spans;
+            const wx = x1 + (x2 - x1) * u;
+            const wy = y1 + (y2 - y1) * u;
+            const gFt = sampleHeightFt(hole, wx, wy);
+            const pv = toThreeSceneCoords(wy, gFt, wx);
+            postPts.push(pv);
+
+            const post = new THREE.Mesh(postGeo, fenceMat);
+            post.position?.set(pv.x, pv.y + h * 0.5, pv.z);
+            post.castShadow = true;
+            fenceGrp.add(post);
+          }
+
+          // 2 horizontal rails connecting consecutive posts
+          for (let p = 0; p < postPts.length - 1; p += 1) {
+            const a = postPts[p];
+            const b = postPts[p + 1];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dz = b.z - a.z;
+            const segDist = Math.max(0.2, Math.hypot(dx, dy, dz));
+            const horizDist = Math.max(1e-4, Math.hypot(dx, dz));
+            const yaw = Math.atan2(dx, dz);
+            const pitch = -Math.atan2(dy, horizDist);
+            const railGeo = new THREE.BoxGeometry(0.12, 0.14, segDist);
+            for (const rf of [0.42, 0.80]) {
+              const rail = new THREE.Mesh(railGeo, fenceMat);
+              rail.position?.set((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 + h * rf, (a.z + b.z) * 0.5);
+              if (rail.rotation) {
+                rail.rotation.order = 'YXZ';
+                rail.rotation.y = yaw;
+                rail.rotation.x = pitch;
+              }
+              fenceGrp.add(rail);
+            }
+          }
+
+          grp.add(fenceGrp);
+        } else if (lm.type === 'house' && THREE.BoxGeometry) {
+          const x = Number(lm.x) || 0;
+          const y = Number(lm.y) || 0;
+          const w = Math.max(6.0, Number(lm.w) || 12.5);
+          const d = Math.max(5.0, Number(lm.d) || 10.0);
+          const h = Math.max(3.8, Number(lm.h) || 5.8);
+          const rotRad = (Number(lm.rotDeg) || 0) * DEG_TO_RAD;
+          const baseFt = sampleHeightFt(hole, x, y);
+          const baseV = toThreeSceneCoords(y, baseFt, x);
+
+          const hGrp = new THREE.Group();
+          hGrp.name = `landmark_house_${lm.id || 'house'}`;
+          hGrp.position?.set(baseV.x, baseV.y, baseV.z);
+          if (hGrp.rotation) hGrp.rotation.y = rotRad;
+
+          const wallH = h * 0.64;
+          const roofH = h * 0.38;
+
+          // Grounded foundation skirt (-1.5y below baseV.y)
+          const plinthMat = new THREE.MeshStandardMaterial({ color: 0x6b645c, roughness: 0.92, metalness: 0.02 });
+          const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 1.7, d + 0.35), plinthMat);
+          plinth.position?.set(0, -0.78, 0);
+          plinth.receiveShadow = true;
+          hGrp.add(plinth);
+
+          // Muted California sandstone / warm-tan stucco walls
+          const wallMat = new THREE.MeshStandardMaterial({
+            color: parseHexColor(lm.color, 0xd4c7b0),
+            roughness: 0.86,
+            metalness: 0.02,
+          });
+          const walls = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, d), wallMat);
+          walls.position?.set(0, wallH * 0.5, 0);
+          walls.castShadow = true;
+          walls.receiveShadow = true;
+          hGrp.add(walls);
+
+          // Muted brown/terracotta hipped roof
+          const roofMat = new THREE.MeshStandardMaterial({ color: 0x7c533c, roughness: 0.78, metalness: 0.06 });
+          if (THREE.CylinderGeometry) {
+            const hipGeo = new THREE.CylinderGeometry(0.38, 1.0, roofH, 4);
+            hipGeo.rotateY?.(Math.PI / 4);
+            const roof = new THREE.Mesh(hipGeo, roofMat);
+            roof.position?.set(0, wallH + roofH * 0.48, 0);
+            roof.scale?.set(w * 0.78, 1, d * 0.78);
+            roof.castShadow = true;
+            roof.receiveShadow = true;
+            hGrp.add(roof);
+          }
+
+          // Subtle dark window panes (zero cartoon saturation)
+          const winMat = new THREE.MeshStandardMaterial({ color: 0x283548, roughness: 0.32, metalness: 0.25 });
+          const winW = Math.max(1.2, w * 0.16);
+          const winH = Math.max(0.85, wallH * 0.32);
+          const winGeo = new THREE.BoxGeometry(winW, winH, 0.14);
+          for (const zSign of [-1, 1]) {
+            for (const xFrac of [-0.26, 0.26]) {
+              const pane = new THREE.Mesh(winGeo, winMat);
+              pane.position?.set(xFrac * w, wallH * 0.56, zSign * (d * 0.5 + 0.04));
+              hGrp.add(pane);
+            }
+          }
+
+          grp.add(hGrp);
+        }
+      }
+
+      return grp.children && grp.children.length > 0 ? grp : null;
+    }
+
+    function buildNativeUnderstory(THREE, hole) {
+      const nativeZones = Array.isArray(hole?.nativeZones) ? hole.nativeZones : [];
+      if (!nativeZones.length || !THREE.Group) return null;
+
+      const grp = new THREE.Group();
+      grp.name = 'native_understory';
+
+      const GG = getGolfGame();
+      const teeOrigins = GG && typeof GG.getAllTeeOrigins === 'function'
+        ? (GG.getAllTeeOrigins(hole) || [])
+        : [{ x: 0, y: 0 }];
+
+      const isClearForUnderstory = (x, y) => {
+        const lie = classifyLie(hole, x, y);
+        if (lie === 'fairway' || lie === 'green' || lie === 'bunker' || lie === 'water') return false;
+        if (ellipseRadiusRatio(x, y, hole.green) < 1.18) return false;
+        for (const t of teeOrigins) {
+          if (t && Math.hypot(x - (Number(t.x) || 0), y - (Number(t.y) || 0)) < 5.5) return false;
+        }
+        return true;
+      };
+
+      // Deterministic PRNG seeded by hole number so clump scatter is identical across reloads
+      let seed = ((Number(hole.num) || 1) * 9973 + 1337) >>> 0;
+      const nextRand = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+
+      // 1. Tall native grass / riparian brush clumps in ONE single InstancedMesh draw call
+      if (THREE.InstancedMesh && THREE.Matrix4) {
+        const validZones = [];
+        let totalArea = 0;
+        for (const nz of nativeZones) {
+          if (!nz) continue;
+          const x0 = Number.isFinite(Number(nz.xMin)) ? Number(nz.xMin) : -70;
+          const x1 = Number.isFinite(Number(nz.xMax)) ? Number(nz.xMax) : 70;
+          const y0 = Number.isFinite(Number(nz.yMin)) ? Number(nz.yMin) : 0;
+          const y1 = Number.isFinite(Number(nz.yMax)) ? Number(nz.yMax) : (Number(hole.yds) || 350);
+          const area = Math.max(10, Math.abs(x1 - x0) * Math.abs(y1 - y0));
+          validZones.push({ nz, x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0: Math.min(y0, y1), y1: Math.max(y0, y1), area });
+          totalArea += area;
+        }
+
+        const targetTotal = clamp(validZones.length * 75, 130, 220);
+        const placements = [];
+        for (const vz of validZones) {
+          const share = Math.max(24, Math.round((vz.area / Math.max(1, totalArea)) * targetTotal));
+          const maxAttempts = share * 4;
+          let added = 0;
+          for (let a = 0; a < maxAttempts && added < share && placements.length < 240; a += 1) {
+            const wx = vz.x0 + nextRand() * Math.max(1, vz.x1 - vz.x0);
+            const wy = vz.y0 + nextRand() * Math.max(1, vz.y1 - vz.y0);
+            if (!isClearForUnderstory(wx, wy)) continue;
+            placements.push({ x: wx, y: wy, kind: vz.nz.kind || 'dense_grass', r0: nextRand(), r1: nextRand(), r2: nextRand() });
+            added += 1;
+          }
+        }
+
+        if (placements.length > 0) {
+          const clumpGeo = THREE.IcosahedronGeometry
+            ? new THREE.IcosahedronGeometry(0.72, 0)
+            : new THREE.ConeGeometry(0.72, 1.35, 5);
+          const supportsInstanceColor = typeof THREE.InstancedMesh.prototype?.setColorAt === 'function';
+          const clumpMat = THREE.MeshLambertMaterial
+            ? new THREE.MeshLambertMaterial({ color: supportsInstanceColor ? 0xffffff : 0x5c6d36 })
+            : new THREE.MeshStandardMaterial({ color: supportsInstanceColor ? 0xffffff : 0x5c6d36, roughness: 0.92 });
+          const clumps = new THREE.InstancedMesh(clumpGeo, clumpMat, placements.length);
+          clumps.name = 'native_understory_clumps';
+          clumps.receiveShadow = true;
+
+          const mat4 = new THREE.Matrix4();
+          const pos = new THREE.Vector3();
+          const quat = typeof THREE.Quaternion === 'function' ? new THREE.Quaternion() : null;
+          const yAxis = typeof THREE.Vector3 === 'function' ? new THREE.Vector3(0, 1, 0) : null;
+          const scl = new THREE.Vector3();
+          const col = typeof THREE.Color === 'function' ? new THREE.Color() : null;
+
+          const fescueHexes = [0x898643, 0x747a39, 0x627034, 0x99904b];
+          const brushHexes = [0x455c2e, 0x536735, 0x395027];
+          const riparianHexes = [0x264b27, 0x2f592c, 0x396631, 0x4c6b34];
+
+          for (let i = 0; i < placements.length; i += 1) {
+            const p = placements[i];
+            const hFt = sampleHeightFt(hole, p.x, p.y);
+            const v = toThreeSceneCoords(p.y, hFt, p.x);
+            const isRiparian = p.kind === 'riparian_creek';
+            const isBrush = p.kind === 'oak_brush';
+            const sx = isRiparian ? (1.25 + p.r0 * 1.1) : (isBrush ? (1.1 + p.r0 * 0.9) : (0.85 + p.r0 * 0.75));
+            const sy = isRiparian ? (0.85 + p.r1 * 0.95) : (isBrush ? (0.8 + p.r1 * 0.75) : (1.05 + p.r1 * 0.95));
+            const sz = sx * (0.82 + p.r2 * 0.36);
+
+            if (quat && yAxis && typeof quat.setFromAxisAngle === 'function') {
+              quat.setFromAxisAngle(yAxis, p.r2 * Math.PI * 2);
+            }
+            pos.set(v.x, v.y + sy * 0.32, v.z);
+            scl.set(sx, sy, sz);
+            if (quat && typeof mat4.compose === 'function') {
+              mat4.compose(pos, quat, scl);
+            }
+            clumps.setMatrixAt(i, mat4);
+
+            if (supportsInstanceColor && typeof clumps.setColorAt === 'function' && col) {
+              const pal = isRiparian ? riparianHexes : (isBrush ? brushHexes : fescueHexes);
+              col.setHex(pal[i % pal.length]);
+              clumps.setColorAt(i, col);
+            }
+          }
+
+          if (clumps.instanceMatrix) clumps.instanceMatrix.needsUpdate = true;
+          if (clumps.instanceColor) clumps.instanceColor.needsUpdate = true;
+          grp.add(clumps);
+        }
+      }
+
+      // 2. Narrow winding sunken creek trickle (~2.4y wide) tucked inside riparian_creek ravines
+      if (THREE.PlaneGeometry) {
+        let creekIdx = 0;
+        for (const nz of nativeZones) {
+          if (!nz || nz.kind !== 'riparian_creek') continue;
+          const x0 = Number.isFinite(Number(nz.xMin)) ? Number(nz.xMin) : -45;
+          const x1 = Number.isFinite(Number(nz.xMax)) ? Number(nz.xMax) : -25;
+          const y0 = Number.isFinite(Number(nz.yMin)) ? Number(nz.yMin) : 20;
+          const y1 = Number.isFinite(Number(nz.yMax)) ? Number(nz.yMax) : Math.max(40, (Number(hole.yds) || 350) - 20);
+          const spanX = Math.abs(x1 - x0);
+          const spanY = Math.abs(y1 - y0);
+          const alongY = spanY >= spanX;
+          const length = Math.max(8, alongY ? spanY : spanX);
+          const segs = clamp(Math.round(length / 5), 10, 48);
+          const creekW = 2.4;
+          const meanderAmp = Math.min(3.5, Math.max(0.8, (alongY ? spanX : spanY) * 0.22));
+          const midX = (x0 + x1) * 0.5;
+          const midY = (y0 + y1) * 0.5;
+
+          const geo = new THREE.PlaneGeometry(creekW, length, 2, segs);
+          geo.rotateX?.(-Math.PI / 2);
+          const posAttr = geo.attributes && geo.attributes.position;
+          if (posAttr) {
+            for (let i = 0; i < posAttr.count; i += 1) {
+              const lx = posAttr.getX(i);
+              const lz = posAttr.getZ(i);
+              const u = clamp(0.5 - lz / Math.max(1, length), 0, 1);
+              const meander = Math.sin(u * Math.PI * 3.5 + creekIdx * 1.4) * meanderAmp;
+              const wx = alongY ? (midX + meander + lx) : (Math.min(x0, x1) + u * length);
+              const wy = alongY ? (Math.min(y0, y1) + u * length) : (midY + meander + lx);
+              const hFt = sampleHeightFt(hole, wx, wy) + 0.08;
+              const tv = toThreeSceneCoords(wy, hFt, wx);
+              posAttr.setXYZ(i, tv.x, tv.y, tv.z);
+            }
+            posAttr.needsUpdate = true;
+            geo.computeVertexNormals?.();
+            geo.computeBoundingSphere?.();
+          }
+
+          // Opacity 0.78 (distinct from main lake opacity 0.84) and zero CanvasTexture alloc
+          const mat = new THREE.MeshStandardMaterial({
+            color: 0x165e73,
+            emissive: 0x082633,
+            roughness: 0.18,
+            metalness: 0.34,
+            transparent: true,
+            opacity: 0.78,
+            side: THREE.DoubleSide,
+          });
+          const creekMesh = new THREE.Mesh(geo, mat);
+          creekMesh.name = `riparian_creek_${creekIdx}`;
+          grp.add(creekMesh);
+          creekIdx += 1;
+        }
+      }
+
+      return grp.children && grp.children.length > 0 ? grp : null;
+    }
+
+    function getEffectiveGreenGridVisible() {
+      return Boolean(greenGridUserOverride !== null ? greenGridUserOverride : greenGridAutoVisible);
+    }
+
+    function updateGreenGridVisibility() {
+      if (greenGridGroup) {
+        greenGridGroup.visible = getEffectiveGreenGridVisible();
+      }
+    }
+
+    function setGreenGridVisible(visible) {
+      if (visible === null || visible === undefined) {
+        greenGridUserOverride = null;
+      } else {
+        const want = Boolean(visible);
+        greenGridUserOverride = want === greenGridAutoVisible ? null : want;
+      }
+      updateGreenGridVisibility();
+      renderFrame();
+      return getEffectiveGreenGridVisible();
+    }
+
+    function buildGreenSlopeGrid(THREE, hole) {
+      if (!hole?.green || !THREE.Group || !THREE.LineSegments || !THREE.BufferGeometry || !THREE.LineBasicMaterial) {
+        return null;
+      }
+      const g = hole.green;
+      const cx = Number(g.cx) || 0;
+      const cy = Number(g.cy) || Number(hole.yds) || 137;
+      const rx = Math.max(4, Number(g.rx) || 14);
+      const ry = Math.max(4, Number(g.ry) || 14);
+      const step = 1.5;
+      const GG = getGolfGame();
+
+      const sampleSlope = (x, y) => {
+        if (GG && typeof GG.getHoleTerrainSlope === 'function') {
+          return GG.getHoleTerrainSlope(hole, x, y);
+        }
+        const eps = 0.5;
+        const dhdx = (sampleHeightFt(hole, x + eps, y) - sampleHeightFt(hole, x - eps, y)) / (2 * eps * 3.0);
+        const dhdy = (sampleHeightFt(hole, x, y + eps) - sampleHeightFt(hole, x, y - eps)) / (2 * eps * 3.0);
+        return { slopeX: dhdy, slopeZ: dhdx, gradePct: Math.hypot(dhdx, dhdy) * 100 };
+      };
+
+      const colObj = typeof THREE.Color === 'function' ? new THREE.Color() : { r: 0.13, g: 0.83, b: 0.93, setHex() {} };
+      const colorForGrade = (gradePct) => {
+        if (gradePct > 2.8) colObj.setHex(0xf43f5e); // coral = steep
+        else if (gradePct >= 1.5) colObj.setHex(0xf59e0b); // amber = moderate
+        else colObj.setHex(0x22d3ee); // cyan = flat
+        return [colObj.r, colObj.g, colObj.b];
+      };
+
+      const positions = [];
+      const colors = [];
+      const pushSeg = (ax, ay, bx, by, rgb) => {
+        const ah = sampleHeightFt(hole, ax, ay) + 0.08;
+        const bh = sampleHeightFt(hole, bx, by) + 0.08;
+        const av = toThreeSceneCoords(ay, ah, ax);
+        const bv = toThreeSceneCoords(by, bh, bx);
+        positions.push(av.x, av.y, av.z, bv.x, bv.y, bv.z);
+        colors.push(rgb[0], rgb[1], rgb[2], rgb[0], rgb[1], rgb[2]);
+      };
+
+      const startX = Math.ceil((cx - rx) / step) * step;
+      const endX = cx + rx;
+      const startY = Math.ceil((cy - ry) / step) * step;
+      const endY = cy + ry;
+
+      for (let x = startX; x <= endX; x += step) {
+        for (let y = startY; y <= endY; y += step) {
+          const r0 = ellipseRadiusRatio(x, y, g);
+          if (r0 > 0.98) continue;
+          const sl = sampleSlope(x, y);
+          const gradePct = Number.isFinite(sl?.gradePct) ? sl.gradePct : 0;
+          const rgb = colorForGrade(gradePct);
+
+          if (x + step <= endX && ellipseRadiusRatio(x + step, y, g) <= 0.98) {
+            pushSeg(x, y, x + step, y, rgb);
+          }
+          if (y + step <= endY && ellipseRadiusRatio(x, y + step, g) <= 0.98) {
+            pushSeg(x, y, x, y + step, rgb);
+          }
+          // Tiny downhill break tick pointing down the gradient
+          if (r0 <= 0.90 && gradePct >= 0.6) {
+            const gx = Number(sl.slopeZ) || 0; // lateral dH/dx
+            const gy = Number(sl.slopeX) || 0; // downrange dH/dy
+            const gLen = Math.hypot(gx, gy);
+            if (gLen > 1e-4) {
+              const tickLen = 0.42;
+              const tx = x - (gx / gLen) * tickLen;
+              const ty = y - (gy / gLen) * tickLen;
+              if (ellipseRadiusRatio(tx, ty, g) <= 0.98) {
+                pushSeg(x, y, tx, ty, rgb);
+              }
+            }
           }
         }
       }
 
-      if (trunks.instanceMatrix) trunks.instanceMatrix.needsUpdate = true;
-      if (canopies.instanceMatrix) canopies.instanceMatrix.needsUpdate = true;
-      if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-      return [trunks, canopies];
+      if (!positions.length) return null;
+
+      const geo = new THREE.BufferGeometry();
+      if (typeof geo.setAttribute === 'function' && THREE.Float32BufferAttribute) {
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(positions), 3));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(colors), 3));
+      }
+      geo.computeBoundingSphere?.();
+
+      const mat = new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.72,
+      });
+
+      const grp = new THREE.Group();
+      grp.name = 'green_slope_grid';
+      const segMesh = new THREE.LineSegments(geo, mat);
+      segMesh.name = 'green_slope_lines';
+      grp.add(segMesh);
+      return grp;
+    }
+
+    function startFlyover(onDone) {
+      const cb = typeof onDone === 'function' ? onDone : null;
+      if (!mounted || disposed || contextLost || !currentHole || !camera) {
+        cb?.({ completed: false });
+        return false;
+      }
+      const THREE = getTHREE();
+      if (!THREE) {
+        cb?.({ completed: false });
+        return false;
+      }
+
+      cancelAllAnimations();
+      const hole = currentHole;
+      const ball = (lastGameState && lastGameState.ballPos) || { x: 0, y: 0 };
+      const pinX = hole.green?.cx ?? 0;
+      const pinY = hole.green?.cy ?? hole.yds ?? 137;
+      const teeElev = sampleHeightFt(hole, ball.x, ball.y);
+      const pinElev = sampleHeightFt(hole, pinX, pinY);
+      const dist = Math.max(40, Math.hypot(pinX - ball.x, pinY - ball.y));
+      const ux = (pinX - ball.x) / dist;
+      const uy = (pinY - ball.y) / dist;
+      const perpX = uy;
+      const perpY = -ux;
+
+      // Bias gentle aerial sweep slightly toward notable landmark (e.g., Hole #3 twin silos) if present
+      let sideSign = 1;
+      const primaryLm = (hole.landmarks || []).find((l) => l && (l.type === 'silo' || l.type === 'clubhouse' || l.type === 'barn'));
+      if (primaryLm && Number.isFinite(Number(primaryLm.x))) {
+        sideSign = Number(primaryLm.x) < 0 ? -1 : 1;
+      }
+
+      const endPose = computeCameraFraming(cameraMode, ball) || {
+        camPos: toThreeSceneCoords(ball.y - uy * 18, teeElev + 18, ball.x - ux * 18),
+        targetPos: toThreeSceneCoords(ball.y + uy * (dist * 0.55), (teeElev + pinElev) * 0.5 + 2, ball.x + ux * (dist * 0.55)),
+      };
+
+      if (typeof requestAnimationFrame !== 'function' || prefersReducedMotion()) {
+        setCameraPose(endPose.camPos, endPose.targetPos);
+        renderFrame();
+        cb?.({ completed: true });
+        return true;
+      }
+
+      const wpCam = [
+        endPose.camPos,
+        toThreeSceneCoords(
+          ball.y + uy * (dist * 0.28) + perpY * sideSign * Math.min(26, dist * 0.08),
+          Math.max(teeElev, pinElev) + clamp(dist * 0.14, 34, 62),
+          ball.x + ux * (dist * 0.28) + perpX * sideSign * Math.min(26, dist * 0.08)
+        ),
+        toThreeSceneCoords(
+          ball.y + uy * (dist * 0.66) - perpY * sideSign * Math.min(22, dist * 0.07),
+          Math.max(teeElev, pinElev) + clamp(dist * 0.15, 38, 68),
+          ball.x + ux * (dist * 0.66) - perpX * sideSign * Math.min(22, dist * 0.07)
+        ),
+        toThreeSceneCoords(
+          pinY + uy * 24 + perpY * sideSign * 22,
+          pinElev + clamp(dist * 0.10, 26, 44),
+          pinX + ux * 24 + perpX * sideSign * 22
+        ),
+        toThreeSceneCoords(
+          pinY - uy * 18 - perpY * sideSign * 24,
+          pinElev + clamp(dist * 0.11, 28, 46),
+          pinX - ux * 18 - perpX * sideSign * 24
+        ),
+        endPose.camPos,
+      ];
+
+      const wpTgt = [
+        endPose.targetPos,
+        toThreeSceneCoords(ball.y + uy * (dist * 0.58), (teeElev + pinElev) * 0.5 + 3, ball.x + ux * (dist * 0.58)),
+        toThreeSceneCoords(ball.y + uy * (dist * 0.88), pinElev + 3, ball.x + ux * (dist * 0.88)),
+        toThreeSceneCoords(pinY, pinElev + 2.5, pinX),
+        toThreeSceneCoords(pinY, pinElev + 2.5, pinX),
+        endPose.targetPos,
+      ];
+
+      const useSpline = Boolean(THREE.CatmullRomCurve3 && THREE.Vector3);
+      const camCurve = useSpline ? new THREE.CatmullRomCurve3(wpCam.map((p) => new THREE.Vector3(p.x, p.y, p.z))) : null;
+      const tgtCurve = useSpline ? new THREE.CatmullRomCurve3(wpTgt.map((p) => new THREE.Vector3(p.x, p.y, p.z))) : null;
+
+      const sampleLinear = (pts, u) => {
+        const scaled = clamp(u, 0, 1) * (pts.length - 1);
+        const idx = Math.floor(scaled);
+        const frac = scaled - idx;
+        const a = pts[idx];
+        const b = pts[Math.min(pts.length - 1, idx + 1)];
+        return {
+          x: a.x + (b.x - a.x) * frac,
+          y: a.y + (b.y - a.y) * frac,
+          z: a.z + (b.z - a.z) * frac,
+        };
+      };
+
+      const durMs = 4200;
+      const startTs = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+        ? performance.now()
+        : Date.now();
+      flyoverActive = true;
+      flyoverDoneCb = cb;
+
+      const stepFlyover = (now) => {
+        if (!mounted || disposed || contextLost || !flyoverActive) {
+          flyoverRafId = null;
+          return;
+        }
+        const elapsed = (now || Date.now()) - startTs;
+        const p = clamp(elapsed / durMs, 0, 1);
+        const e = p < 0.5 ? (4 * p * p * p) : (1 - Math.pow(-2 * p + 2, 3) / 2);
+
+        const camPt = camCurve ? camCurve.getPoint(e) : sampleLinear(wpCam, e);
+        const tgtPt = tgtCurve ? tgtCurve.getPoint(e) : sampleLinear(wpTgt, e);
+        setCameraPose(camPt, tgtPt);
+        renderFrame();
+
+        if (p < 1) {
+          flyoverRafId = requestAnimationFrame(stepFlyover);
+        } else {
+          flyoverRafId = null;
+          flyoverActive = false;
+          const done = flyoverDoneCb;
+          flyoverDoneCb = null;
+          setCameraPose(endPose.camPos, endPose.targetPos);
+          renderFrame();
+          done?.({ completed: true });
+        }
+      };
+
+      flyoverRafId = requestAnimationFrame(stepFlyover);
+      return true;
+    }
+
+    const TEE_MARKER_COLORS = {
+      black: 0x1e293b,
+      gold: 0xf59e0b,
+      blue: 0x3b82f6,
+      white: 0xf8fafc,
+      green: 0x22c55e,
+      red: 0xef4444,
+      back: 0x1e293b,
+      middle: 0xf8fafc,
+      forward: 0xef4444,
+      kid: 0x00e5ff,
+    };
+
+    function buildTeeBoxes(THREE, hole) {
+      if (!THREE.Group || !THREE.BoxGeometry) return null;
+      const GG = getGolfGame();
+      let origins = [];
+      if (GG && typeof GG.getAllTeeOrigins === 'function') {
+        const raw = GG.getAllTeeOrigins(hole);
+        if (Array.isArray(raw)) origins = raw;
+      } else if (hole.theme === 'sonoma_oak' && GG && typeof GG.computeTeeOrigin === 'function') {
+        origins = [
+          { id: 'black', label: 'Black', color: '#1e293b', ...GG.computeTeeOrigin(hole, 'back') },
+          { id: 'white', label: 'White', color: '#f8fafc', ...GG.computeTeeOrigin(hole, 'middle') },
+          { id: 'red', label: 'Red', color: '#ef4444', ...GG.computeTeeOrigin(hole, 'forward') },
+        ];
+      }
+      if (!origins.length) return null;
+
+      const grp = new THREE.Group();
+      grp.name = 'tee_boxes';
+
+      const pinX = hole.green?.cx ?? 0;
+      const pinY = hole.green?.cy ?? hole.yds ?? 137;
+      const padGeo = new THREE.BoxGeometry(7.0, 0.10, 4.2);
+      const trimGeo = new THREE.BoxGeometry(7.45, 1.35, 4.65);
+      const padMat = new THREE.MeshStandardMaterial({ color: 0x34b86a, roughness: 0.85, metalness: 0.02 });
+      const trimMat = new THREE.MeshStandardMaterial({ color: 0x1e6b3d, roughness: 0.9, metalness: 0.0 });
+      const markerGeo = THREE.SphereGeometry ? new THREE.SphereGeometry(0.21, 10, 8) : null;
+
+      for (const tee of origins) {
+        if (!tee) continue;
+        const tx = Number(tee.x) || 0;
+        const ty = Number(tee.y) || 0;
+        const hFt = sampleHeightFt(hole, tx, ty);
+        const tv = toThreeSceneCoords(ty, hFt, tx);
+        const dx = pinX - tx;
+        const dy = pinY - ty;
+        const yaw = Math.atan2(dx, dy);
+
+        const tGrp = new THREE.Group();
+        tGrp.name = `tee_box_${tee.id || 'tee'}`;
+        tGrp.position?.set(tv.x, tv.y + 0.03, tv.z);
+        if (tGrp.rotation) tGrp.rotation.y = -yaw;
+
+        // Grounded foundation skirt so downhill corners on sloped tee terrain never hover
+        const trim = new THREE.Mesh(trimGeo, trimMat);
+        trim.position?.set(0, -0.64, 0);
+        trim.receiveShadow = true;
+        tGrp.add(trim);
+
+        const pad = new THREE.Mesh(padGeo, padMat);
+        pad.position?.set(0, 0.05, 0);
+        pad.receiveShadow = true;
+        tGrp.add(pad);
+
+        if (markerGeo) {
+          const hex = parseHexColor(tee.color ?? GG?.TEE_PRESETS?.[tee.id]?.color, TEE_MARKER_COLORS[tee.id] ?? 0xf8fafc);
+          const mkMat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.35, metalness: 0.1 });
+          for (const side of [-1, 1]) {
+            const mk = new THREE.Mesh(markerGeo, mkMat);
+            mk.position?.set(side * 2.65, 0.24, 0);
+            mk.castShadow = true;
+            tGrp.add(mk);
+          }
+        }
+
+        grp.add(tGrp);
+      }
+
+      return grp.children && grp.children.length > 0 ? grp : null;
     }
 
     function ensureDynamicMarkers(THREE) {
@@ -1052,13 +2272,6 @@
       }
     }
 
-    const TEE_MARKER_COLORS = {
-      back: 0xf59e0b,
-      middle: 0xf8fafc,
-      forward: 0xfb7185,
-      kid: 0x00e5ff,
-    };
-
     function updateBallAndAim(hole, gameState) {
       const THREE = getTHREE();
       if (!THREE || !hole) return;
@@ -1088,7 +2301,8 @@
         const activePreset = gameState?.gameMode === 'scramble'
           ? ((gameState.players || [])[gameState.activePlayerIdx]?.teePreset || gameState?.teePreset || 'back')
           : (gameState?.teePreset || 'back');
-        const hex = TEE_MARKER_COLORS[activePreset] || TEE_MARKER_COLORS.back;
+        const GG = getGolfGame();
+        const hex = parseHexColor(GG?.TEE_PRESETS?.[activePreset]?.color, TEE_MARKER_COLORS[activePreset] ?? TEE_MARKER_COLORS.back);
         if (teeMarkers[0].material?.color?.setHex) teeMarkers[0].material.color.setHex(hex);
         for (let k = 0; k < 2; k += 1) {
           const sign = k === 0 ? -1 : 1;
@@ -1426,10 +2640,11 @@
           controls.maxDistance = 680;
           if (typeof controls.addEventListener === 'function') {
             onControlsChange = () => {
-              if (!flightAnimActive && !suppressControlsChange && camTransRafId === null) requestRender();
+              if (!flightAnimActive && !flyoverActive && !suppressControlsChange && camTransRafId === null) requestRender();
             };
             onControlsStart = () => {
               camTransRafId = cancelRaf(camTransRafId);
+              cancelFlyover(true);
             };
             controls.addEventListener('change', onControlsChange);
             controls.addEventListener('start', onControlsStart);
@@ -1495,6 +2710,7 @@
       shadowMesh = null;
       aimLine = null;
       gimmeMesh = null;
+      greenGridGroup = null;
       teeMarkers = [];
       currentGimmeFt = null;
       renderedFlightRef = null;
@@ -1547,12 +2763,25 @@
       }
       const skirtMesh = buildHorizonSkirt(THREE, hole);
       if (skirtMesh) holeGroup.add(skirtMesh);
+      const foothills = buildSonomaFoothills(THREE, hole);
+      if (foothills) holeGroup.add(foothills);
       holeGroup.add(buildGreenAndPin(THREE, hole));
+      greenGridGroup = buildGreenSlopeGrid(THREE, hole);
+      if (greenGridGroup) holeGroup.add(greenGridGroup);
+      const teeBoxes = buildTeeBoxes(THREE, hole);
+      if (teeBoxes) holeGroup.add(teeBoxes);
+      const landmarks = buildLandmarks(THREE, hole);
+      if (landmarks) holeGroup.add(landmarks);
+      const nativeUnderstory = buildNativeUnderstory(THREE, hole);
+      if (nativeUnderstory) holeGroup.add(nativeUnderstory);
       for (const tm of buildTreeInstancedMeshes(THREE, hole)) {
         holeGroup.add(tm);
       }
 
       const stateForHole = gameState || lastGameState;
+      greenGridUserOverride = null;
+      greenGridAutoVisible = Boolean(cameraMode === 'pin' || stateForHole?.lie === 'green');
+      updateGreenGridVisibility();
       const gimmeFt = stateForHole && typeof stateForHole.gimmeFt === 'number' ? stateForHole.gimmeFt : 8;
       rebuildGimmeTorus(gimmeFt);
       updateBallAndAim(hole, stateForHole);
@@ -1577,16 +2806,23 @@
       if (typeof gameState.gimmeFt === 'number') {
         rebuildGimmeTorus(gameState.gimmeFt);
       }
+      greenGridAutoVisible = Boolean(cameraMode === 'pin' || gameState.lie === 'green');
+      updateGreenGridVisibility();
 
-      const resetOrSwitchedFlight = !gameState.lastFlight ||
-        (flightAnimActive && activeFlightRef && gameState.lastFlight !== activeFlightRef);
-      if (resetOrSwitchedFlight) {
+      const hasStaleClearedFlight = !gameState.lastFlight && (flightAnimActive || renderedFlightRef !== null);
+      const switchedActiveFlight = Boolean(flightAnimActive && activeFlightRef && gameState.lastFlight !== activeFlightRef);
+      if (hasStaleClearedFlight || switchedActiveFlight) {
         const hadActiveAnim = flightAnimActive || camTransRafId !== null;
-        cancelAllAnimations();
+        flightRafId = cancelRaf(flightRafId);
+        splashRafId = cancelRaf(splashRafId);
+        camTransRafId = cancelRaf(camTransRafId);
+        flightAnimActive = false;
+        activeFlightRef = null;
+        activeFlightCb = null;
         if (!gameState.lastFlight) {
           clearFlightMeshes();
           renderedFlightRef = null;
-          if (hadActiveAnim || !lastFramedBallSig) {
+          if ((hadActiveAnim || !lastFramedBallSig) && !flyoverActive) {
             applyCameraFraming(cameraMode, gameState.ballPos);
             lastFramedBallSig = gameState.ballPos ? `${gameState.ballPos.x},${gameState.ballPos.y}` : '0,0';
           }
@@ -1598,7 +2834,7 @@
       }
 
       const ballSig = gameState.ballPos ? `${gameState.ballPos.x},${gameState.ballPos.y}` : '0,0';
-      if (ballSig !== lastFramedBallSig && !flightAnimActive) {
+      if (ballSig !== lastFramedBallSig && !flightAnimActive && !flyoverActive) {
         camTransRafId = cancelRaf(camTransRafId);
         lastFramedBallSig = ballSig;
         applyCameraFraming(cameraMode, gameState.ballPos);
@@ -1883,8 +3119,11 @@
     function setCameraMode(mode) {
       if (!VALID_CAMERAS.has(mode)) return cameraMode;
       cameraMode = mode;
+      greenGridAutoVisible = Boolean(cameraMode === 'pin' || lastGameState?.lie === 'green');
+      updateGreenGridVisibility();
       if (mounted && !disposed) {
         camTransRafId = cancelRaf(camTransRafId);
+        cancelFlyover(true);
         applyCameraFraming(cameraMode, lastGameState?.ballPos);
         renderFrame();
       }
@@ -1894,6 +3133,7 @@
     function resetCamera() {
       if (!mounted || disposed) return false;
       camTransRafId = cancelRaf(camTransRafId);
+      cancelFlyover(true);
       applyCameraFraming(cameraMode, lastGameState?.ballPos);
       renderFrame();
       return true;
@@ -1972,6 +3212,7 @@
       shadowMesh = null;
       aimLine = null;
       gimmeMesh = null;
+      greenGridGroup = null;
       teeMarkers = [];
       currentGimmeFt = null;
       currentHole = null;
@@ -1988,6 +3229,11 @@
       loadHole,
       syncState,
       animateFlight,
+      startFlyover,
+      isFlyoverActive: () => flyoverActive,
+      setGreenGridVisible,
+      isGreenGridVisible: () => getEffectiveGreenGridVisible(),
+      isGreenGridRendered: () => Boolean(greenGridGroup && greenGridGroup.visible),
       cancelAnimations() {
         cancelAllAnimations();
       },

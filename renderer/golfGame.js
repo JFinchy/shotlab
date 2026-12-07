@@ -45,11 +45,22 @@
   }
 
   const TEE_PRESETS = {
-    back: { id: 'back', label: 'Back (100%)', scale: 1.0 },
-    middle: { id: 'middle', label: 'Middle (85%)', scale: 0.85 },
-    forward: { id: 'forward', label: 'Forward (65%)', scale: 0.65 },
-    kid: { id: 'kid', label: 'Kid 4–5 (40%)', scale: 0.40 },
+    back: { id: 'back', label: 'Back (100%)', shortLabel: 'Back', color: '#1e293b', scale: 1.0 },
+    middle: { id: 'middle', label: 'Middle (85%)', shortLabel: 'Middle', color: '#f8fafc', scale: 0.85 },
+    forward: { id: 'forward', label: 'Forward (65%)', shortLabel: 'Forward', color: '#ef4444', scale: 0.65 },
+    black: { id: 'black', label: 'Black (Pro)', shortLabel: 'Black', color: '#1e293b', rating: 72.8, slope: 139, scale: 1.0 },
+    gold: { id: 'gold', label: 'Gold (Champ)', shortLabel: 'Gold', color: '#f59e0b', scale: 0.96 },
+    blue: { id: 'blue', label: 'Blue (Champ)', shortLabel: 'Blue', color: '#3b82f6', rating: 70.6, slope: 131, scale: 0.93 },
+    white: { id: 'white', label: "White (Men's)", shortLabel: 'White', color: '#f8fafc', rating: 68.0, slope: 125, scale: 0.85 },
+    green: { id: 'green', label: 'Green (Forward)', shortLabel: 'Green', color: '#22c55e', scale: 0.77 },
+    red: { id: 'red', label: 'Red (Forward)', shortLabel: 'Red', color: '#ef4444', rating: 65.8, slope: 111, scale: 0.76 },
+    kid: { id: 'kid', label: 'Kid 4–5 (40%)', shortLabel: 'Kid', color: '#00e5ff', scale: 0.40 },
   };
+
+  const LINKS_TEE_ORDER = ['back', 'middle', 'forward', 'kid'];
+  const WINDSOR_TEE_ORDER = ['black', 'blue', 'white', 'red', 'kid'];
+  const WOODCREEK_TEE_ORDER = ['gold', 'blue', 'white', 'red', 'kid'];
+  const MORGAN_CREEK_TEE_ORDER = ['black', 'gold', 'blue', 'white', 'green', 'kid'];
 
   const GAME_MODES = {
     solo: { id: 'solo', label: '9-Hole Solo Stroke Play' },
@@ -401,7 +412,110 @@
     return null;
   }
 
+  let _cachedWoodcreek = null;
+  function getWoodcreekCourseData() {
+    if (_cachedWoodcreek) return _cachedWoodcreek;
+    if (typeof root !== 'undefined' && root && root.ShotLabCourses && root.ShotLabCourses.woodcreek_golf_club) {
+      return root.ShotLabCourses.woodcreek_golf_club;
+    }
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try {
+        _cachedWoodcreek = require('./courses/woodcreekGolfClub');
+        return _cachedWoodcreek;
+      } catch (_) {
+        _cachedWoodcreek = null;
+      }
+    }
+    return null;
+  }
+
+  let _cachedMorganCreek = null;
+  function getMorganCreekCourseData() {
+    if (_cachedMorganCreek) return _cachedMorganCreek;
+    if (typeof root !== 'undefined' && root && root.ShotLabCourses && root.ShotLabCourses.morgan_creek_golf_club) {
+      return root.ShotLabCourses.morgan_creek_golf_club;
+    }
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try {
+        _cachedMorganCreek = require('./courses/morganCreekGolfClub');
+        return _cachedMorganCreek;
+      } catch (_) {
+        _cachedMorganCreek = null;
+      }
+    }
+    return null;
+  }
+
   const DEFAULT_COURSE_ID = 'shotlab_links';
+
+  function register18HoleCourse(catalog, data, cfg) {
+    if (!data || !Array.isArray(data.holes) || data.holes.length !== 18) return;
+    const f9 = Array.isArray(data.front9) && data.front9.length === 9
+      ? data.front9
+      : data.holes.slice(0, 9);
+    const b9 = Array.isArray(data.back9) && data.back9.length === 9
+      ? data.back9
+      : data.holes.slice(9, 18);
+    const f9Par = f9.reduce((a, h) => a + h.par, 0);
+    const f9Yds = f9.reduce((a, h) => a + h.yds, 0);
+    const b9Par = b9.reduce((a, h) => a + h.par, 0);
+    const b9Yds = b9.reduce((a, h) => a + h.yds, 0);
+    const allPar = f9Par + b9Par;
+    const allYds = f9Yds + b9Yds;
+    const altFt = (data.meta && Number.isFinite(Number(data.meta.altitudeFt)))
+      ? Number(data.meta.altitudeFt)
+      : cfg.defaultAltitudeFt;
+    const teeMeta = (data.meta && data.meta.teeMeta) ? data.meta.teeMeta : null;
+    const theme = (data.meta && data.meta.theme) ? data.meta.theme : cfg.defaultTheme;
+    const location = (data.meta && data.meta.location) ? data.meta.location : cfg.location;
+    const defaultTee = cfg.defaultTee || 'black';
+
+    catalog[cfg.frontId] = {
+      id: cfg.frontId,
+      name: `${cfg.shortPrefix} — Front 9`,
+      shortLabel: `${cfg.shortPrefix} — Front 9 (H1–9 · Par ${f9Par} · ${f9Yds.toLocaleString()}y)`,
+      location,
+      holes: f9,
+      holeCount: f9.length,
+      par: f9Par,
+      yds: f9Yds,
+      altitudeFt: altFt,
+      theme,
+      defaultTee,
+      teeMeta,
+      ctpHoleIds: f9.filter((h) => h.par === 3).map((h) => h.id),
+    };
+    catalog[cfg.backId] = {
+      id: cfg.backId,
+      name: `${cfg.shortPrefix} — Back 9`,
+      shortLabel: `${cfg.shortPrefix} — Back 9 (H10–18 · Par ${b9Par} · ${b9Yds.toLocaleString()}y)`,
+      location,
+      holes: b9,
+      holeCount: b9.length,
+      par: b9Par,
+      yds: b9Yds,
+      altitudeFt: altFt,
+      theme,
+      defaultTee,
+      teeMeta,
+      ctpHoleIds: b9.filter((h) => h.par === 3).map((h) => h.id),
+    };
+    catalog[cfg.fullId] = {
+      id: cfg.fullId,
+      name: `${cfg.shortPrefix} — Full 18`,
+      shortLabel: `${cfg.shortPrefix} — Full 18 (H1–18 · Par ${allPar} · ${allYds.toLocaleString()}y)`,
+      location,
+      holes: data.holes,
+      holeCount: data.holes.length,
+      par: allPar,
+      yds: allYds,
+      altitudeFt: altFt,
+      theme,
+      defaultTee,
+      teeMeta,
+      ctpHoleIds: data.holes.filter((h) => h.par === 3).map((h) => h.id),
+    };
+  }
 
   function buildCoursesCatalog() {
     const linksPar = LINKS_HOLES.reduce((acc, h) => acc + h.par, 0);
@@ -418,67 +532,40 @@
         yds: linksYds,
         altitudeFt: 0,
         theme: 'links',
+        defaultTee: 'back',
         ctpHoleIds: CTP_HOLE_IDS.slice(),
       },
     };
-    const windsor = getWindsorCourseData();
-    if (windsor && Array.isArray(windsor.holes) && windsor.holes.length === 18) {
-      const f9 = Array.isArray(windsor.front9) && windsor.front9.length === 9
-        ? windsor.front9
-        : windsor.holes.slice(0, 9);
-      const b9 = Array.isArray(windsor.back9) && windsor.back9.length === 9
-        ? windsor.back9
-        : windsor.holes.slice(9, 18);
-      const f9Par = f9.reduce((a, h) => a + h.par, 0);
-      const f9Yds = f9.reduce((a, h) => a + h.yds, 0);
-      const b9Par = b9.reduce((a, h) => a + h.par, 0);
-      const b9Yds = b9.reduce((a, h) => a + h.yds, 0);
-      const allPar = f9Par + b9Par;
-      const allYds = f9Yds + b9Yds;
-      const altFt = (windsor.meta && Number.isFinite(Number(windsor.meta.altitudeFt)))
-        ? Number(windsor.meta.altitudeFt)
-        : 105;
-
-      catalog.windsor_front9 = {
-        id: 'windsor_front9',
-        name: 'Windsor GC — Front 9',
-        shortLabel: `Windsor GC — Front 9 (H1–9 · Par ${f9Par} · ${f9Yds.toLocaleString()}y)`,
-        location: 'Windsor, CA',
-        holes: f9,
-        holeCount: f9.length,
-        par: f9Par,
-        yds: f9Yds,
-        altitudeFt: altFt,
-        theme: 'sonoma_oak',
-        ctpHoleIds: f9.filter((h) => h.par === 3).map((h) => h.id),
-      };
-      catalog.windsor_back9 = {
-        id: 'windsor_back9',
-        name: 'Windsor GC — Back 9',
-        shortLabel: `Windsor GC — Back 9 (H10–18 · Par ${b9Par} · ${b9Yds.toLocaleString()}y)`,
-        location: 'Windsor, CA',
-        holes: b9,
-        holeCount: b9.length,
-        par: b9Par,
-        yds: b9Yds,
-        altitudeFt: altFt,
-        theme: 'sonoma_oak',
-        ctpHoleIds: b9.filter((h) => h.par === 3).map((h) => h.id),
-      };
-      catalog.windsor_18 = {
-        id: 'windsor_18',
-        name: 'Windsor GC — Full 18',
-        shortLabel: `Windsor GC — Full 18 (H1–18 · Par ${allPar} · ${allYds.toLocaleString()}y)`,
-        location: 'Windsor, CA',
-        holes: windsor.holes,
-        holeCount: windsor.holes.length,
-        par: allPar,
-        yds: allYds,
-        altitudeFt: altFt,
-        theme: 'sonoma_oak',
-        ctpHoleIds: windsor.holes.filter((h) => h.par === 3).map((h) => h.id),
-      };
-    }
+    register18HoleCourse(catalog, getWindsorCourseData(), {
+      frontId: 'windsor_front9',
+      backId: 'windsor_back9',
+      fullId: 'windsor_18',
+      shortPrefix: 'Windsor GC',
+      location: 'Windsor, CA',
+      defaultAltitudeFt: 105,
+      defaultTheme: 'sonoma_oak',
+      defaultTee: 'black',
+    });
+    register18HoleCourse(catalog, getWoodcreekCourseData(), {
+      frontId: 'woodcreek_front9',
+      backId: 'woodcreek_back9',
+      fullId: 'woodcreek_18',
+      shortPrefix: 'Woodcreek GC',
+      location: 'Roseville, CA',
+      defaultAltitudeFt: 125,
+      defaultTheme: 'sonoma_oak',
+      defaultTee: 'gold',
+    });
+    register18HoleCourse(catalog, getMorganCreekCourseData(), {
+      frontId: 'morgan_creek_front9',
+      backId: 'morgan_creek_back9',
+      fullId: 'morgan_creek_18',
+      shortPrefix: 'Morgan Creek GC',
+      location: 'Roseville, CA',
+      defaultAltitudeFt: 165,
+      defaultTheme: 'sonoma_oak',
+      defaultTee: 'black',
+    });
     return catalog;
   }
 
@@ -511,6 +598,157 @@
 
   function getCourseHoles(courseId) {
     return getCourse(courseId).holes;
+  }
+
+  function isMultiTeeCourse(courseId) {
+    const course = getCourse(courseId);
+    return Boolean(course && Array.isArray(course.holes) && course.holes[0] && course.holes[0].teeYardages);
+  }
+
+  function getCourseRealTeeIds(course) {
+    if (!course) return [];
+    if (course.teeMeta && typeof course.teeMeta === 'object') {
+      const keys = Object.keys(course.teeMeta).filter((k) => k !== 'kid');
+      if (keys.length) return keys;
+    }
+    const h0 = Array.isArray(course.holes) ? course.holes[0] : null;
+    if (h0 && h0.teeYardages && typeof h0.teeYardages === 'object') {
+      const keys = Object.keys(h0.teeYardages).filter((k) => k !== 'kid');
+      if (keys.length) return keys;
+    }
+    if (course.id && course.id.startsWith('woodcreek_')) {
+      return WOODCREEK_TEE_ORDER.filter((k) => k !== 'kid');
+    }
+    if (course.id && course.id.startsWith('morgan_creek_')) {
+      return MORGAN_CREEK_TEE_ORDER.filter((k) => k !== 'kid');
+    }
+    return WINDSOR_TEE_ORDER.filter((k) => k !== 'kid');
+  }
+
+  function findCourseForHole(hole) {
+    if (!hole) return null;
+    const ids = Object.keys(COURSES);
+    for (let i = 0; i < ids.length; i += 1) {
+      const c = COURSES[ids[i]];
+      if (c && Array.isArray(c.holes) && c.holes.includes(hole)) return c;
+    }
+    if (hole.id) {
+      for (let i = 0; i < ids.length; i += 1) {
+        const c = COURSES[ids[i]];
+        if (c && Array.isArray(c.holes) && c.holes.some((h) => h && h.id === hole.id)) return c;
+      }
+    }
+    return null;
+  }
+
+  function getHoleRealTeeIds(hole) {
+    const course = findCourseForHole(hole);
+    if (course && isMultiTeeCourse(course.id)) {
+      const courseKeys = getCourseRealTeeIds(course);
+      if (courseKeys.length) return courseKeys;
+    }
+    if (hole && hole.teeYardages && typeof hole.teeYardages === 'object') {
+      const keys = Object.keys(hole.teeYardages).filter((k) => k !== 'kid');
+      if (keys.length) return keys;
+    }
+    return [];
+  }
+
+  function resolveTeeFromAvailable(available, raw) {
+    if (raw === 'kid') return 'kid';
+    if (!Array.isArray(available) || !available.length) return 'black';
+    if (available.includes(raw)) return raw;
+    if (raw === 'back' || raw === 'black' || raw === 'gold') return available[0];
+    if (raw === 'middle' || raw === 'white') {
+      return available.includes('white') ? 'white' : available[Math.min(1, available.length - 1)];
+    }
+    if (raw === 'forward' || raw === 'red' || raw === 'green') {
+      if (available.includes('red')) return 'red';
+      if (available.includes('green')) return 'green';
+      return available[available.length - 1];
+    }
+    if (raw === 'blue') {
+      return available[Math.min(1, available.length - 1)];
+    }
+    return available[0];
+  }
+
+  function resolveTeePreset(courseId, teePresetId) {
+    const raw = typeof teePresetId === 'string' ? teePresetId.trim().toLowerCase() : '';
+    if (isMultiTeeCourse(courseId)) {
+      const course = getCourse(courseId);
+      return resolveTeeFromAvailable(getCourseRealTeeIds(course), raw);
+    }
+    if (raw === 'back' || raw === 'middle' || raw === 'forward' || raw === 'kid') return raw;
+    if (raw === 'black' || raw === 'gold' || raw === 'blue') return 'back';
+    if (raw === 'white') return 'middle';
+    if (raw === 'red' || raw === 'green') return 'forward';
+    return 'back';
+  }
+
+  function resolveHoleTeeId(hole, teePresetId) {
+    const raw = typeof teePresetId === 'string' ? teePresetId.trim().toLowerCase() : '';
+    if (hole && hole.teeYardages && typeof hole.teeYardages === 'object') {
+      return resolveTeeFromAvailable(getHoleRealTeeIds(hole), raw);
+    }
+    if (raw === 'back' || raw === 'middle' || raw === 'forward' || raw === 'kid') return raw;
+    if (raw === 'black' || raw === 'gold' || raw === 'blue') return 'back';
+    if (raw === 'white') return 'middle';
+    if (raw === 'red' || raw === 'green') return 'forward';
+    return 'back';
+  }
+
+  function getHoleYardage(hole, teePresetId = 'back') {
+    if (!hole) return 0;
+    const resolvedId = resolveHoleTeeId(hole, teePresetId);
+    if (hole.teeYardages && typeof hole.teeYardages === 'object') {
+      const explicit = toNum(hole.teeYardages[resolvedId]);
+      if (explicit !== null && explicit > 0) {
+        return Math.round(explicit);
+      }
+    }
+    const preset = TEE_PRESETS[resolvedId] || TEE_PRESETS.back;
+    const scale = toNum(preset.scale) ?? 1.0;
+    return Math.round((hole.yds || 0) * scale);
+  }
+
+  function getTeePresets(courseId = DEFAULT_COURSE_ID) {
+    const course = getCourse(courseId);
+    const holes = course.holes || [];
+    if (isMultiTeeCourse(course.id)) {
+      const metaMap = course.teeMeta || {};
+      const realIds = getCourseRealTeeIds(course);
+      const order = realIds.length ? [...realIds, 'kid'] : WINDSOR_TEE_ORDER;
+      return order.map((id) => {
+        const base = metaMap[id] || TEE_PRESETS[id] || TEE_PRESETS.black;
+        const totalYds = holes.reduce((acc, h) => acc + getHoleYardage(h, id), 0);
+        const out = {
+          id,
+          label: base.label || id,
+          shortLabel: base.shortLabel || id,
+          color: base.color || TEE_PRESETS[id]?.color || '#1e293b',
+          totalYds,
+          yds: totalYds,
+        };
+        if (base.rating !== undefined) out.rating = base.rating;
+        if (base.slope !== undefined) out.slope = base.slope;
+        if (base.scale !== undefined) out.scale = base.scale;
+        return out;
+      });
+    }
+    return LINKS_TEE_ORDER.map((id) => {
+      const base = TEE_PRESETS[id];
+      const totalYds = holes.reduce((acc, h) => acc + getHoleYardage(h, id), 0);
+      return {
+        id,
+        label: base.label,
+        shortLabel: base.shortLabel,
+        color: base.color,
+        scale: base.scale,
+        totalYds,
+        yds: totalYds,
+      };
+    });
   }
 
   function toNum(v) {
@@ -555,6 +793,15 @@
     if (Array.isArray(hole.waterZones) && hole.waterZones.length) return hole.waterZones;
     if (hole.waterZone) return [hole.waterZone];
     return [];
+  }
+
+  function inNativeZone(hole, x, y) {
+    if (!hole || !Array.isArray(hole.nativeZones) || !hole.nativeZones.length) return null;
+    for (let i = 0; i < hole.nativeZones.length; i += 1) {
+      const nz = hole.nativeZones[i];
+      if (inWaterBox(nz, x, y)) return nz;
+    }
+    return null;
   }
 
   function classifyLandingLie(hole, x, y) {
@@ -679,6 +926,25 @@
       }
     }
 
+    // Natural wooded creek gully depression inside riparian_creek nativeZones (~2.2 ft, smoothly blended & dry-shielded)
+    if (Array.isArray(hole.nativeZones) && hole.nativeZones.length) {
+      let maxGullyPen = -Infinity;
+      for (const nz of hole.nativeZones) {
+        if (!nz || nz.kind !== 'riparian_creek') continue;
+        const pen = waterBoxPenetration(nz, x, y);
+        if (pen > maxGullyPen) maxGullyPen = pen;
+      }
+      if (maxGullyPen > -2.0) {
+        let dryShield = 0;
+        if (rGreen < 1.25) dryShield = Math.max(dryShield, 1 - clamp((rGreen - 0.95) / 0.3, 0, 1));
+        if (minFwRatio < 1.25) dryShield = Math.max(dryShield, 1 - clamp((minFwRatio - 0.95) / 0.3, 0, 1));
+        const gullyWeight = clamp((maxGullyPen + 2.0) / 5.5, 0, 1) * (1 - dryShield) * teeMask;
+        if (gullyWeight > 0) {
+          elev -= 2.2 * gullyWeight;
+        }
+      }
+    }
+
     return Math.round(elev * 1000) / 1000;
   }
 
@@ -701,74 +967,154 @@
     return { slopeX, slopeZ, gradePct };
   }
 
-  function isSafeTeeSpot(hole, x, y) {
+  const TEE_PAD_FOOTPRINT_OFFSETS = [
+    [-3, 0], [3, 0], [0, -2], [0, 2],
+    [-3, -2], [3, -2], [-3, 2], [3, 2],
+  ];
+
+  function isDryTeePoint(hole, x, y) {
     const lie = classifyLandingLie(hole, x, y);
-    if (lie === 'water' || lie === 'bunker' || lie === 'green') return false;
+    return lie !== 'water' && lie !== 'bunker' && lie !== 'green';
+  }
+
+  function isSafeTeeSpot(hole, x, y, checkFootprint = true) {
+    if (!isDryTeePoint(hole, x, y)) return false;
     const distToPin = Math.hypot(hole.green.cx - x, hole.green.cy - y);
     const minPinDist = Math.max(16, (hole.green.ry || 14) + 3);
-    return distToPin >= minPinDist;
+    if (distToPin < minPinDist) return false;
+    if (checkFootprint) {
+      for (let i = 0; i < TEE_PAD_FOOTPRINT_OFFSETS.length; i += 1) {
+        const [ox, oy] = TEE_PAD_FOOTPRINT_OFFSETS[i];
+        const fl = classifyLandingLie(hole, x + ox, y + oy);
+        if (fl === 'water' || fl === 'bunker' || fl === 'green') return false;
+      }
+    }
+    return true;
   }
 
   /**
-   * Compute starting ball position { x, y } along the tee-to-pin axis for a handicap tee preset,
-   * clamped safely outside water zones, bunkers, and the green.
+   * Compute starting ball position { x, y } along the tee-to-pin axis for a handicap or official tee box,
+   * using exact `getHoleYardage(hole, teePresetId)` and clamping safely outside water, bunkers, and green
+   * with a ~3.0y tee-pad shoreline footprint clearance (falling back to single-point only if needed).
    */
   function computeTeeOrigin(hole, teePresetId = 'back') {
     if (!hole) return { x: 0, y: 0 };
-    const preset = TEE_PRESETS[teePresetId] || TEE_PRESETS.back;
-    if (preset.scale >= 0.999) {
+    const holeYds = Math.max(20, hole.yds || 100);
+    const targetYds = getHoleYardage(hole, teePresetId);
+    if (targetYds >= holeYds - 0.1) {
       return { x: 0, y: 0 };
     }
     const pinX = hole.green.cx;
     const pinY = hole.green.cy;
-    const totalDist = Math.max(20, Math.hypot(pinX, pinY) || hole.yds);
+    const totalDist = Math.max(20, Math.hypot(pinX, pinY) || holeYds);
     const ux = pinX / totalDist;
     const uy = pinY / totalDist;
-    const targetDist = Math.max(18, hole.yds * preset.scale);
+    const targetDist = Math.max(18, targetYds);
     const idealS = clamp(totalDist - targetDist, 0, totalDist - 16);
 
     const idealX = round1(ux * idealS);
     const idealY = round1(uy * idealS);
-    if (isSafeTeeSpot(hole, idealX, idealY)) {
-      return { x: idealX, y: idealY };
-    }
 
-    // Search outward from idealS along tee-to-pin ray for nearest non-water, non-bunker, non-green dry spot
-    const maxSteps = Math.ceil(totalDist) + 10;
-    const stepSize = 0.2;
-    const totalIters = Math.ceil(maxSteps / stepSize);
-    for (let i = 1; i <= totalIters; i += 1) {
-      const d = i * stepSize;
-      const fwdS = idealS + d;
-      if (fwdS <= totalDist - 16) {
-        const fx = round1(ux * fwdS);
-        const fy = round1(uy * fwdS);
-        if (isSafeTeeSpot(hole, fx, fy)) {
-          return { x: fx, y: fy };
+    const searchOrigin = (checkFootprint) => {
+      if (isSafeTeeSpot(hole, idealX, idealY, checkFootprint)) {
+        return { x: idealX, y: idealY };
+      }
+
+      // 1. Short forward/backward search (<= 10y) along tee-to-pin ray for local obstacle edges (bunker/shoreline)
+      const stepSize = 0.2;
+      const shortIters = Math.ceil(10.0 / stepSize);
+      for (let i = 1; i <= shortIters; i += 1) {
+        const d = i * stepSize;
+        const fwdS = idealS + d;
+        if (fwdS <= totalDist - 16) {
+          const fx = round1(ux * fwdS);
+          const fy = round1(uy * fwdS);
+          if (isSafeTeeSpot(hole, fx, fy, checkFootprint)) {
+            return { x: fx, y: fy };
+          }
+        }
+        const bwdS = idealS - d;
+        if (bwdS >= 0) {
+          const bx = round1(ux * bwdS);
+          const by = round1(uy * bwdS);
+          if (isSafeTeeSpot(hole, bx, by, checkFootprint)) {
+            return { x: bx, y: by };
+          }
         }
       }
-      const bwdS = idealS - d;
-      if (bwdS >= 0) {
-        const bx = round1(ux * bwdS);
-        const by = round1(uy * bwdS);
-        if (isSafeTeeSpot(hole, bx, by)) {
-          return { x: bx, y: by };
+
+      // 2. Gentle lateral nudge at exact official tee yardage before jumping far downrange/back
+      for (const latOff of [-4, 4, -6, 6, -8, 8]) {
+        const lx = round1(idealX + latOff);
+        const ly = round1(idealY);
+        if (isSafeTeeSpot(hole, lx, ly, checkFootprint)) {
+          return { x: lx, y: ly };
         }
       }
-    }
 
-    // Lateral fallback around idealY
-    for (const latOff of [6, -6, 12, -12, 18, -18]) {
-      const lx = round1(idealX + latOff);
-      const ly = round1(idealY);
-      if (isSafeTeeSpot(hole, lx, ly)) {
-        return { x: lx, y: ly };
+      // 3. Full outward search along tee-to-pin ray for nearest non-water, non-bunker, non-green dry spot
+      const maxSteps = Math.ceil(totalDist) + 10;
+      const totalIters = Math.ceil(maxSteps / stepSize);
+      for (let i = shortIters + 1; i <= totalIters; i += 1) {
+        const d = i * stepSize;
+        const fwdS = idealS + d;
+        if (fwdS <= totalDist - 16) {
+          const fx = round1(ux * fwdS);
+          const fy = round1(uy * fwdS);
+          if (isSafeTeeSpot(hole, fx, fy, checkFootprint)) {
+            return { x: fx, y: fy };
+          }
+        }
+        const bwdS = idealS - d;
+        if (bwdS >= 0) {
+          const bx = round1(ux * bwdS);
+          const by = round1(uy * bwdS);
+          if (isSafeTeeSpot(hole, bx, by, checkFootprint)) {
+            return { x: bx, y: by };
+          }
+        }
       }
-    }
-    if (hole.dropZone && isSafeTeeSpot(hole, hole.dropZone.x, hole.dropZone.y)) {
-      return { x: hole.dropZone.x, y: hole.dropZone.y };
-    }
-    return { x: 0, y: 0 };
+
+      // 4. Wider lateral fallback around idealY
+      for (const latOff of [12, -12, 18, -18]) {
+        const lx = round1(idealX + latOff);
+        const ly = round1(idealY);
+        if (isSafeTeeSpot(hole, lx, ly, checkFootprint)) {
+          return { x: lx, y: ly };
+        }
+      }
+      if (hole.dropZone && isSafeTeeSpot(hole, hole.dropZone.x, hole.dropZone.y, checkFootprint)) {
+        return { x: hole.dropZone.x, y: hole.dropZone.y };
+      }
+      return null;
+    };
+
+    return searchOrigin(true) || searchOrigin(false) || { x: 0, y: 0 };
+  }
+
+  function getAllTeeOrigins(hole) {
+    if (!hole) return [];
+    const isMultiTee = Boolean(hole.teeYardages && typeof hole.teeYardages === 'object');
+    const course = isMultiTee ? findCourseForHole(hole) : null;
+    const metaMap = (course && course.teeMeta) ? course.teeMeta : {};
+    const realIds = isMultiTee ? getHoleRealTeeIds(hole) : [];
+    const order = isMultiTee
+      ? (realIds.length ? [...realIds, 'kid'] : WINDSOR_TEE_ORDER)
+      : LINKS_TEE_ORDER;
+    return order.map((id) => {
+      const meta = metaMap[id] || TEE_PRESETS[id] || TEE_PRESETS.back;
+      const origin = computeTeeOrigin(hole, id);
+      const yds = getHoleYardage(hole, id);
+      return {
+        id,
+        label: meta.label || id,
+        shortLabel: meta.shortLabel || id,
+        color: meta.color || TEE_PRESETS[id]?.color || '#1e293b',
+        yds,
+        x: origin.x,
+        y: origin.y,
+      };
+    });
   }
 
   function extractGameShot(shotOrRaw = {}) {
@@ -1011,11 +1357,14 @@
     return `+${diff}`;
   }
 
-  function normalizePlayers(players) {
+  function normalizePlayers(players, courseId = DEFAULT_COURSE_ID) {
     const src = Array.isArray(players) && players.length ? players : DEFAULT_SCRAMBLE_PLAYERS;
     const clamped = src.slice(0, 4).map((p, idx) => {
       const obj = p && typeof p === 'object' ? p : {};
-      const teePreset = TEE_PRESETS[obj.teePreset] ? obj.teePreset : (idx === 1 ? 'kid' : 'back');
+      const fallbackTee = idx === 1 ? 'kid' : resolveTeePreset(courseId, 'back');
+      const teePreset = obj.teePreset
+        ? resolveTeePreset(courseId, obj.teePreset)
+        : fallbackTee;
       return {
         id: String(obj.id || `p${idx + 1}`),
         name: String(obj.name || `Player ${idx + 1}`).slice(0, 28),
@@ -1028,7 +1377,7 @@
       clamped.push({
         id: `p${idx + 1}`,
         name: idx === 1 ? 'Kid' : `Player ${idx + 1}`,
-        teePreset: idx === 1 ? 'kid' : 'back',
+        teePreset: idx === 1 ? 'kid' : resolveTeePreset(courseId, 'back'),
         color: PLAYER_PALETTE[idx % PLAYER_PALETTE.length],
       });
     }
@@ -1052,10 +1401,11 @@
   function createGolfGameStore(initialCourseId = DEFAULT_COURSE_ID) {
     const startCourse = getCourse(initialCourseId);
     const startHoles = startCourse.holes;
+    const startTeePreset = resolveTeePreset(startCourse.id, startCourse.defaultTee || 'back');
     const state = {
       courseId: startCourse.id,
       gameMode: 'solo',
-      teePreset: 'back',
+      teePreset: startTeePreset,
       holeIdx: 0,
       strokeNum: 0,
       ballPos: { x: 0, y: 0 },
@@ -1080,7 +1430,7 @@
       ctpPendingNextHole: null,
       ctpResults: [],
       // Family Scramble state (2-4 players)
-      players: normalizePlayers(DEFAULT_SCRAMBLE_PLAYERS),
+      players: normalizePlayers(DEFAULT_SCRAMBLE_PLAYERS, startCourse.id),
       activePlayerIdx: 0,
       scrambleTeamPos: { x: 0, y: 0 },
       scrambleTeamLie: 'tee',
@@ -1160,6 +1510,8 @@
         return state.courseId;
       }
       state.courseId = courseId;
+      state.teePreset = resolveTeePreset(courseId, state.teePreset);
+      state.players = normalizePlayers(state.players, courseId);
       resetRound();
       return state.courseId;
     }
@@ -1177,7 +1529,7 @@
     }
 
     function setTeePreset(presetId) {
-      const validId = TEE_PRESETS[presetId] ? presetId : 'back';
+      const validId = resolveTeePreset(state.courseId, presetId);
       state.teePreset = validId;
       if (state.gameMode !== 'scramble' && state.strokeNum === 0 && state.lie === 'tee') {
         const hole = currentHole();
@@ -1186,13 +1538,14 @@
         const dist = Math.hypot(hole.green.cx - origin.x, hole.green.cy - origin.y);
         state.remainingYds = Math.round(dist);
         state.remainingFt = round1(dist * 3);
-        state.statusMessage = `Tee set to ${TEE_PRESETS[validId].label} · ${state.remainingYds}y to #${hole.num} pin`;
+        const presetInfo = getTeePresets(state.courseId).find((t) => t.id === validId) || TEE_PRESETS[validId] || TEE_PRESETS.back;
+        state.statusMessage = `Tee set to ${presetInfo.label} · ${state.remainingYds}y to #${hole.num} pin`;
       }
       return state.teePreset;
     }
 
     function setPlayers(players) {
-      const nextPlayers = normalizePlayers(players);
+      const nextPlayers = normalizePlayers(players, state.courseId);
       const playerById = new Map(nextPlayers.map((p, idx) => [p.id, { p, idx }]));
       const surviving = [];
       const seenIds = new Set();
@@ -1289,7 +1642,7 @@
         id: h.id,
         name: h.name,
         par: h.par,
-        yds: h.yds,
+        yds: getHoleYardage(h, state.teePreset),
         strokes: state.holeScores[i],
         toPar: typeof state.holeScores[i] === 'number' ? state.holeScores[i] - h.par : null,
       }));
@@ -1450,7 +1803,7 @@
       }
 
       const lieMult = startLie === 'bunker' ? 0.84 : startLie === 'rough' ? 0.92 : 1.0;
-      const forwardYds = travelYds * lieMult;
+      let forwardYds = travelYds * lieMult;
       const carryForwardYds = carryYdsBase * lieMult;
       const scaledOfflineYds = offlineShiftYds * lieMult;
 
@@ -1466,8 +1819,8 @@
       const rightX = Math.cos(aimRad) * scaledOfflineYds;
       const rightY = -Math.sin(aimRad) * scaledOfflineYds;
 
-      const endX = round1(startPos.x + fwdX + rightX + windX);
-      const endY = round1(startPos.y + fwdY + rightY + windY);
+      let endX = round1(startPos.x + fwdX + rightX + windX);
+      let endY = round1(startPos.y + fwdY + rightY + windY);
 
       let carryX;
       let carryY;
@@ -1492,8 +1845,27 @@
         recordedCarryYds = parsed.isPutt ? round1(forwardYds) : round1(carryForwardYds);
       }
       const carryLie = (startLie === 'green' && parsed.isPutt) ? null : classifyLandingLie(hole, carryX, carryY);
-      const finalLie = classifyLandingLie(hole, endX, endY);
+      let finalLie = classifyLandingLie(hole, endX, endY);
       const isWaterCarry = carryLie === 'water';
+
+      // Heavier turf rollout drag (* 0.58) when ball lands in dense native grass / riparian creek brush
+      let nativeZone = null;
+      if (!isWaterCarry && !parsed.isPutt && finalLie === 'rough') {
+        const nzHit = inNativeZone(hole, carryX, carryY) || inNativeZone(hole, endX, endY);
+        if (nzHit) {
+          if (forwardYds > carryForwardYds + 0.5) {
+            const rollDelta = (forwardYds - carryForwardYds) * 0.58;
+            forwardYds = carryForwardYds + rollDelta;
+            const dFwdX = Math.sin(aimRad) * forwardYds;
+            const dFwdY = Math.cos(aimRad) * forwardYds;
+            endX = round1(startPos.x + dFwdX + rightX + windX);
+            endY = round1(startPos.y + dFwdY + rightY + windY);
+            finalLie = classifyLandingLie(hole, endX, endY);
+          }
+          nativeZone = inNativeZone(hole, endX, endY) || nzHit;
+        }
+      }
+
       const landLie = (isWaterCarry || finalLie === 'water') ? 'water' : finalLie;
       const splashPos = isWaterCarry ? { x: carryX, y: carryY } : { x: endX, y: endY };
       const landingPos = landLie === 'water' ? splashPos : { x: endX, y: endY };
@@ -1519,12 +1891,14 @@
         carryPos,
         landingPos,
         landLie,
+        nativeZone,
         isWaterCarry,
         proxFt,
         rawProxYds,
         apexFt: parsed.isPutt ? 0 : apexFt,
         recordedCarryYds,
         totalYds: round1(forwardYds),
+        offlineYds: round1(scaledOfflineYds),
         points3d,
       };
     }
@@ -1607,10 +1981,13 @@
           points3d: ev.points3d,
           apexFt: ev.apexFt,
           outcome,
+          lie: ev.landLie,
           proxFt: ev.proxFt,
           club: parsed.club,
+          ballSpeed: parsed.ballSpeed,
           carryYds: ev.recordedCarryYds,
           totalYds: ev.totalYds,
+          offlineYds: ev.offlineYds,
           isPutt: parsed.isPutt,
         };
         state.lastFlight = flight;
@@ -1676,10 +2053,13 @@
           points3d: ev.points3d,
           apexFt: ev.apexFt,
           outcome: candOutcome,
+          lie: ev.landLie,
           proxFt: ev.proxFt,
           club: parsed.club,
+          ballSpeed: parsed.ballSpeed,
           carryYds: ev.recordedCarryYds,
           totalYds: ev.totalYds,
+          offlineYds: ev.offlineYds,
           isPutt: parsed.isPutt,
         };
         state.lastFlight = flight;
@@ -1832,7 +2212,9 @@
         state.remainingFt = ev.proxFt;
         verdict = ev.landLie === 'green'
           ? `On the green! ${ev.proxFt} ft (${state.remainingYds}y) for ${scoreName(state.strokeNum + 1, hole.par)}`
-          : `Landed in ${ev.landLie} · ${state.remainingYds}y remaining`;
+          : (ev.nativeZone
+            ? `Thick native grass & oaks (${ev.nativeZone.label || 'native rough'}) · ${state.remainingYds}y remaining`
+            : `Landed in ${ev.landLie} · ${state.remainingYds}y remaining`);
       }
 
       const flight = {
@@ -1843,10 +2225,14 @@
         points3d: ev.points3d,
         apexFt: ev.apexFt,
         outcome,
+        lie: ev.landLie,
+        nativeZoneLabel: ev.nativeZone ? (ev.nativeZone.label || ev.nativeZone.kind) : null,
         proxFt: ev.proxFt,
         club: parsed.club,
+        ballSpeed: parsed.ballSpeed,
         carryYds: ev.recordedCarryYds,
         totalYds: ev.totalYds,
+        offlineYds: ev.offlineYds,
         isPutt: parsed.isPutt,
       };
       state.lastFlight = flight;
@@ -2039,6 +2425,8 @@
       getCourse: () => activeCourse(),
       getCourses,
       getCourseHoles: (cid) => getCourseHoles(cid || state.courseId),
+      getTeePresets: (cid) => getTeePresets(cid || state.courseId),
+      getAllTeeOrigins: (h) => getAllTeeOrigins(h || currentHole()),
       setAim,
       setGimmeFt,
       setTeePreset,
@@ -2171,6 +2559,37 @@
       }
     }
 
+    // Dense native grass / riparian creek ravines (drawn subtly beneath fairways/bunkers)
+    if (Array.isArray(hole.nativeZones) && hole.nativeZones.length) {
+      for (const nz of hole.nativeZones) {
+        if (!nz || typeof nz !== 'object') continue;
+        const p1 = proj(nz.xMin, nz.yMin);
+        const p2 = proj(nz.xMax, nz.yMin);
+        const p3 = proj(nz.xMax, nz.yMax);
+        const p4 = proj(nz.xMin, nz.yMax);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y);
+        ctx.closePath();
+        ctx.fillStyle = nz.kind === 'riparian_creek'
+          ? 'rgba(34, 52, 24, 0.72)'
+          : nz.kind === 'dense_grass'
+            ? 'rgba(72, 74, 34, 0.52)'
+            : 'rgba(42, 58, 28, 0.58)';
+        ctx.fill();
+        if (nz.kind === 'riparian_creek') {
+          const midX = (nz.xMin + nz.xMax) * 0.5;
+          const cStart = proj(midX, nz.yMin + 4);
+          const cEnd = proj(midX, nz.yMax - 4);
+          ctx.save();
+          ctx.setLineDash([4, 5]);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(cStart.x, cStart.y); ctx.lineTo(cEnd.x, cEnd.y); ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
     // Tee chute (island / front_carry)
     if (hole.waterType === 'island' || hole.waterType === 'front_carry') {
       const chute = hole.teeChute || { cx: 0, cy: 12, rx: 16, ry: 26 };
@@ -2202,6 +2621,137 @@
     // Bunkers
     for (const b of hole.bunkers || []) {
       drawEllipseProj(b.cx, b.cy, b.rx, b.ry, '#e7d3a2', '#b59a60');
+    }
+
+    // Real OSM landmarks (fences, bridges, ranch barns, clubhouses & twin farm silos)
+    if (Array.isArray(hole.landmarks) && hole.landmarks.length > 0) {
+      const drawOrientedBox25D = (cx, cy, bw, bd, rotDeg, fill, stroke) => {
+        const rad = ((Number(rotDeg) || 0) * Math.PI) / 180;
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const hw = (bw || 8) * 0.5;
+        const hd = (bd || 8) * 0.5;
+        const corners = [
+          [-hw, -hd],
+          [hw, -hd],
+          [hw, hd],
+          [-hw, hd],
+        ].map(([lx, ly]) => proj(cx + lx * c - ly * s, cy + lx * s + ly * c, 0));
+        ctx.beginPath();
+        for (let i = 0; i < corners.length; i += 1) {
+          if (i === 0) ctx.moveTo(corners[i].x, corners[i].y);
+          else ctx.lineTo(corners[i].x, corners[i].y);
+        }
+        ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.2; ctx.stroke(); }
+        return corners;
+      };
+
+      for (const lm of hole.landmarks) {
+        if (!lm || typeof lm !== 'object') continue;
+        if (lm.type === 'fence' && Number.isFinite(lm.x1) && Number.isFinite(lm.y1) && Number.isFinite(lm.x2) && Number.isFinite(lm.y2)) {
+          const pA = proj(lm.x1, lm.y1, 0);
+          const pB = proj(lm.x2, lm.y2, 0);
+          ctx.strokeStyle = lm.color || '#a17c56';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.moveTo(pA.x, pA.y); ctx.lineTo(pB.x, pB.y); ctx.stroke();
+          // Fence post ticks
+          const segs = 6;
+          for (let i = 0; i <= segs; i += 1) {
+            const u = i / segs;
+            const post = proj(lm.x1 + (lm.x2 - lm.x1) * u, lm.y1 + (lm.y2 - lm.y1) * u, 0);
+            ctx.beginPath(); ctx.moveTo(post.x, post.y); ctx.lineTo(post.x, post.y - 4); ctx.stroke();
+          }
+        } else if (lm.type === 'bridge') {
+          const corners = drawOrientedBox25D(lm.x, lm.y, lm.w || 4, lm.d || 10, lm.rotDeg || 0, lm.color || '#8b5e3c', '#d6b286');
+          // Bridge guardrails along the long deck sides (0->3 and 1->2)
+          ctx.strokeStyle = '#e6ccb2';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(corners[0].x, corners[0].y); ctx.lineTo(corners[3].x, corners[3].y); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(corners[1].x, corners[1].y); ctx.lineTo(corners[2].x, corners[2].y); ctx.stroke();
+        } else if (lm.type === 'barn') {
+          drawOrientedBox25D(lm.x, lm.y, lm.w || 12, lm.d || 16, lm.rotDeg || 0, lm.color || '#8f3a2e', '#e2c5b8');
+          const rad = ((Number(lm.rotDeg) || 0) * Math.PI) / 180;
+          const hd = ((lm.d || 16) * 0.45);
+          const rA = proj(lm.x - Math.sin(rad) * hd, lm.y + Math.cos(rad) * hd, (lm.h || 7.5) * 3);
+          const rB = proj(lm.x + Math.sin(rad) * hd, lm.y - Math.cos(rad) * hd, (lm.h || 7.5) * 3);
+          ctx.strokeStyle = '#f8fafc';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(rA.x, rA.y); ctx.lineTo(rB.x, rB.y); ctx.stroke();
+        } else if (lm.type === 'house') {
+          drawOrientedBox25D(lm.x, lm.y, lm.w || 12, lm.d || 10, lm.rotDeg || 0, lm.color || '#d6cfc2', '#94a3b8');
+          const rad = ((Number(lm.rotDeg) || 0) * Math.PI) / 180;
+          const hw = ((lm.w || 12) * 0.42);
+          const rA = proj(lm.x - Math.cos(rad) * hw, lm.y - Math.sin(rad) * hw, (lm.h || 5.3) * 2.4);
+          const rB = proj(lm.x + Math.cos(rad) * hw, lm.y + Math.sin(rad) * hw, (lm.h || 5.3) * 2.4);
+          ctx.strokeStyle = '#7c2d12';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(rA.x, rA.y); ctx.lineTo(rB.x, rB.y); ctx.stroke();
+        } else if (lm.type === 'clubhouse') {
+          drawOrientedBox25D(lm.x, lm.y, lm.w || 26, lm.d || 16, lm.rotDeg || 0, '#b45309', '#fef3c7');
+          drawOrientedBox25D(lm.x, lm.y, (lm.w || 26) * 0.78, (lm.d || 16) * 0.72, lm.rotDeg || 0, '#9a3412', '#fde68a');
+          const cPt = proj(lm.x, lm.y, (lm.h || 8.5) * 3);
+          ctx.fillStyle = '#fef3c7';
+          ctx.font = 'bold 9px system-ui, sans-serif';
+          ctx.fillText(lm.label || 'Clubhouse', cPt.x - 24, cPt.y - 4, 90);
+        } else if (lm.type === 'silo') {
+          const base = proj(lm.x, lm.y, 0);
+          const top = proj(lm.x, lm.y, (lm.h || 16) * 3.2);
+          const bodyW = Math.max(5, Math.round((lm.r || 3.1) * 2.4 * base.scale));
+          const halfW = bodyW * 0.5;
+          const towerH = Math.max(12, base.y - top.y);
+          // Ground shadow
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+          ctx.beginPath();
+          ctx.ellipse(base.x + halfW * 0.5, base.y + 1, halfW + 2, 2.6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Cylindrical galvanized steel tower
+          ctx.fillStyle = lm.color || '#cbd5e1';
+          ctx.fillRect(base.x - halfW, base.y - towerH, bodyW, towerH);
+          ctx.strokeStyle = '#64748b';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(base.x - halfW, base.y - towerH, bodyW, towerH);
+          // Crisp metallic horizontal banding rings
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 0.9;
+          for (let rf = 0.25; rf <= 0.75; rf += 0.25) {
+            const ry = Math.round(base.y - towerH * rf);
+            ctx.beginPath(); ctx.moveTo(base.x - halfW, ry); ctx.lineTo(base.x + halfW, ry); ctx.stroke();
+          }
+          // Silo dome cap
+          ctx.fillStyle = '#e2e8f0';
+          ctx.beginPath();
+          ctx.ellipse(base.x, base.y - towerH, halfW, Math.max(2.2, halfW * 0.55), 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#64748b';
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+          if (lm.label && /Silo S|Farm Silos/i.test(lm.label)) {
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = 'bold 8.5px system-ui, sans-serif';
+            ctx.fillText(lm.label, base.x - 18, base.y - towerH - 5, 72);
+          }
+        }
+      }
+    }
+
+    // Tee box marker dots across all tees for this hole (follows active Scramble player's tee)
+    const teeOrigins = getAllTeeOrigins(hole);
+    const activeTeeKey = (gameState.gameMode === 'scramble' && Array.isArray(gameState.players) && gameState.players.length)
+      ? ((gameState.players[gameState.activePlayerIdx] || gameState.players[0])?.teePreset || gameState.teePreset)
+      : gameState.teePreset;
+    const activeResolvedTee = resolveTeePreset(gameState.courseId, activeTeeKey);
+    for (const tee of teeOrigins) {
+      const tp = proj(tee.x, tee.y, 0);
+      const isAct = tee.id === activeResolvedTee;
+      ctx.fillStyle = tee.color || '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, isAct ? 4.0 : 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isAct ? '#00e5ff' : 'rgba(15, 23, 42, 0.85)';
+      ctx.lineWidth = isAct ? 1.6 : 1.0;
+      ctx.stroke();
     }
 
     // Green & gimme rings
@@ -2342,6 +2892,11 @@
     getCourses,
     getCourse,
     getCourseHoles,
+    resolveTeePreset,
+    getTeePresets,
+    getHoleYardage,
+    getAllTeeOrigins,
+    inNativeZone,
     classifyLandingLie,
     extractGameShot,
     getHoleTerrainHeightFt,
