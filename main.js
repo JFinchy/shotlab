@@ -169,11 +169,13 @@ const VALID_LINKS_COURSES = new Set([
   'windsor_front9', 'windsor_back9', 'windsor_18',
   'woodcreek_front9', 'woodcreek_back9', 'woodcreek_18',
   'morgan_creek_front9', 'morgan_creek_back9', 'morgan_creek_18',
+  'timber_creek_front9', 'timber_creek_back9', 'timber_creek_18', 'sierra_pines_9',
+  'darkhorse_front9', 'darkhorse_back9', 'darkhorse_18',
 ]);
 const VALID_OPCD_STAGES = new Set(['lidar_dem', 'osm_splines', 'terrain_sculpt', 'unity_materials', 'gspro_package']);
 const VALID_GAMELAB_RENDERERS = new Set(['3d', '2d']);
 const VALID_GAMELAB_MODES = new Set(['solo', 'ctp', 'scramble']);
-const VALID_TEE_PRESETS = new Set(['black', 'gold', 'blue', 'white', 'green', 'red', 'back', 'middle', 'forward', 'kid']);
+const VALID_TEE_PRESETS = new Set(['black', 'copper', 'gold', 'blue', 'white', 'green', 'jade', 'red', 'back', 'middle', 'forward', 'kid']);
 const VALID_CAMERA_MODES = new Set(['tee', 'chase', 'pin']);
 const BLOCKED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 

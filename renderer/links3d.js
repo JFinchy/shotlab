@@ -2150,10 +2150,12 @@
 
     const TEE_MARKER_COLORS = {
       black: 0x1e293b,
+      copper: 0xd97706,
       gold: 0xf59e0b,
       blue: 0x3b82f6,
       white: 0xf8fafc,
       green: 0x22c55e,
+      jade: 0x14b8a6,
       red: 0xef4444,
       back: 0x1e293b,
       middle: 0xf8fafc,

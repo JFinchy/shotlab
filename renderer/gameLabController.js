@@ -128,10 +128,12 @@
 
     const TEE_COLOR_FALLBACKS = {
       black: '#1e293b',
+      copper: '#d97706',
       gold: '#f59e0b',
       blue: '#3b82f6',
       white: '#f8fafc',
       green: '#22c55e',
+      jade: '#14b8a6',
       red: '#ef4444',
       back: '#1e293b',
       middle: '#f8fafc',
@@ -140,15 +142,17 @@
     };
 
     const TEE_ALIASES = {
-      back: ['black', 'gold'],
-      black: ['gold', 'back'],
-      gold: ['black', 'back'],
-      blue: ['back', 'black', 'gold'],
-      middle: ['white'],
+      back: ['black', 'gold', 'copper'],
+      black: ['gold', 'copper', 'back'],
+      copper: ['gold', 'blue', 'black', 'back'],
+      gold: ['copper', 'black', 'back'],
+      blue: ['back', 'black', 'gold', 'copper'],
+      middle: ['white', 'gold'],
       white: ['middle'],
-      forward: ['red', 'green'],
-      red: ['green', 'forward'],
-      green: ['red', 'forward'],
+      forward: ['red', 'green', 'jade'],
+      red: ['jade', 'green', 'forward'],
+      green: ['jade', 'red', 'forward'],
+      jade: ['red', 'green', 'forward'],
     };
 
     const getShortGameApi = () => (typeof window !== 'undefined' ? window.ShotLabShortGame : root.ShotLabShortGame);

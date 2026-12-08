@@ -49,10 +49,12 @@
     middle: { id: 'middle', label: 'Middle (85%)', shortLabel: 'Middle', color: '#f8fafc', scale: 0.85 },
     forward: { id: 'forward', label: 'Forward (65%)', shortLabel: 'Forward', color: '#ef4444', scale: 0.65 },
     black: { id: 'black', label: 'Black (Pro)', shortLabel: 'Black', color: '#1e293b', rating: 72.8, slope: 139, scale: 1.0 },
+    copper: { id: 'copper', label: 'Copper (Tour)', shortLabel: 'Copper', color: '#d97706', scale: 0.95 },
     gold: { id: 'gold', label: 'Gold (Champ)', shortLabel: 'Gold', color: '#f59e0b', scale: 0.96 },
     blue: { id: 'blue', label: 'Blue (Champ)', shortLabel: 'Blue', color: '#3b82f6', rating: 70.6, slope: 131, scale: 0.93 },
     white: { id: 'white', label: "White (Men's)", shortLabel: 'White', color: '#f8fafc', rating: 68.0, slope: 125, scale: 0.85 },
     green: { id: 'green', label: 'Green (Forward)', shortLabel: 'Green', color: '#22c55e', scale: 0.77 },
+    jade: { id: 'jade', label: 'Jade (Forward)', shortLabel: 'Jade', color: '#14b8a6', scale: 0.71 },
     red: { id: 'red', label: 'Red (Forward)', shortLabel: 'Red', color: '#ef4444', rating: 65.8, slope: 111, scale: 0.76 },
     kid: { id: 'kid', label: 'Kid 4–5 (40%)', shortLabel: 'Kid', color: '#00e5ff', scale: 0.40 },
   };
@@ -61,6 +63,9 @@
   const WINDSOR_TEE_ORDER = ['black', 'blue', 'white', 'red', 'kid'];
   const WOODCREEK_TEE_ORDER = ['gold', 'blue', 'white', 'red', 'kid'];
   const MORGAN_CREEK_TEE_ORDER = ['black', 'gold', 'blue', 'white', 'green', 'kid'];
+  const TIMBER_CREEK_TEE_ORDER = ['black', 'blue', 'gold', 'red', 'white', 'kid'];
+  const SIERRA_PINES_TEE_ORDER = ['black', 'blue', 'gold', 'red', 'kid'];
+  const DARKHORSE_TEE_ORDER = ['black', 'copper', 'blue', 'white', 'jade', 'kid'];
 
   const GAME_MODES = {
     solo: { id: 'solo', label: '9-Hole Solo Stroke Play' },
@@ -446,6 +451,40 @@
     return null;
   }
 
+  let _cachedTimberCreek = null;
+  function getTimberCreekCourseData() {
+    if (_cachedTimberCreek) return _cachedTimberCreek;
+    if (typeof root !== 'undefined' && root && root.ShotLabCourses && root.ShotLabCourses.timber_creek_golf_course) {
+      return root.ShotLabCourses.timber_creek_golf_course;
+    }
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try {
+        _cachedTimberCreek = require('./courses/timberCreekGolfCourse');
+        return _cachedTimberCreek;
+      } catch (_) {
+        _cachedTimberCreek = null;
+      }
+    }
+    return null;
+  }
+
+  let _cachedDarkHorse = null;
+  function getDarkHorseCourseData() {
+    if (_cachedDarkHorse) return _cachedDarkHorse;
+    if (typeof root !== 'undefined' && root && root.ShotLabCourses && root.ShotLabCourses.darkhorse_golf_club) {
+      return root.ShotLabCourses.darkhorse_golf_club;
+    }
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try {
+        _cachedDarkHorse = require('./courses/darkHorseGolfClub');
+        return _cachedDarkHorse;
+      } catch (_) {
+        _cachedDarkHorse = null;
+      }
+    }
+    return null;
+  }
+
   const DEFAULT_COURSE_ID = 'shotlab_links';
 
   function register18HoleCourse(catalog, data, cfg) {
@@ -566,6 +605,48 @@
       defaultTheme: 'sonoma_oak',
       defaultTee: 'black',
     });
+    const tcData = getTimberCreekCourseData();
+    register18HoleCourse(catalog, tcData, {
+      frontId: 'timber_creek_front9',
+      backId: 'timber_creek_back9',
+      fullId: 'timber_creek_18',
+      shortPrefix: 'Timber Creek GC',
+      location: 'Roseville, CA (Sun City)',
+      defaultAltitudeFt: 180,
+      defaultTheme: 'sonoma_oak',
+      defaultTee: 'black',
+    });
+    if (tcData && Array.isArray(tcData.sierraPines) && tcData.sierraPines.length === 9) {
+      const spHoles = tcData.sierraPines;
+      const spPar = spHoles.reduce((a, h) => a + h.par, 0);
+      const spYds = spHoles.reduce((a, h) => a + h.yds, 0);
+      const spMeta = tcData.sierraPinesMeta || {};
+      catalog.sierra_pines_9 = {
+        id: 'sierra_pines_9',
+        name: 'Sierra Pines GC',
+        shortLabel: `Sierra Pines GC (9H · Par ${spPar} · ${spYds.toLocaleString()}y)`,
+        location: spMeta.location || 'Roseville, CA (Sun City)',
+        holes: spHoles,
+        holeCount: 9,
+        par: spPar,
+        yds: spYds,
+        altitudeFt: Number.isFinite(Number(spMeta.altitudeFt)) ? Number(spMeta.altitudeFt) : 180,
+        theme: spMeta.theme || 'sonoma_oak',
+        defaultTee: 'black',
+        teeMeta: spMeta.teeMeta || null,
+        ctpHoleIds: spHoles.filter((h) => h.par === 3).map((h) => h.id),
+      };
+    }
+    register18HoleCourse(catalog, getDarkHorseCourseData(), {
+      frontId: 'darkhorse_front9',
+      backId: 'darkhorse_back9',
+      fullId: 'darkhorse_18',
+      shortPrefix: 'DarkHorse GC',
+      location: 'Auburn, CA (Sierra Foothills)',
+      defaultAltitudeFt: 1788,
+      defaultTheme: 'sonoma_oak',
+      defaultTee: 'black',
+    });
     return catalog;
   }
 
@@ -622,6 +703,15 @@
     if (course.id && course.id.startsWith('morgan_creek_')) {
       return MORGAN_CREEK_TEE_ORDER.filter((k) => k !== 'kid');
     }
+    if (course.id && course.id.startsWith('timber_creek_')) {
+      return TIMBER_CREEK_TEE_ORDER.filter((k) => k !== 'kid');
+    }
+    if (course.id === 'sierra_pines_9') {
+      return SIERRA_PINES_TEE_ORDER.filter((k) => k !== 'kid');
+    }
+    if (course.id && course.id.startsWith('darkhorse_')) {
+      return DARKHORSE_TEE_ORDER.filter((k) => k !== 'kid');
+    }
     return WINDSOR_TEE_ORDER.filter((k) => k !== 'kid');
   }
 
@@ -658,13 +748,14 @@
     if (raw === 'kid') return 'kid';
     if (!Array.isArray(available) || !available.length) return 'black';
     if (available.includes(raw)) return raw;
-    if (raw === 'back' || raw === 'black' || raw === 'gold') return available[0];
+    if (raw === 'back' || raw === 'black' || raw === 'gold' || raw === 'copper') return available[0];
     if (raw === 'middle' || raw === 'white') {
       return available.includes('white') ? 'white' : available[Math.min(1, available.length - 1)];
     }
-    if (raw === 'forward' || raw === 'red' || raw === 'green') {
+    if (raw === 'forward' || raw === 'red' || raw === 'green' || raw === 'jade') {
       if (available.includes('red')) return 'red';
       if (available.includes('green')) return 'green';
+      if (available.includes('jade')) return 'jade';
       return available[available.length - 1];
     }
     if (raw === 'blue') {
@@ -680,9 +771,9 @@
       return resolveTeeFromAvailable(getCourseRealTeeIds(course), raw);
     }
     if (raw === 'back' || raw === 'middle' || raw === 'forward' || raw === 'kid') return raw;
-    if (raw === 'black' || raw === 'gold' || raw === 'blue') return 'back';
+    if (raw === 'black' || raw === 'gold' || raw === 'copper' || raw === 'blue') return 'back';
     if (raw === 'white') return 'middle';
-    if (raw === 'red' || raw === 'green') return 'forward';
+    if (raw === 'red' || raw === 'green' || raw === 'jade') return 'forward';
     return 'back';
   }
 
@@ -692,9 +783,9 @@
       return resolveTeeFromAvailable(getHoleRealTeeIds(hole), raw);
     }
     if (raw === 'back' || raw === 'middle' || raw === 'forward' || raw === 'kid') return raw;
-    if (raw === 'black' || raw === 'gold' || raw === 'blue') return 'back';
+    if (raw === 'black' || raw === 'gold' || raw === 'copper' || raw === 'blue') return 'back';
     if (raw === 'white') return 'middle';
-    if (raw === 'red' || raw === 'green') return 'forward';
+    if (raw === 'red' || raw === 'green' || raw === 'jade') return 'forward';
     return 'back';
   }
 
