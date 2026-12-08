@@ -166,6 +166,7 @@ const VALID_STRUGGLE_KEYS = new Set(['driver_ob', 'approach_fat', 'wedges', 'put
 const VALID_GAMELAB_TRACKS = new Set(['links', 'unreal', 'gspro']);
 const VALID_LINKS_COURSES = new Set([
   'shotlab_links',
+  'shot_shapes_9',
   'windsor_front9', 'windsor_back9', 'windsor_18',
   'woodcreek_front9', 'woodcreek_back9', 'woodcreek_18',
   'morgan_creek_front9', 'morgan_creek_back9', 'morgan_creek_18',

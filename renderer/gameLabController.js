@@ -1128,6 +1128,17 @@
         routingBadge.className = `badge ${isArcade ? 'badge-amber' : 'badge-green'}`;
       }
 
+      const isShotShapes = Boolean(activeCourse && activeCourse.isShotShapesCourse);
+      if (typeof golfGameStore.setShapeOptions === 'function') {
+        const isFoam = (snap?.practiceMode || snap?.settings?.practiceMode) === 'almost';
+        const hand = (snap?.handedness || snap?.settings?.handedness) === 'LH' ? 'LH' : 'RH';
+        golfGameStore.setShapeOptions({ foamMode: isFoam, handedness: hand });
+      }
+      const demoBtn = $('gl-shape-demo-btn');
+      if (demoBtn && demoBtn.style) demoBtn.style.display = isShotShapes ? '' : 'none';
+      const retryBtn = $('gl-shape-retry-btn');
+      if (retryBtn && retryBtn.style) retryBtn.style.display = isShotShapes ? '' : 'none';
+
       const holeTeeYds = resolveHoleYardage(GG, hole, activeTeePreset);
       const titleEl = $('gl-links-title');
       if (titleEl) {
@@ -1196,6 +1207,37 @@
         && !gs.lastFlight?.dropZoneUsed
         && typeof golfGameStore.useDropZone === 'function';
 
+      let shapeEvalHtml = '';
+      if (hole && hole.shapeChallenge) {
+        const sc = hole.shapeChallenge;
+        const fl = gs.lastFlight && gs.lastFlight.holeIdx === gs.holeIdx ? gs.lastFlight : null;
+        const ev = fl && fl.shapeEval ? fl.shapeEval : null;
+        const isFoam = Boolean(gs.foamMode);
+        const ruleTxt = isFoam && sc.foamPassText ? sc.foamPassText : sc.passText;
+        if (ev) {
+          shapeEvalHtml = `
+            <div class="gl-shape-eval-box ${ev.passed ? 'is-pass' : 'is-miss'}">
+              <div class="flex-row" style="justify-content:space-between;align-items:center;gap:6px;">
+                <strong style="font-size:11.5px;color:${ev.passed ? '#6ee7b7' : '#fda4af'};">${ev.passed ? '✓' : '✗'} ${esc(ev.summary)}</strong>
+                ${ev.foamRelaxed ? '<span class="badge badge-cyan">Foam Mode</span>' : ''}
+              </div>
+              <div class="gl-shape-checks">
+                ${ev.checks.map((c) => `<span class="gl-shape-chk ${c.skipped ? 'skip' : (c.passed ? 'pass' : 'fail')}">${c.skipped ? '•' : (c.passed ? '✓' : '✗')} ${esc(c.label)}: ${esc(c.actual)} (${esc(c.target)})</span>`).join('')}
+              </div>
+            </div>`;
+        } else {
+          shapeEvalHtml = `
+            <div class="gl-shape-eval-box">
+              <div class="flex-row" style="justify-content:space-between;align-items:center;gap:6px;">
+                <strong style="font-size:11.5px;color:#38bdf8;">🎯 Goal: ${esc(sc.tag)}</strong>
+                ${isFoam ? '<span class="badge badge-cyan">Foam-Ball Night</span>' : ''}
+              </div>
+              <div class="muted" style="font-size:10.5px;margin-top:3px;">${esc(sc.desc)}</div>
+              <div class="mono" style="font-size:10px;color:#cbd5e1;margin-top:4px;">Pass: ${esc(ruleTxt)}</div>
+            </div>`;
+        }
+      }
+
       const hudEl = $('gl-links-hud');
       if (hudEl) {
         const lieColor = gs.lie === 'green' ? '#34d399' : gs.lie === 'bunker' ? '#fde68a' : gs.lie === 'water' ? '#fb7185' : 'var(--cyan)';
@@ -1208,6 +1250,7 @@
             <span class="badge badge-green">Round: ${esc(relTxt)}</span>
           </div>
           <div class="muted mt-8" style="font-size:11.5px;">${esc(gs.statusMessage)}</div>
+          ${shapeEvalHtml}
           ${modeBannerHtml}
           ${showDropZone ? '<div class="mt-8"><button type="button" class="btn btn-xs btn-amber" id="gl-btn-dropzone">↗ Use Dry Drop Zone</button></div>' : ''}
           ${caddyRec ? `<div class="mt-8"><span class="badge badge-cyan">Caddie: ${esc(caddyRec.primary.club)} ${esc(caddyRec.primary.arm)} (${caddyRec.primary.carry}y)</span> <span class="dim" style="font-size:10.5px;">${esc(caddyRec.primary.hint)}</span></div>` : ''}`;
@@ -1444,6 +1487,7 @@
       else renderLeaderboard();
 
       renderScorecard(gs, activeCourse, activeHoles, activeTeePreset, GG);
+      renderShotShapesDeck(gs, activeCourse, activeHoles, snap);
       updateViewport3DOr2D(hole, gs, animateNewFlight, webglAvail);
 
       const minimapCvs = $('gl-minimap-canvas');
@@ -1453,6 +1497,198 @@
         if (showMapNow) {
           renderMinimap(hole, gs);
         }
+      }
+    }
+
+    function renderShotShapeDiagramSvg(diagramKey, handedness = 'RH') {
+      const mirrorAttr = (handedness === 'LH' && (diagramKey === 'dogleg_left' || diagramKey === 'dogleg_right'))
+        ? ' transform="translate(240 0) scale(-1 1)"'
+        : '';
+      if (diagramKey === 'dogleg_left') {
+        return `<svg viewBox="0 0 240 135" class="gl-shape-svg" aria-hidden="true"><g${mirrorAttr}>
+          <rect width="240" height="135" fill="#133d1f"/>
+          <path d="M 88 135 L 88 64 Q 88 26 126 26 L 208 26 L 208 72 L 138 72 Q 126 72 126 84 L 126 135 Z" fill="#3a924a"/>
+          <circle cx="48" cy="64" r="12" fill="#0d2a16"/><circle cx="62" cy="40" r="11" fill="#0d2a16"/><circle cx="80" cy="20" r="10" fill="#0d2a16"/>
+          <path d="M 107 128 Q 112 52 178 48" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" class="gl-shape-arc-anim"/>
+          <circle cx="178" cy="48" r="3.6" fill="#ffffff" class="gl-shape-ball-pulse"/>
+        </g></svg>`;
+      }
+      if (diagramKey === 'punch_woods') {
+        return `<svg viewBox="0 0 240 135" class="gl-shape-svg" aria-hidden="true">
+          <rect width="240" height="135" fill="#143f20"/>
+          <rect x="148" y="0" width="92" height="135" fill="#3b944b"/>
+          <circle cx="52" cy="100" r="18" fill="#0d2a16"/><circle cx="96" cy="42" r="22" fill="#0d2a16"/><circle cx="122" cy="108" r="14" fill="#0d2a16"/>
+          <rect x="76" y="64" width="54" height="12" rx="4" fill="#7c4a26" opacity="0.92"/>
+          <line x1="28" y1="74" x2="188" y2="66" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" class="gl-shape-arc-anim"/>
+          <circle cx="28" cy="74" r="3.2" fill="#fbbf24"/>
+          <circle cx="188" cy="66" r="3.6" fill="#ffffff" class="gl-shape-ball-pulse"/>
+        </svg>`;
+      }
+      if (diagramKey === 'tree_gate') {
+        return `<svg viewBox="0 0 240 135" class="gl-shape-svg" aria-hidden="true">
+          <rect width="240" height="135" fill="#133d1f"/>
+          <polygon points="80,135 160,135 142,0 98,0" fill="#3a924a"/>
+          <circle cx="96" cy="68" r="21" fill="#0c2614"/><circle cx="144" cy="68" r="21" fill="#0c2614"/>
+          <line x1="120" y1="130" x2="120" y2="14" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" class="gl-shape-arc-anim"/>
+          <circle cx="120" cy="14" r="3.6" fill="#ffffff" class="gl-shape-ball-pulse"/>
+        </svg>`;
+      }
+      if (diagramKey === 'short_chip') {
+        return `<svg viewBox="0 0 240 135" class="gl-shape-svg" aria-hidden="true">
+          <rect width="240" height="135" fill="#111d29"/>
+          <rect x="0" y="96" width="240" height="39" fill="#235c2d"/>
+          <rect x="132" y="96" width="108" height="11" fill="#3a924a"/>
+          <path d="M 88 96 Q 108 118 128 96 Z" fill="#dfc992"/>
+          <line x1="164" y1="96" x2="164" y2="66" stroke="#e2e8f0" stroke-width="1.6"/>
+          <polygon points="164,66 179,71 164,77" fill="#ef4444"/>
+          <path d="M 24 96 Q 86 24 148 94 L 158 94" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" class="gl-shape-arc-anim"/>
+          <circle cx="158" cy="94" r="3.4" fill="#ffffff" class="gl-shape-ball-pulse"/>
+        </svg>`;
+      }
+      if (diagramKey === 'bump_run') {
+        return `<svg viewBox="0 0 240 135" class="gl-shape-svg" aria-hidden="true">
+          <rect width="240" height="135" fill="#111d29"/>
+          <rect x="0" y="96" width="240" height="39" fill="#235c2d"/>
+          <rect x="52" y="96" width="188" height="11" fill="#3a924a"/>
+          <line x1="208" y1="96" x2="208" y2="66" stroke="#e2e8f0" stroke-width="1.6"/>
+          <polygon points="208,66 223,71 208,77" fill="#ef4444"/>
+          <path d="M 22 96 Q 52 72 80 95 L 200 95" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" class="gl-shape-arc-anim"/>
+          <circle cx="200" cy="95" r="3.4" fill="#ffffff" class="gl-shape-ball-pulse"/>
+        </svg>`;
+      }
+      if (diagramKey === 'dogleg_right') {
+        return `<svg viewBox="0 0 240 135" class="gl-shape-svg" aria-hidden="true"><g${mirrorAttr}>
+          <rect width="240" height="135" fill="#133d1f"/>
+          <path d="M 114 135 L 114 82 Q 114 70 100 70 L 36 70 L 36 28 L 112 28 Q 148 28 148 64 L 148 135 Z" fill="#3a924a"/>
+          <path d="M 164 135 L 164 40 Q 198 22 240 34 L 240 135 Z" fill="#144c72"/>
+          <path d="M 132 128 Q 124 58 76 48" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" class="gl-shape-arc-anim"/>
+          <circle cx="76" cy="48" r="3.6" fill="#ffffff" class="gl-shape-ball-pulse"/>
+        </g></svg>`;
+      }
+      if (diagramKey === 'over_pines') {
+        return `<svg viewBox="0 0 240 135" class="gl-shape-svg" aria-hidden="true">
+          <rect width="240" height="135" fill="#111d29"/>
+          <rect x="0" y="98" width="240" height="37" fill="#235c2d"/>
+          <rect x="164" y="98" width="76" height="10" fill="#3a924a"/>
+          <polygon points="82,98 96,42 110,98" fill="#164626"/><polygon points="104,98 118,36 132,98" fill="#1b542e"/><polygon points="124,98 138,46 152,98" fill="#164626"/>
+          <line x1="204" y1="98" x2="204" y2="70" stroke="#e2e8f0" stroke-width="1.6"/>
+          <polygon points="204,70 218,75 204,80" fill="#ef4444"/>
+          <path d="M 22 98 Q 112 4 198 96" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" class="gl-shape-arc-anim"/>
+          <circle cx="198" cy="96" r="3.4" fill="#ffffff" class="gl-shape-ball-pulse"/>
+        </svg>`;
+      }
+      if (diagramKey === 'wind_stinger') {
+        return `<svg viewBox="0 0 240 135" class="gl-shape-svg" aria-hidden="true">
+          <rect width="240" height="135" fill="#111d29"/>
+          <rect x="0" y="98" width="240" height="37" fill="#235c2d"/>
+          <rect x="16" y="98" width="208" height="9" fill="#3a924a"/>
+          <line x1="204" y1="26" x2="152" y2="26" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="6 4" opacity="0.7"/>
+          <line x1="186" y1="42" x2="128" y2="42" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="6 4" opacity="0.55"/>
+          <path d="M 20 97 Q 104 64 176 96 L 216 96" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" class="gl-shape-arc-anim"/>
+          <circle cx="216" cy="96" r="3.5" fill="#ffffff" class="gl-shape-ball-pulse"/>
+        </svg>`;
+      }
+      // knockdown_wedge
+      return `<svg viewBox="0 0 240 135" class="gl-shape-svg" aria-hidden="true">
+        <rect width="240" height="135" fill="#111d29"/>
+        <rect x="0" y="98" width="240" height="37" fill="#235c2d"/>
+        <rect x="136" y="98" width="104" height="10" fill="#3a924a"/>
+        <rect x="92" y="98" width="44" height="14" fill="#144c72"/>
+        <line x1="194" y1="28" x2="146" y2="28" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="5 4" opacity="0.65"/>
+        <line x1="192" y1="98" x2="192" y2="68" stroke="#e2e8f0" stroke-width="1.6"/>
+        <polygon points="192,68 206,73 192,78" fill="#ef4444"/>
+        <path d="M 22 98 Q 112 36 186 96" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" class="gl-shape-arc-anim"/>
+        <circle cx="186" cy="96" r="3.4" fill="#ffffff" class="gl-shape-ball-pulse"/>
+      </svg>`;
+    }
+
+    function renderShotShapesDeck(gs, activeCourse, activeHoles, snap) {
+      const deckEl = $('gl-shot-shapes-deck');
+      if (!deckEl) return;
+      const isShapes = Boolean(activeCourse && activeCourse.isShotShapesCourse);
+      if (deckEl.style) deckEl.style.display = isShapes ? 'block' : 'none';
+      if (!isShapes) return;
+
+      const isFoam = Boolean(gs.foamMode);
+      const hand = gs.handedness === 'LH' ? 'LH' : 'RH';
+      const results = gs.shapeResults || {};
+      const passedCount = activeHoles.filter((h) => results[h.id]?.passed).length;
+
+      deckEl.innerHTML = `
+        <div class="gl-shapes-head">
+          <div>
+            <div class="gl-shapes-kicker">PLAY · SHOT SHAPES CHALLENGE (${passedCount} / ${activeHoles.length} PASSED)</div>
+            <h3 class="gl-shapes-title">Shot Shapes Course</h3>
+            <p class="gl-shapes-sub">Nine holes, each built so only one kind of shot works. Click any card to load the hole in 3D, watch the green guide arc (or click ▶ Demo Shape), then hit it on Launch Pro.</p>
+          </div>
+          <div class="flex-row" style="gap:6px;flex-wrap:wrap;">
+            ${isFoam ? '<span class="badge badge-cyan">Foam-Ball Night Active</span>' : '<span class="badge badge-green">Real Ball · Full Curve Rules</span>'}
+            <button type="button" class="btn btn-xs btn-emerald" id="gl-shapes-play-demo">▶ Animate Hole #${esc(activeHoles[gs.holeIdx]?.num || 1)} Shape</button>
+          </div>
+        </div>
+        <div class="gl-shapes-grid">
+          ${activeHoles.map((h, i) => {
+            const sc = h.shapeChallenge || {};
+            const rec = results[h.id] || null;
+            const statusCls = rec ? (rec.passed ? 'is-pass' : 'is-miss') : '';
+            const activeCls = gs.holeIdx === i ? 'is-active' : '';
+            const passRule = isFoam && sc.foamPassText ? sc.foamPassText : (sc.passText || '');
+            const statusBadge = rec
+              ? (rec.passed
+                ? `<span class="badge badge-green">✓ PASS${rec.bestProxFt !== null ? ` · Best ${rec.bestProxFt} ft` : ''}</span>`
+                : `<span class="badge badge-crimson">✗ ${rec.attempts} try</span>`)
+              : `<span class="dim">#${h.num} · ${h.yds}y</span>`;
+            return `
+              <button type="button" class="gl-shape-card ${activeCls} ${statusCls}" data-gl-shape-hole="${i}">
+                <div class="gl-shape-svg-wrap">${renderShotShapeDiagramSvg(sc.diagram || 'dogleg_left', hand)}</div>
+                <div class="gl-shape-card-top">
+                  <span class="gl-shape-card-name">${esc(h.num)}. ${esc(h.name)}</span>
+                  <span class="gl-shape-card-tag">${esc(sc.tag || '')}</span>
+                </div>
+                <div class="gl-shape-card-desc">${esc(sc.desc || h.subtitle || '')}</div>
+                <div class="gl-shape-pass-box">Pass: ${esc(passRule)}</div>
+                <div class="gl-shape-card-foot">
+                  ${statusBadge}
+                  <span class="mono" style="color:#38bdf8;">${gs.holeIdx === i ? '● Active in 3D' : 'Load hole →'}</span>
+                </div>
+              </button>`;
+          }).join('')}
+        </div>
+        <div class="gl-shapes-info-row">
+          <div class="gl-shapes-info-box">
+            <strong>Score</strong>
+            Pass or miss on the shape, plus how close it finished. Tracks personal best proximity per hole alongside Launch Pro rule checks.
+          </div>
+          <div class="gl-shapes-info-box">
+            <strong>Built from what exists</strong>
+            Reuses the Links 3D WebGL engine, RK4 physics, and live Launch Pro telemetry with custom 3D obstacles (20 ft canopy, 6-yd tree gate, 48 ft pines).
+          </div>
+          <div class="gl-shapes-info-box">
+            <strong>Foam-ball nights</strong>
+            Curve isn't reliable with foam balls, so when Kids Asleep mode is on, curve holes score start line and launch only. Chips and punches still work.
+          </div>
+        </div>`;
+
+      if (typeof deckEl.querySelectorAll === 'function') {
+        deckEl.querySelectorAll('button[data-gl-shape-hole]').forEach((cardBtn) => {
+          cardBtn.onclick = () => {
+            const idx = Number(cardBtn.dataset.glShapeHole);
+            if (!Number.isFinite(idx)) return;
+            stopLinksAnim();
+            linksAnimFlightRef = null;
+            minimapAimTarget = null;
+            golfGameStore.loadHole(idx);
+            renderLinks(getState(), false);
+          };
+        });
+      }
+      const deckDemoBtn = $('gl-shapes-play-demo');
+      if (deckDemoBtn) {
+        deckDemoBtn.onclick = () => {
+          minimapAimTarget = null;
+          golfGameStore?.simulateShapeDemo?.('pass');
+          renderLinks(getState(), true);
+        };
       }
     }
 
@@ -1860,6 +2096,16 @@
 
     function handleIncomingShot(shot) {
       if (!golfGameStore || !shot || activeTrack !== 'links') return false;
+      const snap = getState();
+      if (typeof golfGameStore.setShapeOptions === 'function') {
+        const isFoam = (shot.practiceMode || snap?.practiceMode || snap?.settings?.practiceMode) === 'almost';
+        const hand = (snap?.handedness || snap?.settings?.handedness) === 'LH' ? 'LH' : 'RH';
+        golfGameStore.setShapeOptions({ foamMode: isFoam, handedness: hand });
+      }
+      const curHole = golfGameStore.currentHole?.();
+      if (curHole && curHole.shapeChallenge && golfGameStore.state.lie === 'holed') {
+        golfGameStore.loadHole(golfGameStore.state.holeIdx, false);
+      }
       const mgRes = golfGameStore.applyShot(shot);
       if (mgRes?.recorded) {
         linksAnimFlightRef = null;
@@ -2154,6 +2400,22 @@
           minimapAimTarget = null;
           golfGameStore?.simulateTestSwing('good');
           renderLinks(getState(), true);
+        };
+      }
+      if ($('gl-shape-demo-btn')) {
+        $('gl-shape-demo-btn').onclick = () => {
+          minimapAimTarget = null;
+          golfGameStore?.simulateShapeDemo?.('pass');
+          renderLinks(getState(), true);
+        };
+      }
+      if ($('gl-shape-retry-btn')) {
+        $('gl-shape-retry-btn').onclick = () => {
+          stopLinksAnim();
+          linksAnimFlightRef = null;
+          minimapAimTarget = null;
+          golfGameStore?.loadHole?.(golfGameStore.state.holeIdx);
+          renderLinks(getState(), false);
         };
       }
       if ($('mg-btn-sim-slice')) {

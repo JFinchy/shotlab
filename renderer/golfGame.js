@@ -485,6 +485,23 @@
     return null;
   }
 
+  let _cachedShotShapes = null;
+  function getShotShapesCourseData() {
+    if (_cachedShotShapes) return _cachedShotShapes;
+    if (typeof root !== 'undefined' && root && root.ShotLabCourses && root.ShotLabCourses.shot_shapes_course) {
+      return root.ShotLabCourses.shot_shapes_course;
+    }
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try {
+        _cachedShotShapes = require('./courses/shotShapesCourse');
+        return _cachedShotShapes;
+      } catch (_) {
+        _cachedShotShapes = null;
+      }
+    }
+    return null;
+  }
+
   const DEFAULT_COURSE_ID = 'shotlab_links';
 
   function register18HoleCourse(catalog, data, cfg) {
@@ -647,6 +664,26 @@
       defaultTheme: 'sonoma_oak',
       defaultTee: 'black',
     });
+    const ssData = getShotShapesCourseData();
+    if (ssData && Array.isArray(ssData.holes) && ssData.holes.length === 9) {
+      const ssPar = ssData.holes.reduce((a, h) => a + h.par, 0);
+      const ssYds = ssData.holes.reduce((a, h) => a + h.yds, 0);
+      catalog.shot_shapes_9 = {
+        id: 'shot_shapes_9',
+        name: 'Shot Shapes Course',
+        shortLabel: `Shot Shapes Course (9H Challenge · Par ${ssPar})`,
+        location: 'ShotLab Training Grounds',
+        holes: ssData.holes,
+        holeCount: ssData.holes.length,
+        par: ssPar,
+        yds: ssYds,
+        altitudeFt: 0,
+        theme: 'sonoma_oak',
+        defaultTee: 'back',
+        isShotShapesCourse: true,
+        ctpHoleIds: ssData.holes.filter((h) => h.par === 3).map((h) => h.id),
+      };
+    }
     return catalog;
   }
 
@@ -1526,6 +1563,10 @@
       scrambleTeamPos: { x: 0, y: 0 },
       scrambleTeamLie: 'tee',
       scrambleCandidates: [],
+      // Shot Shapes Challenge state (per-hole pass/fail & best proximity)
+      foamMode: false,
+      handedness: 'RH',
+      shapeResults: {},
     };
 
     function activeCourse() {
@@ -1787,7 +1828,8 @@
       const dxPin = pinX - startPos.x;
       const dyPin = pinY - startPos.y;
       const distToPin = Math.max(0.5, Math.hypot(dxPin, dyPin));
-      const baseBearing = Math.atan2(dxPin, dyPin);
+      // On Shot Shapes tee shots, 0° aligns straight down the tee corridor (+Y) so draw/fade HLA matches real aiming
+      const baseBearing = (hole && hole.shapeChallenge && startLie === 'tee') ? 0 : Math.atan2(dxPin, dyPin);
       const aimRad = baseBearing + (state.aimOffsetDeg * DEG_TO_RAD);
 
       const Physics = getPhysics();
@@ -2308,6 +2350,7 @@
             : `Landed in ${ev.landLie} · ${state.remainingYds}y remaining`);
       }
 
+      const rollYds = round1(Math.max(0, ev.totalYds - ev.recordedCarryYds));
       const flight = {
         holeIdx: holeIdxAtShot,
         from: ev.startPos,
@@ -2321,11 +2364,51 @@
         proxFt: ev.proxFt,
         club: parsed.club,
         ballSpeed: parsed.ballSpeed,
+        vlaDeg: parsed.vla,
+        hlaDeg: parsed.hla,
+        spinAxisDeg: parsed.spinAxis,
         carryYds: ev.recordedCarryYds,
+        rollYds,
         totalYds: ev.totalYds,
         offlineYds: ev.offlineYds,
         isPutt: parsed.isPutt,
+        shapeEval: null,
       };
+      if (hole && hole.shapeChallenge && startLie === 'tee') {
+        const ssMod = getShotShapesCourseData();
+        if (ssMod && typeof ssMod.evaluateShotShape === 'function') {
+          const shapeEval = ssMod.evaluateShotShape(hole, flight, {
+            foamMode: Boolean(state.foamMode),
+            handedness: state.handedness === 'LH' ? 'LH' : 'RH',
+          });
+          if (shapeEval) {
+            flight.shapeEval = shapeEval;
+            const prevRec = state.shapeResults[hole.id] || {
+              holeId: hole.id,
+              holeNum: hole.num,
+              passed: false,
+              attempts: 0,
+              passes: 0,
+              bestProxFt: null,
+              lastEval: null,
+            };
+            const nextPassed = prevRec.passed || shapeEval.passed;
+            const nextBest = (shapeEval.passed && Number.isFinite(shapeEval.proxFt))
+              ? (prevRec.bestProxFt === null ? shapeEval.proxFt : Math.min(prevRec.bestProxFt, shapeEval.proxFt))
+              : prevRec.bestProxFt;
+            state.shapeResults[hole.id] = {
+              holeId: hole.id,
+              holeNum: hole.num,
+              passed: nextPassed,
+              attempts: prevRec.attempts + 1,
+              passes: prevRec.passes + (shapeEval.passed ? 1 : 0),
+              bestProxFt: nextBest,
+              lastEval: shapeEval,
+            };
+            verdict = `${shapeEval.summary} · ${verdict}`;
+          }
+        }
+      }
       state.lastFlight = flight;
       state.statusMessage = verdict;
       state.shotLog.unshift({
@@ -2399,6 +2482,9 @@
         advanceCtpHole();
       }
       const hole = currentHole();
+      if (hole && hole.shapeChallenge && hole.shapeChallenge.demoShot && quality === 'good' && state.lie === 'tee') {
+        return simulateShapeDemo('pass');
+      }
       let startPos = state.ballPos;
       let startLie = state.lie;
       if (state.gameMode === 'scramble') {
@@ -2501,6 +2587,32 @@
       });
     }
 
+    function setShapeOptions(opts = {}) {
+      if (typeof opts.foamMode === 'boolean') state.foamMode = opts.foamMode;
+      if (opts.handedness === 'LH' || opts.handedness === 'RH') state.handedness = opts.handedness;
+      if (opts.shapeResults && typeof opts.shapeResults === 'object') {
+        state.shapeResults = { ...state.shapeResults, ...opts.shapeResults };
+      }
+    }
+
+    function simulateShapeDemo(kind = 'pass') {
+      const hole = currentHole();
+      const sc = hole && hole.shapeChallenge;
+      if (!sc || !sc.demoShot) return simulateTestSwing('good');
+      // Always re-tee on the current Shot Shapes hole so the demo showcases the exact required shape
+      loadHole(state.holeIdx, false);
+      const src = (kind === 'miss' && sc.missDemoShot) ? sc.missDemoShot : sc.demoShot;
+      const handSign = state.handedness === 'LH' ? -1 : 1;
+      return applyShot({
+        club: src.club || '7i',
+        ballSpeed: src.ballSpeed,
+        vla: src.vla,
+        hla: (src.hla || 0) * handSign,
+        backSpin: src.backSpin,
+        spinAxis: (src.spinAxis || 0) * handSign,
+      });
+    }
+
     function nextHole() {
       const holes = activeHoles();
       loadHole((state.holeIdx + 1) % holes.length);
@@ -2524,11 +2636,13 @@
       setGameMode,
       setMode: setGameMode,
       setPlayers,
+      setShapeOptions,
       useDropZone,
       getScorecardSummary,
       applyShot,
       advanceCtpHole,
       simulateTestSwing,
+      simulateShapeDemo,
       nextHole,
       advanceHole: nextHole,
     };

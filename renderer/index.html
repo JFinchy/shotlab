@@ -942,6 +942,9 @@
               <optgroup label="Showcase">
                 <option value="shotlab_links">ShotLab Links (9H)</option>
               </optgroup>
+              <optgroup label="Shot Shapes Challenge">
+                <option value="shot_shapes_9">🎯 Shot Shapes Course (9H)</option>
+              </optgroup>
               <optgroup label="Windsor, CA">
                 <option value="windsor_front9">Windsor GC — Front 9</option>
                 <option value="windsor_back9">Windsor GC — Back 9</option>
@@ -981,6 +984,8 @@
               <option value="kid">Kid 4–5 (40%)</option>
             </select>
             <button type="button" class="btn btn-xs btn-primary" id="mg-btn-sim">🏌️ Test Shot</button>
+            <button type="button" class="btn btn-xs btn-emerald" id="gl-shape-demo-btn" style="display:none;" title="Animate the exact winning shot shape in 3D">▶ Demo Shape</button>
+            <button type="button" class="btn btn-xs" id="gl-shape-retry-btn" style="display:none;" title="Re-tee on this Shot Shapes hole">↻ Retry Tee</button>
             <button type="button" class="btn btn-xs" id="mg-btn-sim-slice">↪ Slice</button>
             <button type="button" class="btn btn-xs btn-crimson" id="mg-btn-sim-water">💧 Water</button>
             <button type="button" class="btn btn-xs btn-emerald" id="gl-btn-save-round">💾 Save Round</button>
@@ -1007,6 +1012,7 @@
         </div>
 
         <div class="sub-well gl-scorecard-well" id="gl-links-scorecard"></div>
+        <div class="gl-shapes-deck" id="gl-shot-shapes-deck" style="display:none;"></div>
       </div>
 
       <!-- TRACK B: UNREAL 5.8 / 5.9 NATIVE MCP + SIMWATCH BRIDGE CONSOLE (STATIC FORM CONTROLS) -->
@@ -1438,6 +1444,7 @@
   <script src="courses/morganCreekGolfClub.js"></script>
   <script src="courses/timberCreekGolfCourse.js"></script>
   <script src="courses/darkHorseGolfClub.js"></script>
+  <script src="courses/shotShapesCourse.js"></script>
   <script src="golfGame.js"></script>
   <script src="gameLabController.js"></script>
   <script src="app.js"></script>

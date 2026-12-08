@@ -392,16 +392,32 @@
       }
 
       // Default 'tee' mode: low behind ball looking downrange toward green/pin
-      const backDist = clamp(dist * 0.14, 13, 30);
+      const hasCanopy = Array.isArray(hole.landmarks) && hole.landmarks.some((l) => l && l.type === 'canopy_arch');
+      if (hole.shapeChallenge && rawDist <= 55) {
+        // Greenside ShotTracer framing for short-sided chips & bump-and-runs
+        const shortBack = clamp(rawDist * 0.44, 8.0, 14.5);
+        const sideShift = rawDist <= 26 ? 3.2 : 4.2;
+        const camYdsX = ball.x - ux * shortBack + uy * sideShift;
+        const camYdsY = ball.y - uy * shortBack - ux * sideShift;
+        const camH = ballElev + clamp(rawDist * 0.28, 8.0, 14.0);
+        const camV = toThreeSceneCoords(camYdsY, camH, camYdsX);
+        const tgtV = toThreeSceneCoords(
+          ball.y + uy * (rawDist * 0.58),
+          ballElev * 0.4 + pinElev * 0.6 + 2.2,
+          ball.x + ux * (rawDist * 0.58)
+        );
+        return { camPos: camV, targetPos: tgtV };
+      }
+      const backDist = hasCanopy ? 12.5 : clamp(dist * 0.14, 13, 30);
       const camYdsX = ball.x - ux * backDist;
       const camYdsY = ball.y - uy * backDist;
-      const camH = ballElev + clamp(dist * 0.14, 16, 48);
+      const camH = hasCanopy ? (ballElev + 11.5) : (ballElev + clamp(dist * 0.14, 16, 48));
       const camV = toThreeSceneCoords(camYdsY, camH, camYdsX);
       const lookDist = Math.max(6, rawDist);
       const lookFrac = rawDist > 200 ? 0.52 : 0.65;
       const tgtV = toThreeSceneCoords(
         ball.y + uy * (lookDist * lookFrac),
-        ballElev * 0.35 + pinElev * 0.65 + 2.5,
+        ballElev * 0.35 + pinElev * 0.65 + (hasCanopy ? 4.0 : 2.5),
         ball.x + ux * (lookDist * lookFrac)
       );
       return { camPos: camV, targetPos: tgtV };
@@ -1713,10 +1729,217 @@
           }
 
           grp.add(hGrp);
+        } else if (lm.type === 'canopy_arch' && THREE.BoxGeometry && THREE.CylinderGeometry) {
+          // Low overhanging oak branch canopy at exact clearanceFt (e.g., 20 ft punch-out window)
+          const cx = Number(lm.x) || 0;
+          const cy = Number(lm.y) || 28;
+          const gapW = Math.max(8, Number(lm.gapW) || 12);
+          const clearY = Math.max(4.0, (Number(lm.clearanceFt) || 20) / 3.0);
+          const depth = Math.max(8, Number(lm.depth) || 16);
+          const baseFt = sampleHeightFt(hole, cx, cy);
+          const baseV = toThreeSceneCoords(cy, baseFt, cx);
+
+          const archGrp = new THREE.Group();
+          archGrp.name = `landmark_canopy_${lm.id || 'arch'}`;
+          archGrp.position?.set(baseV.x, baseV.y, baseV.z);
+
+          const barkMat = new THREE.MeshStandardMaterial({ color: 0x4b3322, roughness: 0.92, metalness: 0.02 });
+          const leafMat = new THREE.MeshStandardMaterial({ color: 0x204b27, roughness: 0.86, metalness: 0.02 });
+          const leafLightMat = new THREE.MeshStandardMaterial({ color: 0x2d6634, roughness: 0.84, metalness: 0.02 });
+          const glowBarMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.65 });
+
+          // Flanking trunks
+          const trunkGeo = new THREE.CylinderGeometry(0.65, 1.05, clearY + 4.5, 8);
+          for (const sx of [-1, 1]) {
+            for (const sz of [-depth * 0.32, depth * 0.32]) {
+              const tr = new THREE.Mesh(trunkGeo, barkMat);
+              tr.position?.set(sx * (gapW * 0.5 + 1.2), (clearY + 4.5) * 0.5 - 0.5, sz);
+              tr.castShadow = true;
+              archGrp.add(tr);
+            }
+          }
+          // Heavy horizontal branch beam sitting right at clearanceFt
+          const beamGeo = new THREE.BoxGeometry(gapW + 4.0, 0.95, 1.4);
+          for (const sz of [-depth * 0.28, 0, depth * 0.28]) {
+            const beam = new THREE.Mesh(beamGeo, barkMat);
+            beam.position?.set(0, clearY + 0.55, sz);
+            beam.castShadow = true;
+            archGrp.add(beam);
+          }
+          // Leafy canopy ceiling directly above the beam
+          if (THREE.DodecahedronGeometry) {
+            const canopyGeo = new THREE.DodecahedronGeometry(3.8, 1);
+            for (let ix = -2; ix <= 2; ix += 1) {
+              for (let iz = -1; iz <= 1; iz += 1) {
+                const puff = new THREE.Mesh(canopyGeo, (ix + iz) % 2 === 0 ? leafMat : leafLightMat);
+                puff.position?.set(ix * (gapW * 0.24), clearY + 2.8 + ((ix * iz) % 2) * 0.5, iz * (depth * 0.34));
+                puff.scale?.set(1.25, 0.62, 1.15);
+                puff.castShadow = true;
+                archGrp.add(puff);
+              }
+            }
+          }
+          // Subtle cyan clearance line right at 20 ft underside
+          const clearBar = new THREE.Mesh(new THREE.BoxGeometry(gapW, 0.14, 0.14), glowBarMat);
+          clearBar.position?.set(0, clearY, depth * 0.42);
+          archGrp.add(clearBar);
+
+          grp.add(archGrp);
+        } else if (lm.type === 'tree_gate' && THREE.CylinderGeometry) {
+          // Flanking massive oak gate forming a tight 6-yard start-line window at y=60y
+          const cx = Number(lm.x) || 0;
+          const cy = Number(lm.y) || 60;
+          const gapW = Math.max(4, Number(lm.gapW) || 6);
+          const treeH = Math.max(12, Number(lm.treeH) || 17);
+          const baseFt = sampleHeightFt(hole, cx, cy);
+          const baseV = toThreeSceneCoords(cy, baseFt, cx);
+
+          const gateGrp = new THREE.Group();
+          gateGrp.name = `landmark_gate_${lm.id || 'gate'}`;
+          gateGrp.position?.set(baseV.x, baseV.y, baseV.z);
+
+          const barkMat = new THREE.MeshStandardMaterial({ color: 0x4f3624, roughness: 0.92 });
+          const crownMat = new THREE.MeshStandardMaterial({ color: 0x1d4d27, roughness: 0.85 });
+          const postMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.82 });
+
+          const trunkGeo = new THREE.CylinderGeometry(0.7, 1.1, treeH * 0.55, 8);
+          const crownGeo = THREE.DodecahedronGeometry ? new THREE.DodecahedronGeometry(4.4, 1) : new THREE.BoxGeometry(6, 6, 6);
+          const markerGeo = new THREE.CylinderGeometry(0.16, 0.16, 2.2, 8);
+
+          for (const sx of [-1, 1]) {
+            const tx = sx * (gapW * 0.5 + 4.3);
+            const trunk = new THREE.Mesh(trunkGeo, barkMat);
+            trunk.position?.set(tx, treeH * 0.275 - 0.5, 0);
+            trunk.castShadow = true;
+            gateGrp.add(trunk);
+
+            const crown = new THREE.Mesh(crownGeo, crownMat);
+            crown.position?.set(tx, treeH * 0.62, 0);
+            crown.scale?.set(1.0, 1.08, 1.0);
+            crown.castShadow = true;
+            gateGrp.add(crown);
+
+            const marker = new THREE.Mesh(markerGeo, postMat);
+            marker.position?.set(sx * (gapW * 0.5), 1.1, 0);
+            gateGrp.add(marker);
+          }
+
+          grp.add(gateGrp);
+        } else if (lm.type === 'pine_wall' && THREE.ConeGeometry && THREE.CylinderGeometry) {
+          // Towering 48 ft Sierra pine wall blocking direct low approaches
+          const cx = Number(lm.x) || 0;
+          const cy = Number(lm.y) || 44;
+          const spanW = Math.max(16, Number(lm.width) || 34);
+          const wallY = Math.max(10, (Number(lm.heightFt) || 48) / 3.0);
+          const baseFt = sampleHeightFt(hole, cx, cy);
+          const baseV = toThreeSceneCoords(cy, baseFt, cx);
+
+          const wallGrp = new THREE.Group();
+          wallGrp.name = `landmark_pine_wall_${lm.id || 'pines'}`;
+          wallGrp.position?.set(baseV.x, baseV.y, baseV.z);
+
+          const barkMat = new THREE.MeshStandardMaterial({ color: 0x523726, roughness: 0.92 });
+          const pineMat = new THREE.MeshStandardMaterial({ color: 0x1a4728, roughness: 0.84 });
+          const pineMat2 = new THREE.MeshStandardMaterial({ color: 0x225832, roughness: 0.84 });
+          const trunkGeo = new THREE.CylinderGeometry(0.32, 0.52, wallY * 0.45, 6);
+          const coneGeo = new THREE.ConeGeometry(2.8, wallY * 0.78, 7);
+
+          const count = 9;
+          for (let i = 0; i < count; i += 1) {
+            const u = (i / (count - 1)) - 0.5;
+            const px = u * spanW;
+            const pz = ((i % 2) - 0.5) * 3.4;
+            const hScale = 0.92 + ((i * 37) % 17) / 100;
+            const tr = new THREE.Mesh(trunkGeo, barkMat);
+            tr.position?.set(px, wallY * 0.22 - 0.5, pz);
+            wallGrp.add(tr);
+
+            const cn = new THREE.Mesh(coneGeo, i % 2 === 0 ? pineMat : pineMat2);
+            cn.position?.set(px, wallY * 0.62 * hScale, pz);
+            cn.scale?.set(1, hScale, 1);
+            cn.castShadow = true;
+            wallGrp.add(cn);
+          }
+
+          grp.add(wallGrp);
         }
       }
 
       return grp.children && grp.children.length > 0 ? grp : null;
+    }
+
+    function buildShapeGuide(THREE, hole, handedness = 'RH') {
+      const sc = hole && hole.shapeChallenge;
+      if (!sc || !Array.isArray(sc.guideArc) || sc.guideArc.length < 2 || !THREE.Group || !THREE.Vector3) {
+        return null;
+      }
+      const handSign = handedness === 'LH' ? -1 : 1;
+      const pts = sc.guideArc.map((wp) => {
+        const wx = (Number(wp[0]) || 0) * handSign;
+        const wy = Number(wp[1]) || 0;
+        const groundFt = sampleHeightFt(hole, wx, wy);
+        const hFt = groundFt + Math.max(0.3, Number(wp[2]) || 0.5);
+        const v = toThreeSceneCoords(wy, hFt, wx);
+        return new THREE.Vector3(v.x, v.y, v.z);
+      });
+
+      const grp = new THREE.Group();
+      grp.name = 'shot_shape_guide';
+
+      if (THREE.CatmullRomCurve3 && THREE.TubeGeometry) {
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const segs = clamp(pts.length * 10, 28, 72);
+        const isShort = (hole.yds || 0) <= 55;
+        const coreGeo = new THREE.TubeGeometry(curve, segs, isShort ? 0.045 : 0.14, 6, false);
+        const coreMat = new THREE.MeshBasicMaterial({
+          color: 0x34d399,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+        });
+        grp.add(new THREE.Mesh(coreGeo, coreMat));
+
+        const haloGeo = new THREE.TubeGeometry(curve, Math.floor(segs * 0.7), isShort ? 0.11 : 0.34, 6, false);
+        const haloMat = new THREE.MeshBasicMaterial({
+          color: 0x34d399,
+          transparent: true,
+          opacity: 0.18,
+          depthWrite: false,
+        });
+        grp.add(new THREE.Mesh(haloGeo, haloMat));
+
+        // Glowing directional chevron beads spaced along the ideal shape curve
+        if (THREE.SphereGeometry) {
+          const beadGeo = new THREE.SphereGeometry(isShort ? 0.10 : 0.30, 8, 8);
+          const beadMat = new THREE.MeshBasicMaterial({ color: 0xa7f3d0, transparent: true, opacity: 0.9 });
+          for (let k = 1; k <= 5; k += 1) {
+            const p = curve.getPoint(k / 6);
+            const bead = new THREE.Mesh(beadGeo, beadMat);
+            bead.position?.set(p.x, p.y, p.z);
+            grp.add(bead);
+          }
+        }
+      }
+
+      // Subtle emerald target landing ring at final waypoint
+      const endPt = pts[pts.length - 1];
+      if (THREE.RingGeometry && endPt) {
+        const isShort = (hole.yds || 0) <= 55;
+        const ringGeo = new THREE.RingGeometry(isShort ? 0.45 : 1.8, isShort ? 0.75 : 2.6, 24);
+        ringGeo.rotateX?.(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0x34d399,
+          transparent: true,
+          opacity: 0.65,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position?.set(endPt.x, endPt.y + 0.08, endPt.z);
+        grp.add(ring);
+      }
+
+      return grp;
     }
 
     function buildNativeUnderstory(THREE, hole) {
@@ -2774,6 +2997,8 @@
       if (teeBoxes) holeGroup.add(teeBoxes);
       const landmarks = buildLandmarks(THREE, hole);
       if (landmarks) holeGroup.add(landmarks);
+      const shapeGuide = buildShapeGuide(THREE, hole, (gameState || lastGameState)?.handedness || 'RH');
+      if (shapeGuide) holeGroup.add(shapeGuide);
       const nativeUnderstory = buildNativeUnderstory(THREE, hole);
       if (nativeUnderstory) holeGroup.add(nativeUnderstory);
       for (const tm of buildTreeInstancedMeshes(THREE, hole)) {
@@ -2835,8 +3060,9 @@
         updateBallAndAim(currentHole, gameState);
       }
 
+      const keepShapeTeeView = Boolean(currentHole?.shapeChallenge && gameState.lastFlight?.shapeEval && cameraMode === 'tee');
       const ballSig = gameState.ballPos ? `${gameState.ballPos.x},${gameState.ballPos.y}` : '0,0';
-      if (ballSig !== lastFramedBallSig && !flightAnimActive && !flyoverActive) {
+      if (ballSig !== lastFramedBallSig && !flightAnimActive && !flyoverActive && !keepShapeTeeView) {
         camTransRafId = cancelRaf(camTransRafId);
         lastFramedBallSig = ballSig;
         applyCameraFraming(cameraMode, gameState.ballPos);
@@ -3071,7 +3297,9 @@
           lastFramedBallSig = `${lastGameState.ballPos.x},${lastGameState.ballPos.y}`;
         }
 
-        const skipPostTurn = lastGameState?.gameMode === 'ctp' || lastGameState?.lie === 'holed';
+        const skipPostTurn = lastGameState?.gameMode === 'ctp'
+          || lastGameState?.lie === 'holed'
+          || Boolean(currentHole?.shapeChallenge && flight?.shapeEval);
         if (!skipPostTurn && cameraMode !== 'pin' && lastGameState?.ballPos) {
           const destPose = computeCameraFraming(cameraMode, lastGameState.ballPos);
           if (destPose) {
