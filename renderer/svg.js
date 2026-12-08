@@ -206,13 +206,14 @@
   }
 
   /**
-   * 3. Photorealistic CAD Clubface Strike Map SVG (4 silhouettes: driver | hybrid/wood | iron | wedge).
+   * 3. Studio-Lit Metallic 3D-Shaded Clubface Strike Map SVG (4 silhouettes: driver | hybrid/wood | iron | wedge).
+   * Used by OBS Studio overlays and as the high-precision fallback when WebGL is unavailable.
    * coords: x (-1 heel .. +1 toe), y (-1 low/thin .. +1 high).
    * Mirrors hosel + HEEL/TOE sides automatically for Left-Handed golfers.
    */
   function renderClubfaceMap(strike, clubSpec, handedness = 'RH') {
-    const w = 176;
-    const h = 114;
+    const w = 216;
+    const h = 136;
     const isLH = handedness === 'LH';
     const cat = clubSpec && clubSpec.category ? clubSpec.category : 'mid_iron';
     const kind = cat === 'driver' ? 'driver'
@@ -227,66 +228,110 @@
     const color = gradeColor(strike ? strike.severity : 'green');
 
     // RH view looking at the clubface: Heel (hosel) on LEFT, Toe on RIGHT (mirrored via <g> for LH)
-    const cx = w / 2 + 4;
-    const cy = h / 2 + 2;
+    const cx = w / 2 + 8;
+    const cy = h / 2 + 5;
     const labelX = isLH ? (w - cx) : cx;
-    const hitX = cx + Math.max(-1, Math.min(1, coords.x || 0)) * (kind === 'driver' ? 42 : isWood ? 38 : 36);
-    const hitY = cy - Math.max(-1, Math.min(1, coords.y || 0)) * (kind === 'driver' ? 25 : 22);
+    const hitX = cx + Math.max(-1, Math.min(1, coords.x || 0)) * (kind === 'driver' ? 50 : isWood ? 44 : 42);
+    const hitY = cy - Math.max(-1, Math.min(1, coords.y || 0)) * (kind === 'driver' ? 28 : 25);
 
     const uid = `cf_${Math.random().toString(36).slice(2, 7)}`;
 
     let headSvg = '';
     if (kind === 'driver') {
       headSvg = `
-        <!-- Stepped Loft-Sleeve Hosel + Ti Pearl Body + Split-Groove Milling -->
-        <path d="M 22 6 L 32 6 L 37 42 L 26 44 Z" fill="#1e293b" stroke="#475569" stroke-width="1"/>
-        <rect x="25" y="34" width="12" height="3.5" rx="1" fill="#94a3b8"/>
-        <path d="M 32 72 C 26 42, 46 20, 90 17 C 134 14, 158 32, 160 58 C 162 84, 130 96, 88 96 C 52 96, 36 86, 32 72 Z"
-              fill="url(#${uid}_ti)" stroke="#64748b" stroke-width="1.8"/>
-        <path d="M 40 36 C 62 20, 126 18, 150 35 C 124 25, 64 26, 40 36 Z" fill="#090d16" opacity="0.88"/>
-        <path d="M 44 69 C 40 48, 56 32, 91 29 C 126 27, 145 41, 146 58 C 147 78, 124 88, 91 88 C 60 88, 46 79, 44 69 Z"
-              fill="#111827" stroke="#334155" stroke-width="1"/>
-        ${[42, 49, 56, 63, 70, 77].map((gy) =>
-          `<line x1="50" y1="${gy}" x2="72" y2="${gy}" stroke="#475569" stroke-width="1.1" stroke-linecap="round"/>
-           <line x1="110" y1="${gy}" x2="134" y2="${gy}" stroke="#475569" stroke-width="1.1" stroke-linecap="round"/>`
-        ).join('')}
+        <!-- Adjustable Loft-Sleeve Hosel + Graphite Shaft -->
+        <path d="M 24 2 L 34 2 L 42 52 L 30 54 Z" fill="url(#${uid}_hosel_dark)" stroke="#475569" stroke-width="0.9"/>
+        <rect x="27.5" y="25" width="11.5" height="6" rx="1.2" fill="#090d16" stroke="#38bdf8" stroke-width="0.7" transform="rotate(-8 33 28)"/>
+        <rect x="29" y="38" width="12.5" height="4.5" rx="1" fill="url(#${uid}_chrome)" transform="rotate(-8 35 40)"/>
+        <!-- Ground studio reflection shadow -->
+        <ellipse cx="${cx}" cy="${h - 14}" rx="68" ry="6" fill="#020617" opacity="0.65"/>
+        <!-- 460cc Sculpted Titanium Body Shell + Carbon Crown Rim -->
+        <path d="M 38 88 C 30 52, 54 24, 112 20 C 166 16, 196 38, 198 70 C 200 100, 162 115, 110 115 C 64 115, 44 104, 38 88 Z"
+              fill="url(#${uid}_ti_shell)" stroke="url(#${uid}_chrome_rim)" stroke-width="2.2" filter="url(#${uid}_shadow)"/>
+        <!-- Glossy 3K Carbon Crown Contour -->
+        <path d="M 48 44 C 76 23, 156 21, 185 43 C 152 30, 80 31, 48 44 Z" fill="url(#${uid}_carbon)" opacity="0.95"/>
+        <path d="M 58 32 C 92 21, 146 21, 174 33" fill="none" stroke="#e2e8f0" stroke-width="1.2" opacity="0.45" stroke-linecap="round"/>
+        <!-- Recessed Dark-PVD Milled Titanium Face Insert -->
+        <path d="M 52 84 C 46 58, 66 39, 112 36 C 156 33, 180 50, 181 71 C 182 94, 154 106, 112 106 C 72 106, 55 96, 52 84 Z"
+              fill="url(#${uid}_pvd_face)" stroke="#94a3b8" stroke-width="1.15" stroke-opacity="0.65"/>
+        <!-- Concentric CNC Face-Flex Milling Rings -->
+        <ellipse cx="${cx}" cy="${cy}" rx="48" ry="28" fill="none" stroke="#cbd5e1" stroke-width="0.6" opacity="0.14"/>
+        <ellipse cx="${cx}" cy="${cy}" rx="34" ry="20" fill="none" stroke="#cbd5e1" stroke-width="0.6" opacity="0.16"/>
+        <!-- Split Precision Scorelines -->
+        ${[49, 57, 65, 73, 81, 89].map((gy, idx) => {
+          const inset = Math.abs(idx - 2.5) * 4;
+          return `
+            <line x1="${(58 + inset).toFixed(1)}" y1="${gy - 0.8}" x2="90" y2="${gy - 0.8}" stroke="#cbd5e1" stroke-width="0.6" opacity="0.35"/>
+            <line x1="${(58 + inset).toFixed(1)}" y1="${gy}" x2="90" y2="${gy}" stroke="#0b1120" stroke-width="1.35" stroke-linecap="round"/>
+            <line x1="138" y1="${gy - 0.8}" x2="${(171 - inset).toFixed(1)}" y2="${gy - 0.8}" stroke="#cbd5e1" stroke-width="0.6" opacity="0.35"/>
+            <line x1="138" y1="${gy}" x2="${(171 - inset).toFixed(1)}" y2="${gy}" stroke="#0b1120" stroke-width="1.35" stroke-linecap="round"/>
+          `;
+        }).join('')}
       `;
     } else if (kind === 'hybrid') {
       headSvg = `
-        <path d="M 24 8 L 33 8 L 37 46 L 26 48 Z" fill="#1e293b" stroke="#475569" stroke-width="1"/>
-        <rect x="26" y="38" width="11" height="3" rx="1" fill="#38bdf8" opacity="0.7"/>
-        <path d="M 30 74 C 27 52, 42 32, 90 30 C 132 28, 156 42, 158 63 C 160 84, 134 94, 89 94 C 52 94, 33 87, 30 74 Z"
-              fill="url(#${uid}_ti)" stroke="#64748b" stroke-width="1.8"/>
-        <path d="M 40 72 C 38 56, 52 40, 91 38 C 126 37, 144 48, 145 63 C 146 78, 126 86, 90 86 C 58 86, 42 81, 40 72 Z"
-              fill="#111827" stroke="#334155" stroke-width="1"/>
-        ${[48, 55, 62, 69, 76].map((gy) =>
-          `<line x1="49" y1="${gy}" x2="74" y2="${gy}" stroke="#475569" stroke-width="1.1"/>
-           <line x1="108" y1="${gy}" x2="134" y2="${gy}" stroke="#475569" stroke-width="1.1"/>`
-        ).join('')}
+        <path d="M 26 4 L 36 4 L 42 56 L 30 58 Z" fill="url(#${uid}_hosel_dark)" stroke="#475569" stroke-width="0.9"/>
+        <rect x="28" y="34" width="12" height="5" rx="1" fill="#090d16" stroke="#38bdf8" stroke-width="0.7" transform="rotate(-7 34 36)"/>
+        <ellipse cx="${cx}" cy="${h - 14}" rx="64" ry="5.5" fill="#020617" opacity="0.65"/>
+        <path d="M 36 90 C 32 62, 50 38, 112 35 C 164 33, 194 50, 196 76 C 198 102, 166 114, 111 114 C 64 114, 40 105, 36 90 Z"
+              fill="url(#${uid}_ti_shell)" stroke="url(#${uid}_chrome_rim)" stroke-width="2.1" filter="url(#${uid}_shadow)"/>
+        <path d="M 48 48 C 78 35, 152 34, 182 48 C 150 40, 80 41, 48 48 Z" fill="url(#${uid}_carbon)" opacity="0.92"/>
+        <path d="M 48 87 C 46 67, 63 48, 112 46 C 156 44, 178 58, 179 76 C 180 94, 156 105, 111 105 C 71 105, 51 98, 48 87 Z"
+              fill="url(#${uid}_pvd_face)" stroke="#94a3b8" stroke-width="1.05" stroke-opacity="0.6"/>
+        ${[57, 65, 73, 81, 89].map((gy) => `
+          <line x1="58" y1="${gy - 0.7}" x2="92" y2="${gy - 0.7}" stroke="#cbd5e1" stroke-width="0.55" opacity="0.35"/>
+          <line x1="58" y1="${gy}" x2="92" y2="${gy}" stroke="#0b1120" stroke-width="1.3"/>
+          <line x1="136" y1="${gy - 0.7}" x2="170" y2="${gy - 0.7}" stroke="#cbd5e1" stroke-width="0.55" opacity="0.35"/>
+          <line x1="136" y1="${gy}" x2="170" y2="${gy}" stroke="#0b1120" stroke-width="1.3"/>
+        `).join('')}
       `;
     } else if (kind === 'wedge') {
       headSvg = `
-        <path d="M 23 6 L 33 6 L 38 66 L 26 68 Z" fill="url(#${uid}_steel)" stroke="#64748b" stroke-width="1"/>
-        <rect x="24" y="20" width="11" height="5" rx="1" fill="#0f172a" stroke="#475569" stroke-width="0.7"/>
-        <path d="M 30 84 L 35 42 C 37 33, 46 31, 60 30 C 96 27, 134 15, 146 18 C 156 21, 159 34, 156 54 L 151 80 C 148 91, 136 94, 114 94 L 44 94 C 33 94, 29 90, 30 84 Z"
-              fill="url(#${uid}_steel)" stroke="#94a3b8" stroke-width="1.8"/>
-        ${[30, 36, 42, 48, 54, 60, 66, 72, 78, 84].map((gy) => {
-          const x1 = gy < 42 ? 84 : 44;
-          return `<line x1="${x1}" y1="${gy}" x2="143" y2="${gy}" stroke="#334155" stroke-width="1.15"/>`;
+        <!-- Brushed Satin Hosel + Twin-Ring Ferrule -->
+        <path d="M 27 2 L 38 2 L 45 78 L 32 80 Z" fill="url(#${uid}_chrome)" stroke="#64748b" stroke-width="0.9"/>
+        <rect x="28.5" y="18" width="12" height="10" rx="1.2" fill="#090d16" transform="rotate(-6 34 23)"/>
+        <line x1="29" y1="25" x2="40" y2="24" stroke="#e2e8f0" stroke-width="1.2"/>
+        <line x1="29.5" y1="27.5" x2="40.5" y2="26.5" stroke="#38bdf8" stroke-width="1"/>
+        <ellipse cx="${cx}" cy="${h - 14}" rx="64" ry="5.5" fill="#020617" opacity="0.65"/>
+        <!-- Tour High-Toe Milled Wedge Body -->
+        <path d="M 36 101 L 42 50 C 45 39, 56 37, 74 35 C 118 32, 165 17, 180 21 C 192 24, 196 41, 192 66 L 186 97 C 182 110, 168 114, 140 114 L 54 114 C 40 114, 35 109, 36 101 Z"
+              fill="url(#${uid}_wedge_steel)" stroke="url(#${uid}_chrome_rim)" stroke-width="2.1" filter="url(#${uid}_shadow)"/>
+        <!-- Specular Topline Glint -->
+        <path d="M 58 37 C 102 33, 152 20, 178 22" fill="none" stroke="#ffffff" stroke-width="1.4" opacity="0.55" stroke-linecap="round"/>
+        <!-- Bead-Blasted Milled Hitting Zone -->
+        <path d="M 52 104 L 56 46 C 98 41, 148 28, 176 31 L 173 104 Z" fill="url(#${uid}_beadblast)" opacity="0.88"/>
+        ${[36, 43, 50, 57, 64, 71, 78, 85, 92, 99].map((gy) => {
+          const x1 = gy < 50 ? 102 : 56;
+          return `
+            <line x1="${x1}" y1="${gy - 0.8}" x2="174" y2="${gy - 0.8}" stroke="#f8fafc" stroke-width="0.6" opacity="0.38"/>
+            <line x1="${x1}" y1="${gy}" x2="174" y2="${gy}" stroke="#1e293b" stroke-width="1.3"/>
+          `;
         }).join('')}
-        <line x1="42" y1="88.5" x2="139" y2="88.5" stroke="#e2e8f0" stroke-width="1.5" opacity="0.65"/>
+        <!-- White Tour Alignment Bottom Groove -->
+        <line x1="54" y1="105.5" x2="171" y2="105.5" stroke="#f8fafc" stroke-width="1.7" opacity="0.85" stroke-linecap="round"/>
       `;
     } else {
       headSvg = `
-        <!-- Forged Blade Iron Silhouette with Ferrule, Hosel & Scorelines -->
-        <path d="M 23 6 L 33 6 L 38 68 L 26 70 Z" fill="url(#${uid}_steel)" stroke="#64748b" stroke-width="1"/>
-        <rect x="24" y="21" width="11" height="5" rx="1" fill="#0f172a" stroke="#38bdf8" stroke-width="0.7"/>
-        <path d="M 30 84 L 36 37 C 38 30, 46 27, 62 26 L 136 19 C 149 18, 156 26, 155 42 L 149 78 C 146 89, 134 92, 114 92 L 42 92 C 32 92, 29 89, 30 84 Z"
-              fill="url(#${uid}_steel)" stroke="#94a3b8" stroke-width="1.8"/>
-        ${[34, 41, 48, 55, 62, 69, 76, 83].map((gy) =>
-          `<line x1="46" y1="${gy}" x2="138" y2="${gy}" stroke="#334155" stroke-width="1.2"/>`
-        ).join('')}
-        <line x1="44" y1="87.5" x2="136" y2="87.5" stroke="#e2e8f0" stroke-width="1.4" opacity="0.6"/>
+        <!-- Forged Chrome Hosel + Black Ferrule + Twin Rings -->
+        <path d="M 27 2 L 38 2 L 45 80 L 32 82 Z" fill="url(#${uid}_chrome)" stroke="#64748b" stroke-width="0.9"/>
+        <rect x="28.5" y="19" width="12" height="10" rx="1.2" fill="#090d16" transform="rotate(-6 34 24)"/>
+        <line x1="29" y1="26" x2="40" y2="25" stroke="#e2e8f0" stroke-width="1.2"/>
+        <line x1="29.5" y1="28.5" x2="40.5" y2="27.5" stroke="#38bdf8" stroke-width="1"/>
+        <ellipse cx="${cx}" cy="${h - 14}" rx="64" ry="5.5" fill="#020617" opacity="0.65"/>
+        <!-- Forged Players Iron Silhouette with Satin Chrome Perimeter -->
+        <path d="M 36 101 L 43 44 C 46 35, 56 32, 76 31 L 168 22 C 184 21, 193 31, 191 50 L 184 95 C 180 108, 166 112, 140 112 L 51 112 C 39 112, 35 108, 36 101 Z"
+              fill="url(#${uid}_iron_steel)" stroke="url(#${uid}_chrome_rim)" stroke-width="2.1" filter="url(#${uid}_shadow)"/>
+        <!-- Specular Chrome Topline & Sole Highlights -->
+        <path d="M 54 34 L 168 23.5" fill="none" stroke="#ffffff" stroke-width="1.4" opacity="0.58" stroke-linecap="round"/>
+        <path d="M 50 110 L 164 110" fill="none" stroke="#cbd5e1" stroke-width="1.1" opacity="0.45" stroke-linecap="round"/>
+        <!-- Bead-Blasted Satin Hitting Zone -->
+        <rect x="56" y="38" width="116" height="68" rx="3" fill="url(#${uid}_beadblast)" opacity="0.90"/>
+        ${[42, 49.5, 57, 64.5, 72, 79.5, 87, 94.5].map((gy) => `
+          <line x1="59" y1="${gy - 0.8}" x2="169" y2="${gy - 0.8}" stroke="#f8fafc" stroke-width="0.6" opacity="0.40"/>
+          <line x1="59" y1="${gy}" x2="169" y2="${gy}" stroke="#1e293b" stroke-width="1.35"/>
+        `).join('')}
+        <!-- White Tour Alignment Bottom Groove -->
+        <line x1="57" y1="102" x2="169" y2="102" stroke="#f8fafc" stroke-width="1.65" opacity="0.82" stroke-linecap="round"/>
       `;
     }
 
@@ -295,55 +340,102 @@
     return `
       <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="clubface-svg" aria-label="Inferred clubface strike location">
         <defs>
-          <linearGradient id="${uid}_ti" x1="0" y1="0" x2="1" y2="1">
+          <filter id="${uid}_shadow" x="-12%" y="-12%" width="124%" height="128%">
+            <feDropShadow dx="0" dy="4" stdDeviation="3.5" flood-color="#020617" flood-opacity="0.72"/>
+          </filter>
+          <linearGradient id="${uid}_chrome" x1="0" y1="0" x2="1" y2="0.4">
+            <stop offset="0%" stop-color="#64748b"/>
+            <stop offset="35%" stop-color="#e2e8f0"/>
+            <stop offset="68%" stop-color="#94a3b8"/>
+            <stop offset="100%" stop-color="#475569"/>
+          </linearGradient>
+          <linearGradient id="${uid}_chrome_rim" x1="0" y1="0" x2="0.2" y2="1">
+            <stop offset="0%" stop-color="#f8fafc"/>
+            <stop offset="50%" stop-color="#94a3b8"/>
+            <stop offset="100%" stop-color="#475569"/>
+          </linearGradient>
+          <linearGradient id="${uid}_hosel_dark" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#0f172a"/>
+            <stop offset="45%" stop-color="#334155"/>
+            <stop offset="100%" stop-color="#0f172a"/>
+          </linearGradient>
+          <linearGradient id="${uid}_ti_shell" x1="0" y1="0" x2="0.2" y2="1">
+            <stop offset="0%" stop-color="#475569"/>
+            <stop offset="30%" stop-color="#1e293b"/>
+            <stop offset="72%" stop-color="#0f172a"/>
+            <stop offset="100%" stop-color="#334155"/>
+          </linearGradient>
+          <linearGradient id="${uid}_carbon" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stop-color="#1e293b"/>
-            <stop offset="55%" stop-color="#0f172a"/>
+            <stop offset="50%" stop-color="#090d16"/>
             <stop offset="100%" stop-color="#1e293b"/>
           </linearGradient>
-          <linearGradient id="${uid}_steel" x1="0" y1="0" x2="1" y2="1">
+          <radialGradient id="${uid}_pvd_face" cx="50%" cy="46%" r="55%">
             <stop offset="0%" stop-color="#334155"/>
-            <stop offset="50%" stop-color="#1e293b"/>
+            <stop offset="65%" stop-color="#1a2333"/>
             <stop offset="100%" stop-color="#0f172a"/>
+          </radialGradient>
+          <linearGradient id="${uid}_iron_steel" x1="0" y1="0" x2="0.9" y2="1">
+            <stop offset="0%" stop-color="#e2e8f0"/>
+            <stop offset="38%" stop-color="#94a3b8"/>
+            <stop offset="74%" stop-color="#cbd5e1"/>
+            <stop offset="100%" stop-color="#64748b"/>
+          </linearGradient>
+          <linearGradient id="${uid}_wedge_steel" x1="0" y1="0" x2="0.9" y2="1">
+            <stop offset="0%" stop-color="#d6dae2"/>
+            <stop offset="45%" stop-color="#9ca3af"/>
+            <stop offset="80%" stop-color="#bfc5cf"/>
+            <stop offset="100%" stop-color="#6b7280"/>
+          </linearGradient>
+          <linearGradient id="${uid}_beadblast" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#94a3b8"/>
+            <stop offset="55%" stop-color="#7c8798"/>
+            <stop offset="100%" stop-color="#64748b"/>
           </linearGradient>
           ${noHotspot ? '' : `
           <radialGradient id="${uid}_spot" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="${color}" stop-opacity="0.95"/>
-            <stop offset="55%" stop-color="${color}" stop-opacity="0.45"/>
+            <stop offset="0%" stop-color="${color}" stop-opacity="0.92"/>
+            <stop offset="48%" stop-color="${color}" stop-opacity="0.38"/>
             <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
           </radialGradient>`}
         </defs>
         ${faceGroupOpen}
           ${headSvg}
-          <!-- Sweet spot crosshairs -->
-          <line x1="${cx - 8}" y1="${cy}" x2="${cx + 8}" y2="${cy}" stroke="#64748b" stroke-width="1" stroke-dasharray="2 2"/>
-          <line x1="${cx}" y1="${cy - 8}" x2="${cx}" y2="${cy + 8}" stroke="#64748b" stroke-width="1" stroke-dasharray="2 2"/>
-          <circle cx="${cx}" cy="${cy}" r="11" fill="none" stroke="#475569" stroke-width="0.9" stroke-dasharray="2 2"/>
-          ${noHotspot ? '' : `<!-- Inferred strike hotspot -->
-          <circle cx="${hitX.toFixed(1)}" cy="${hitY.toFixed(1)}" r="19" fill="url(#${uid}_spot)"/>
-          <circle cx="${hitX.toFixed(1)}" cy="${hitY.toFixed(1)}" r="5" fill="${color}" stroke="#f8fafc" stroke-width="1.4"/>`}
+          <!-- Laser-etched sweet spot crosshairs -->
+          <line x1="${cx - 9}" y1="${cy}" x2="${cx + 9}" y2="${cy}" stroke="#cbd5e1" stroke-width="0.9" stroke-dasharray="2 2" opacity="0.55"/>
+          <line x1="${cx}" y1="${cy - 9}" x2="${cx}" y2="${cy + 9}" stroke="#cbd5e1" stroke-width="0.9" stroke-dasharray="2 2" opacity="0.55"/>
+          <circle cx="${cx}" cy="${cy}" r="12" fill="none" stroke="#cbd5e1" stroke-width="0.85" stroke-dasharray="2 2" opacity="0.45"/>
+          ${noHotspot ? '' : `<!-- Realistic urethane dimple impact imprint + severity halo -->
+          <circle cx="${hitX.toFixed(1)}" cy="${hitY.toFixed(1)}" r="22" fill="url(#${uid}_spot)"/>
+          <circle cx="${hitX.toFixed(1)}" cy="${hitY.toFixed(1)}" r="12.5" fill="rgba(248,250,252,0.34)" stroke="${color}" stroke-width="1.6"/>
+          <circle cx="${(hitX - 4.5).toFixed(1)}" cy="${(hitY - 3).toFixed(1)}" r="1.4" fill="rgba(255,255,255,0.65)"/>
+          <circle cx="${(hitX + 4.5).toFixed(1)}" cy="${(hitY - 3).toFixed(1)}" r="1.4" fill="rgba(255,255,255,0.65)"/>
+          <circle cx="${(hitX - 4.5).toFixed(1)}" cy="${(hitY + 3.5).toFixed(1)}" r="1.4" fill="rgba(255,255,255,0.65)"/>
+          <circle cx="${(hitX + 4.5).toFixed(1)}" cy="${(hitY + 3.5).toFixed(1)}" r="1.4" fill="rgba(255,255,255,0.65)"/>
+          <circle cx="${hitX.toFixed(1)}" cy="${hitY.toFixed(1)}" r="4.4" fill="${color}" stroke="#f8fafc" stroke-width="1.4"/>`}
         </g>
-        ${isUnknown ? `<text x="${labelX}" y="${cy + 6}" text-anchor="middle" fill="#94a3b8" font-size="18" font-weight="800">?</text>
-        <text x="${labelX}" y="${h - 20}" text-anchor="middle" fill="#94a3b8" font-size="8">no club read</text>` : ''}
-        ${isFoam ? `<text x="${labelX}" y="${cy + 4}" text-anchor="middle" fill="#a855f7" font-size="9" font-weight="800">QUIET</text>
-        <text x="${labelX}" y="${h - 20}" text-anchor="middle" fill="#94a3b8" font-size="8">foam paused</text>` : ''}
+        ${isUnknown ? `<text x="${labelX}" y="${cy + 6}" text-anchor="middle" fill="#e2e8f0" font-size="18" font-weight="800">?</text>
+        <text x="${labelX}" y="${h - 22}" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-weight="700">no club read</text>` : ''}
+        ${isFoam ? `<text x="${labelX}" y="${cy + 4}" text-anchor="middle" fill="#c084fc" font-size="9.5" font-weight="800">QUIET</text>
+        <text x="${labelX}" y="${h - 22}" text-anchor="middle" fill="#cbd5e1" font-size="8.5">foam paused</text>` : ''}
         <!-- Labels -->
-        <text x="12" y="${h - 5}" fill="#64748b" font-size="8.5" font-weight="700">${isLH ? 'TOE' : 'HEEL'}</text>
-        <text x="${w - 12}" y="${h - 5}" text-anchor="end" fill="#64748b" font-size="8.5" font-weight="700">${isLH ? 'HEEL' : 'TOE'}</text>
+        <text x="12" y="${h - 5}" fill="#94a3b8" font-size="8.5" font-weight="800">${isLH ? 'TOE' : 'HEEL'}</text>
+        <text x="${w - 12}" y="${h - 5}" text-anchor="end" fill="#94a3b8" font-size="8.5" font-weight="800">${isLH ? 'HEEL' : 'TOE'}</text>
       </svg>
     `;
   }
 
   /**
-   * 4. D-Plane Overhead Impact Geometry SVG (Club Path + Est. Face + Ball Start HLA).
+   * 4. Studio-Lit Overhead Impact Geometry SVG (Shaded Clubhead + Path + Est. Face + Ball Start HLA).
    */
   function renderDPlaneDiagram(metrics, dplane) {
-    const w = 156;
-    const h = 112;
+    const w = 180;
+    const h = 128;
     const cx = w / 2;
-    const cy = h / 2 + 12;
+    const cy = h / 2 + 16;
 
-    // Amplify small angles (x2.8) so 2-5 deg differences are immediately legible at a glance
-    const scale = 2.8;
+    // Amplify small angles (x2.6) so 2-5 deg differences are immediately legible at a glance
+    const scale = 2.6;
     const rawPath = metrics && typeof metrics.path === 'number' && Number.isFinite(metrics.path) ? metrics.path : null;
     const rawFace = dplane && typeof dplane.faceToTarget === 'number' && Number.isFinite(dplane.faceToTarget) ? dplane.faceToTarget : null;
     const rawHla = metrics && typeof metrics.hla === 'number' && Number.isFinite(metrics.hla) ? metrics.hla : null;
@@ -357,45 +449,64 @@
       return { x: cx + Math.sin(r) * len, y: cy - Math.cos(r) * len };
     };
 
-    const pFwd = vec(pathDeg, 46);
-    const hlaEnd = vec(hlaDeg, 52);
-
-    // Clubface bar is perpendicular to face normal
-    const fRad = rad(faceDeg);
-    const fx1 = cx - Math.cos(fRad) * 24;
-    const fy1 = cy - Math.sin(fRad) * 24;
-    const fx2 = cx + Math.cos(fRad) * 24;
-    const fy2 = cy + Math.sin(fRad) * 24;
+    const pFwd = vec(pathDeg, 54);
+    const fFwd = vec(faceDeg, 48);
+    const hlaEnd = vec(hlaDeg, 58);
+    const faceRotDeg = faceDeg * scale;
+    const uid = `dp_${Math.random().toString(36).slice(2, 7)}`;
 
     return `
       <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="dplane-svg" aria-label="D-Plane overhead impact geometry">
+        <defs>
+          <linearGradient id="${uid}_head" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#e2e8f0"/>
+            <stop offset="50%" stop-color="#94a3b8"/>
+            <stop offset="100%" stop-color="#475569"/>
+          </linearGradient>
+          <radialGradient id="${uid}_ball" cx="38%" cy="32%" r="65%">
+            <stop offset="0%" stop-color="#ffffff"/>
+            <stop offset="70%" stop-color="#e2e8f0"/>
+            <stop offset="100%" stop-color="#94a3b8"/>
+          </radialGradient>
+        </defs>
+        <!-- Concentric calibration radar rings -->
+        <circle cx="${cx}" cy="${cy - 4}" r="36" fill="none" stroke="#1e293b" stroke-dasharray="3 4"/>
+        <circle cx="${cx}" cy="${cy - 4}" r="56" fill="none" stroke="#1e293b" stroke-dasharray="3 4"/>
         <!-- Target line -->
-        <line x1="${cx}" y1="${h - 8}" x2="${cx}" y2="10" stroke="#334155" stroke-width="1.2" stroke-dasharray="3 3"/>
-        <text x="${cx}" y="9" text-anchor="middle" fill="#64748b" font-size="8" font-weight="700">TARGET</text>
+        <line x1="${cx}" y1="${h - 14}" x2="${cx}" y2="12" stroke="#475569" stroke-width="1.2" stroke-dasharray="3 3"/>
+        <text x="${cx}" y="10" text-anchor="middle" fill="#94a3b8" font-size="8" font-weight="800">TARGET</text>
 
         <!-- Club Path vector (cyan) -->
         ${rawPath !== null ? `
-          <line x1="${(cx - Math.sin(rad(pathDeg)) * 30).toFixed(1)}" y1="${(cy + Math.cos(rad(pathDeg)) * 30).toFixed(1)}"
+          <line x1="${(cx - Math.sin(rad(pathDeg)) * 34).toFixed(1)}" y1="${(cy + Math.cos(rad(pathDeg)) * 34).toFixed(1)}"
                 x2="${pFwd.x.toFixed(1)}" y2="${pFwd.y.toFixed(1)}"
-                stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round"/>
-          <circle cx="${pFwd.x.toFixed(1)}" cy="${pFwd.y.toFixed(1)}" r="2.8" fill="#38bdf8"/>
+                stroke="#38bdf8" stroke-width="2.6" stroke-linecap="round"/>
+          <circle cx="${pFwd.x.toFixed(1)}" cy="${pFwd.y.toFixed(1)}" r="3.2" fill="#38bdf8"/>
         ` : ''}
 
-        <!-- Ball start HLA vector (emerald/white) -->
-        <line x1="${cx}" y1="${cy}" x2="${hlaEnd.x.toFixed(1)}" y2="${hlaEnd.y.toFixed(1)}"
-              stroke="#22c55e" stroke-width="2" stroke-dasharray="4 2" stroke-linecap="round"/>
+        <!-- Face normal aim ray (amber) -->
+        <line x1="${cx}" y1="${cy}" x2="${fFwd.x.toFixed(1)}" y2="${fFwd.y.toFixed(1)}"
+              stroke="#f59e0b" stroke-width="1.7" opacity="0.82" stroke-linecap="round"/>
 
-        <!-- Clubface blade (amber) -->
-        <line x1="${fx1.toFixed(1)}" y1="${fy1.toFixed(1)}" x2="${fx2.toFixed(1)}" y2="${fy2.toFixed(1)}"
-              stroke="#f59e0b" stroke-width="4" stroke-linecap="round"/>
+        <!-- Ball start HLA vector (emerald) -->
+        <line x1="${cx}" y1="${cy - 5}" x2="${hlaEnd.x.toFixed(1)}" y2="${hlaEnd.y.toFixed(1)}"
+              stroke="#10f296" stroke-width="2.1" stroke-dasharray="4 2" stroke-linecap="round"/>
 
-        <!-- Golf ball -->
-        <circle cx="${cx}" cy="${cy - 4}" r="4.5" fill="#f8fafc" stroke="#0b0f17" stroke-width="1.2"/>
+        <!-- 3D-Shaded Overhead Clubhead Profile rotated to Face-to-Target -->
+        <g transform="translate(${cx}, ${cy + 2}) rotate(${faceRotDeg.toFixed(1)})">
+          <path d="M -26 -2 C -24 -5, 22 -5, 26 -1 C 28 3, 21 9, 4 10 C -14 10, -25 6, -26 -2 Z"
+                fill="url(#${uid}_head)" stroke="#f8fafc" stroke-width="1" stroke-opacity="0.7"/>
+          <line x1="-24" y1="-3" x2="24" y2="-3" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"/>
+          <circle cx="-25" cy="1" r="3.4" fill="#334155" stroke="#cbd5e1" stroke-width="1"/>
+        </g>
+
+        <!-- Shaded Golf ball -->
+        <circle cx="${cx}" cy="${cy - 7}" r="5.5" fill="url(#${uid}_ball)" stroke="#0b0f17" stroke-width="1.1"/>
 
         <!-- Legend -->
-        <text x="6" y="${h - 4}" fill="#38bdf8" font-size="8" font-weight="600">Path</text>
-        <text x="${cx}" y="${h - 4}" text-anchor="middle" fill="#f59e0b" font-size="8" font-weight="600">Face</text>
-        <text x="${w - 6}" y="${h - 4}" text-anchor="end" fill="#22c55e" font-size="8" font-weight="600">Start</text>
+        <text x="6" y="${h - 4}" fill="#38bdf8" font-size="8.5" font-weight="700">Path</text>
+        <text x="${cx}" y="${h - 4}" text-anchor="middle" fill="#f59e0b" font-size="8.5" font-weight="700">Face</text>
+        <text x="${w - 6}" y="${h - 4}" text-anchor="end" fill="#10f296" font-size="8.5" font-weight="700">Start</text>
       </svg>
     `;
   }

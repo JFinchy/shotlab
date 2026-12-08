@@ -63,7 +63,25 @@
   let dismissedFaultKey = null;
   let lastHotkeys = [];
   let lastTrajShot = null;
+  let clubfaceStage3d = null;
+  let deliveryStage3d = null;
+  let last3dShotKey = null;
   let toastTimer = null;
+
+  function disposeClub3dStages() {
+    try { clubfaceStage3d?.dispose?.(); } catch (_) {}
+    try { deliveryStage3d?.dispose?.(); } catch (_) {}
+    clubfaceStage3d = null;
+    deliveryStage3d = null;
+    last3dShotKey = null;
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', disposeClub3dStages);
+    window.__shotlabClub3d = {
+      getClubface: () => clubfaceStage3d,
+      getDelivery: () => deliveryStage3d,
+    };
+  }
   let tabRefreshTimer = null;
 
   const reviewFilters = { club: 'ALL', mode: 'real', days: 30, faultsOnly: false };
@@ -1905,6 +1923,7 @@
       $('delivery-name').textContent = '—';
       $('delivery-conf').textContent = '—';
       $('delivery-conf').className = 'tag';
+      disposeClub3dStages();
       $('dplane-wrap').innerHTML = '';
       $('delivery-tagline').textContent = '—';
       $('val-dynloft').textContent = '—';
@@ -2000,14 +2019,30 @@
     $('cal-progress-fill').style.width = `${Math.min(100, calSt.recentExactPct || 0)}%`;
     bindHover($('club-why-trigger'), () => `<strong>${esc(det.predictedLabel)}</strong><p style="margin:4px 0 0;">${esc(det.summary || '')}</p>`);
 
-    // Box 3: Delivery & Release
+    // Box 3: Delivery & Release (Real-Time 3D PBR Clubhead + D-Plane Studio with SVG fallback)
     const del = shot.delivery;
     const delConf = del.confidence;
+    const shot3dKey = `${shot.id || ''}|${shot.activeClub || ''}|${handedness}|${shot.strike?.location || ''}|${shot.strike?.coords?.x ?? ''}|${shot.strike?.coords?.y ?? ''}`;
+    const animate3d = shot3dKey !== last3dShotKey;
+    last3dShotKey = shot3dKey;
+    const can3d = Boolean(window.ShotLabClubhead3D && window.ShotLabClubhead3D.isWebGLAvailable());
+
     $('box-delivery').className = `card sev-${del.severity}`;
     $('delivery-name').textContent = del.name;
     $('delivery-conf').textContent = (typeof delConf === 'number' && Number.isFinite(delConf) && delConf > 0) ? `${Math.round(delConf * 100)}%` : '—';
     $('delivery-conf').className = `tag tag-${del.severity}`;
-    $('dplane-wrap').innerHTML = window.ShotLabSVG.renderDPlaneDiagram(shot.metrics, shot.dplane);
+    if (can3d) {
+      if (!deliveryStage3d) {
+        deliveryStage3d = window.ShotLabClubhead3D.createDeliveryStage($('dplane-wrap'));
+      }
+      if (deliveryStage3d) {
+        deliveryStage3d.update(shot.metrics, shot.dplane, shot.clubSpec, handedness, { animate: animate3d });
+      } else {
+        $('dplane-wrap').innerHTML = window.ShotLabSVG.renderDPlaneDiagram(shot.metrics, shot.dplane);
+      }
+    } else {
+      $('dplane-wrap').innerHTML = window.ShotLabSVG.renderDPlaneDiagram(shot.metrics, shot.dplane);
+    }
     $('delivery-tagline').textContent = del.tagline;
     $('val-dynloft').textContent = del.estDynamicLoft !== null && del.estDynamicLoft !== undefined ? `${del.estDynamicLoft.toFixed(1)}°` : '—';
     $('val-shaftlean').textContent = del.estShaftLean !== null && del.estShaftLean !== undefined ? `${del.estShaftLean >= 0 ? '+' : ''}${del.estShaftLean.toFixed(1)}°` : '—';
@@ -2015,7 +2050,7 @@
     $('delivery-cues').innerHTML = `<strong>Focus Cues:</strong> ${(del.cues || []).map((c) => esc(c)).join(' · ')}`;
     bindHover($('delivery-why-trigger'), () => `<strong>${esc(del.name)}</strong><ul style="margin:6px 0 0 14px;padding:0;">${(del.evidence || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul>`);
 
-    // Box 4: Photorealistic Clubface Strike
+    // Box 4: Photorealistic 3D Clubface Strike & Ball Contact Studio (with SVG fallback)
     const st = shot.strike;
     const stConf = st.confidence;
     const pot = shot.potential;
@@ -2023,7 +2058,18 @@
     $('strike-label').textContent = st.label;
     $('strike-conf').textContent = (typeof stConf === 'number' && Number.isFinite(stConf) && stConf > 0) ? `${Math.round(stConf * 100)}%` : '—';
     $('strike-conf').className = `tag tag-${st.severity}`;
-    $('clubface-wrap').innerHTML = window.ShotLabSVG.renderClubfaceMap(st, shot.clubSpec, handedness);
+    if (can3d) {
+      if (!clubfaceStage3d) {
+        clubfaceStage3d = window.ShotLabClubhead3D.createClubfaceStage($('clubface-wrap'));
+      }
+      if (clubfaceStage3d) {
+        clubfaceStage3d.update(st, shot.clubSpec, handedness, { animate: animate3d });
+      } else {
+        $('clubface-wrap').innerHTML = window.ShotLabSVG.renderClubfaceMap(st, shot.clubSpec, handedness);
+      }
+    } else {
+      $('clubface-wrap').innerHTML = window.ShotLabSVG.renderClubfaceMap(st, shot.clubSpec, handedness);
+    }
     $('pot-actual').textContent = `${Math.round(pot.actualCarryYds)} yds`;
     $('pot-center').textContent = pot.centerStrikeCarryYds ? `${Math.round(pot.centerStrikeCarryYds)} yds` : 'Need Club Speed';
     $('pot-max').textContent = `${Math.round(pot.maxCarryAtSpeedYds)} yds`;

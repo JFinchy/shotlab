@@ -354,11 +354,138 @@ input[type="range"] { accent-color: var(--cyan); cursor: pointer; }
 .cal-progress-fill { height: 100%; background: linear-gradient(90deg, var(--cyan), var(--green)); }
 .cal-goal-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--yellow); }
 
-.delivery-body, .strike-body { display: flex; gap: 10px; align-items: center; }
+.delivery-body, .strike-body { display: flex; flex-direction: column; gap: 8px; }
+.delivery-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; font-size: 11px; }
+.pot-tile { padding: 5px 8px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.pot-tile-hi { border-color: var(--cyan-bd); }
 .clubface-wrap, .dplane-wrap {
-  background: #070b14; border: 1px solid var(--border); border-radius: 9px; padding: 4px; flex-shrink: 0;
+  position: relative; width: 100%; height: 176px; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 44%, #152238 0%, #09101d 58%, #050810 100%);
+  border: 1px solid var(--border-hi); border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 -16px 28px rgba(2, 6, 16, 0.72);
 }
-.loft-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 6px; }
+.clubface-wrap svg, .dplane-wrap svg { max-width: 100%; max-height: 100%; }
+.club3d-host { padding: 0; user-select: none; }
+.club3d-canvas-wrap { position: absolute; inset: 0; width: 100%; height: 100%; }
+.club3d-canvas-wrap.hidden, .club3d-photo-stage.hidden { display: none; }
+.club3d-canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.club3d-canvas:active { cursor: grabbing; }
+
+/* REAL-CLUB PHOTOREALISTIC STUDIO STAGE */
+.club3d-photo-stage {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  padding: 2px 6px 14px; overflow: hidden; cursor: default;
+  background: radial-gradient(ellipse at 50% 42%, #14223a 0%, #09101d 60%, #050810 100%);
+  transition: opacity 0.22s ease, filter 0.22s ease;
+}
+.club3d-photo-stage::after {
+  content: ''; position: absolute; left: 10%; right: 10%; bottom: 16px; height: 20px;
+  background: radial-gradient(ellipse at 50% 50%, rgba(2, 6, 16, 0.78) 0%, rgba(2, 6, 16, 0) 74%);
+  pointer-events: none; z-index: 0;
+}
+.club3d-photo-stage.is-dimmed .club3d-photo-img { opacity: 0.48; filter: saturate(0.65) drop-shadow(0 10px 16px rgba(2, 6, 16, 0.85)); }
+.club3d-photo-tilt {
+  position: relative; z-index: 1; height: 100%; max-width: 100%; aspect-ratio: 760 / 424;
+  transform-style: preserve-3d; will-change: transform;
+}
+.club3d-photo-mirror {
+  position: relative; width: 100%; height: 100%;
+}
+.club3d-photo-mirror.is-lh { transform: scaleX(-1); }
+.club3d-photo-img {
+  display: block; width: 100%; height: 100%; object-fit: contain;
+  filter: drop-shadow(0 10px 18px rgba(2, 6, 16, 0.88)) contrast(1.04) saturate(1.04);
+  pointer-events: none; user-select: none;
+}
+.club3d-photo-overlay-wrap {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+}
+.club3d-photo-overlay { display: block; width: 100%; height: 100%; overflow: visible; }
+.club3d-photo-sheen {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  transition: opacity 0.25s ease; mix-blend-mode: screen; border-radius: 10px;
+}
+.club3d-photo-overlay.is-animating .club3d-impact-mark {
+  animation: club3dImprintAppear 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.club3d-photo-overlay.is-animating .club3d-impact-wave {
+  transform-box: fill-box; transform-origin: center;
+  animation: club3dImpactPulse 0.68s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.club3d-photo-overlay.is-animating .club3d-ghost-ball {
+  animation: club3dBallStrike 0.56s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes club3dImprintAppear {
+  0% { opacity: 0; }
+  35% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes club3dImpactPulse {
+  0% { opacity: 0; transform: scale(0.75); }
+  25% { opacity: 0.92; transform: scale(0.95); }
+  100% { opacity: 0; transform: scale(2.15); }
+}
+@keyframes club3dBallStrike {
+  0% { opacity: 0.95; transform: scale(1.65); }
+  36% { opacity: 0.98; transform: scale(0.92, 1.04); }
+  58% { opacity: 0.85; transform: scale(1.02, 0.98); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.club3d-badge-tl {
+  position: absolute; bottom: 5px; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none;
+  font: 800 8.5px/1 var(--mono); letter-spacing: 0.09em; color: #cbd5e1; white-space: nowrap;
+  background: rgba(6, 11, 20, 0.74); border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 5px; padding: 3px 7px;
+}
+.club3d-heel-label, .club3d-toe-label {
+  position: absolute; bottom: 6px; z-index: 2; pointer-events: none;
+  font: 800 8.5px/1 var(--mono); letter-spacing: 0.08em; color: #64748b;
+}
+.club3d-heel-label { left: 9px; }
+.club3d-toe-label { right: 9px; }
+.club3d-controls {
+  position: absolute; top: 6px; right: 7px; z-index: 3;
+  display: inline-flex; align-items: center; gap: 3px;
+}
+.club3d-pill {
+  padding: 2px 6px; border-radius: 5px; cursor: pointer;
+  font: 700 9px/1.2 var(--mono); color: #94a3b8;
+  background: rgba(6, 11, 20, 0.76); border: 1px solid rgba(148, 163, 184, 0.22);
+  transition: border-color 0.14s, color 0.14s, background 0.14s;
+}
+.club3d-pill:hover { color: #f8fafc; border-color: rgba(56, 189, 248, 0.55); }
+.club3d-pill.active {
+  color: #e0f2fe; background: rgba(14, 165, 233, 0.24); border-color: rgba(56, 189, 248, 0.65);
+}
+.club3d-status-overlay {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
+  pointer-events: none; white-space: nowrap;
+  font: 800 9.5px/1.2 var(--mono); letter-spacing: 0.08em; color: #e2e8f0;
+  background: rgba(6, 11, 20, 0.86); border: 1px solid rgba(148, 163, 184, 0.36);
+  border-radius: 7px; padding: 6px 10px;
+}
+.club3d-status-overlay.quiet { color: #d8b4fe; border-color: rgba(168, 85, 247, 0.48); }
+.delivery3d-target {
+  position: absolute; top: 6px; left: 50%; transform: translateX(-50%); z-index: 2;
+  pointer-events: none; font: 800 8.5px/1 var(--mono); letter-spacing: 0.1em; color: #94a3b8;
+  background: rgba(5, 9, 17, 0.68); border-radius: 4px; padding: 2px 6px;
+}
+.delivery3d-legend {
+  position: absolute; left: 7px; right: 7px; bottom: 6px; z-index: 2; pointer-events: none;
+  display: flex; justify-content: space-between; align-items: center; gap: 4px;
+}
+.d3d-chip {
+  font: 700 9px/1 var(--mono); padding: 3px 6px; border-radius: 5px;
+  background: rgba(5, 9, 17, 0.78); border: 1px solid rgba(148, 163, 184, 0.18);
+}
+.d3d-chip strong { color: #f8fafc; margin-left: 2px; }
+.d3d-path { color: #38bdf8; border-color: rgba(56, 189, 248, 0.28); }
+.d3d-face { color: #f59e0b; border-color: rgba(245, 158, 11, 0.28); }
+.d3d-start { color: #10f296; border-color: rgba(16, 242, 150, 0.28); }
+.loft-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 2px; }
 .loft-pill { background: #070b14; border: 1px solid var(--border); border-radius: 7px; padding: 4px 6px; text-align: center; }
 .lp-lbl { display: block; font-size: 9px; font-weight: 800; color: var(--text-muted); }
 .lp-val { font-family: var(--mono); font-size: 12px; font-weight: 800; color: #fff; }

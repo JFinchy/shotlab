@@ -361,7 +361,7 @@
           </div>
           <div class="delivery-body">
             <div id="dplane-wrap" class="dplane-wrap"></div>
-            <div style="flex:1;min-width:0;">
+            <div class="delivery-meta">
               <p id="delivery-tagline" class="muted" style="margin:0;font-size:11px;">—</p>
               <div class="loft-pills">
                 <div class="loft-pill"><span class="lp-lbl">Dyn Loft</span><span id="val-dynloft" class="lp-val">—</span></div>
@@ -373,7 +373,7 @@
           <div id="delivery-cues" class="sub-well" style="font-size:11px;"></div>
         </article>
 
-        <!-- BOX 4: PHOTOREALISTIC FACE STRIKE & POTENTIAL -->
+        <!-- BOX 4: PHOTOREALISTIC 3D FACE STRIKE & POTENTIAL -->
         <article class="card" id="box-strike">
           <div class="card-head">
             <div class="card-title-wrap">
@@ -387,11 +387,11 @@
           </div>
           <div class="strike-body">
             <div id="clubface-wrap" class="clubface-wrap"></div>
-            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;font-size:11px;">
-              <div class="sub-well" style="padding:5px 8px;display:flex;justify-content:space-between;"><span class="dim">Actual Carry</span><strong id="pot-actual" class="mono">—</strong></div>
-              <div class="sub-well" style="padding:5px 8px;display:flex;justify-content:space-between;border-color:var(--cyan-bd);"><span class="dim">Center Strike</span><strong id="pot-center" class="mono">—</strong></div>
-              <div class="sub-well" style="padding:5px 8px;display:flex;justify-content:space-between;"><span class="dim">Max @ Speed</span><strong id="pot-max" class="mono">—</strong></div>
-              <div class="sub-well" style="padding:5px 8px;display:flex;justify-content:space-between;"><span class="dim">+5 mph Ceiling</span><strong id="pot-speed" class="mono" style="color:var(--cyan);">—</strong></div>
+            <div class="pot-grid">
+              <div class="sub-well pot-tile"><span class="dim">Actual Carry</span><strong id="pot-actual" class="mono">—</strong></div>
+              <div class="sub-well pot-tile pot-tile-hi"><span class="dim">Center Strike</span><strong id="pot-center" class="mono">—</strong></div>
+              <div class="sub-well pot-tile"><span class="dim">Max @ Speed</span><strong id="pot-max" class="mono">—</strong></div>
+              <div class="sub-well pot-tile"><span class="dim">+5 mph Ceiling</span><strong id="pot-speed" class="mono" style="color:var(--cyan);">—</strong></div>
             </div>
           </div>
           <div id="pot-reasons" class="sub-well" style="font-size:11px;"></div>
@@ -1438,6 +1438,7 @@
   <script src="shortGame.js"></script>
   <script src="../engine/physics.js"></script>
   <script src="vendor/three.bundle.min.js"></script>
+  <script src="clubhead3d.js"></script>
   <script src="links3d.js"></script>
   <script src="courses/windsorGolfClub.js"></script>
   <script src="courses/woodcreekGolfClub.js"></script>
