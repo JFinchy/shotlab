@@ -960,10 +960,10 @@ test('Next-level 3D realism & interactive UI: native understory, creek ravine, h
     assert.equal(mmEl.onclick({ clientX: 68, clientY: 210 }), null, 'Bottom footer strip click must be ignored');
     assert.equal(ctrl.getMinimapAimTarget(), null, 'Ignored chrome strip clicks must not set minimapAimTarget');
 
-    // Click right of centerline mid-fairway -> sets positive aimDeg (+R), clamps [-20, 20], renders "Aim <N>y" pill
+    // Click right of centerline mid-fairway -> sets positive aimDeg (+R), clamps [-35, 35], renders "Aim <N>y" pill
     const clickRes = mmEl.onclick({ clientX: 98, clientY: 112 });
     assert.ok(clickRes && clickRes.carryYds > 50, `Expected valid carryYds on minimap click, got ${JSON.stringify(clickRes)}`);
-    assert.ok(clickRes.aimDeg > 0 && clickRes.aimDeg <= 20, `Expected positive right aimDeg in (0, 20], got ${clickRes.aimDeg}`);
+    assert.ok(clickRes.aimDeg > 0 && clickRes.aimDeg <= 35, `Expected positive right aimDeg in (0, 35], got ${clickRes.aimDeg}`);
     assert.equal(ctrlStore.state.aimOffsetDeg, clickRes.aimDeg, 'Minimap click must update golfGameStore aimOffsetDeg');
     assert.ok(mmMock.calls.fillText.some((t) => t === `Aim ${clickRes.carryYds}y`), `Minimap must draw "Aim ${clickRes.carryYds}y" reticle label`);
 

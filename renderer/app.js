@@ -65,12 +65,22 @@
   let lastTrajShot = null;
   let clubfaceStage3d = null;
   let deliveryStage3d = null;
+  let rangeStage3d = null;
+  let rangeViewIs2D = false;
+  let lastRangeShotKey = null;
   let last3dShotKey = null;
   let toastTimer = null;
+
+  function disposeRange3dStage() {
+    try { rangeStage3d?.dispose?.(); } catch (_) {}
+    rangeStage3d = null;
+    lastRangeShotKey = null;
+  }
 
   function disposeClub3dStages() {
     try { clubfaceStage3d?.dispose?.(); } catch (_) {}
     try { deliveryStage3d?.dispose?.(); } catch (_) {}
+    disposeRange3dStage();
     clubfaceStage3d = null;
     deliveryStage3d = null;
     last3dShotKey = null;
@@ -80,6 +90,7 @@
     window.__shotlabClub3d = {
       getClubface: () => clubfaceStage3d,
       getDelivery: () => deliveryStage3d,
+      getRange: () => rangeStage3d,
     };
   }
   let tabRefreshTimer = null;
@@ -1378,6 +1389,7 @@
     const wrap = $('side-traj-wrap');
     if (!wrap) return;
     if (!shot || !shot.flight) {
+      disposeRange3dStage();
       wrap.innerHTML = window.ShotLabSVG.renderSideTrajectory(null, null);
       return;
     }
@@ -1387,15 +1399,67 @@
     const goalFlight = (showGoal && !isAlmost) ? computeGoalFlightPoints(shot, studio.intendedShape || 'stock') : null;
     const refs = Array.isArray(shot.references) ? shot.references : [];
     const shown = Array.isArray(state?.settings?.refLines) ? state.settings.refLines : ['tour'];
-    const svg = window.ShotLabSVG.renderSideTrajectory(
-      shot.flight, shot.potential, shot.shotShape?.severity, refs, shown, { goalFlight }
-    );
-    const chips = refs.map((r) => {
+    const canRange3d = Boolean(rangeStage3d) || Boolean(window.ShotLabRange3D && window.ShotLabRange3D.isWebGLAvailable());
+    const chipsHtml = refs.map((r) => {
       const on = shown.includes(r.id);
       return `<button type="button" class="ref-chip${on ? ' on' : ''}" data-ref="${esc(r.id)}" style="--ref:${esc(r.color)}"><span class="ref-swatch"></span>${esc(r.label)}${on ? ` <span class="ref-num">${r.carryYds}y</span>` : ''}</button>`;
     }).join('');
-    wrap.innerHTML = svg + (chips ? `<div class="ref-chips">${chips}</div>` : '');
-    wrap.querySelectorAll('.ref-chip').forEach((btn) => {
+    const viewToggleChip = (canRange3d && rangeViewIs2D)
+      ? '<button type="button" class="ref-chip on" id="btn-range-3d-on" style="--ref:#22d3ee;">3D Range</button>'
+      : '';
+    const chips = (chipsHtml || viewToggleChip) ? `<div class="ref-chips">${chipsHtml}${viewToggleChip}</div>` : '';
+
+    if (!rangeViewIs2D && canRange3d) {
+      let host = $('range3d-host');
+      if (!host || !rangeStage3d) {
+        disposeRange3dStage();
+        wrap.innerHTML = `<div id="range3d-host" class="range3d-host"></div><div id="range3d-chips-slot"></div>`;
+        host = $('range3d-host');
+        rangeStage3d = window.ShotLabRange3D.createRangeStage(host, {
+          onToggle2D: () => {
+            rangeViewIs2D = true;
+            renderTrajectoryWithRefs();
+          },
+        });
+      }
+      const chipsSlot = $('range3d-chips-slot');
+      if (chipsSlot) chipsSlot.innerHTML = chips;
+      if (rangeStage3d) {
+        const refObjs = [...refs];
+        if (goalFlight && goalFlight.points) {
+          refObjs.push({ id: '__goal__', label: 'Goal', color: '#34d399', carryYds: goalFlight.carryYds, points: goalFlight.points });
+        }
+        const shownWithGoal = goalFlight ? [...shown, '__goal__'] : shown;
+        const rKey = `${shot.id || ''}|${shot.activeClub || ''}|${shot.flight?.carryYds || ''}`;
+        const animateRange = rKey !== lastRangeShotKey;
+        lastRangeShotKey = rKey;
+        rangeStage3d.update(shot, {
+          animate: animateRange && activeMode === 'practice',
+          historyShots: state?.shots || [],
+          references: refObjs,
+          shownRefIds: shownWithGoal,
+        });
+      } else {
+        wrap.innerHTML = window.ShotLabSVG.renderSideTrajectory(
+          shot.flight, shot.potential, shot.shotShape?.severity, refs, shown, { goalFlight }
+        ) + chips;
+      }
+    } else {
+      disposeRange3dStage();
+      const svg = window.ShotLabSVG.renderSideTrajectory(
+        shot.flight, shot.potential, shot.shotShape?.severity, refs, shown, { goalFlight }
+      );
+      wrap.innerHTML = svg + chips;
+      const onBtn = $('btn-range-3d-on');
+      if (onBtn) {
+        onBtn.onclick = () => {
+          rangeViewIs2D = false;
+          renderTrajectoryWithRefs();
+        };
+      }
+    }
+
+    wrap.querySelectorAll('.ref-chip[data-ref]').forEach((btn) => {
       btn.onclick = () => {
         const id = btn.dataset.ref;
         const cur = new Set(Array.isArray(state?.settings?.refLines) ? state.settings.refLines : ['tour']);
@@ -3899,6 +3963,9 @@
     const fc = snap.settings?.studio?.flowConfig || {};
     if (activeLabMode === 'flow' && fc.batchEnabled) {
       return;
+    }
+    if (snap.settings?.audioChimes && audio.playClubImpact) {
+      audio.playClubImpact(newest.activeClub, newest.metrics?.ballSpeed, newest.strike?.location);
     }
     if (snap.settings?.audioChimes && audio.playGradeChime) audio.playGradeChime(newest.scorecard?.overallGrade);
     if (snap.settings?.audioCaddie && audio.speakShot) audio.speakShot(newest, { practiceMode: newest.practiceMode || snap.settings.practiceMode, handedness: snap.settings.handedness });

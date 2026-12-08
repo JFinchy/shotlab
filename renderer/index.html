@@ -933,17 +933,39 @@
               <button type="button" class="active" data-gl-cam="tee">Tee</button>
               <button type="button" data-gl-cam="chase">Chase</button>
               <button type="button" data-gl-cam="pin">Pin</button>
+              <button type="button" data-gl-cam="broadcast" title="TV Broadcast Director with slow-mo">TV</button>
             </div>
             <button type="button" class="btn btn-xs" id="gl-cam-reset" title="Reset camera [R]">Reset [R]</button>
             <button type="button" class="btn btn-xs btn-cyan" id="gl-map-toggle" title="Toggle overhead hole minimap [M]">Map [M]</button>
             <button type="button" class="btn btn-xs" id="gl-grid-toggle" title="Toggle green slope grid [G]">Grid [G]</button>
             <button type="button" class="btn btn-xs" id="gl-flyover-btn" title="3D aerial hole flyover [F]">Flyover [F]</button>
+            <select id="gl-atmo-select" aria-label="Atmosphere lighting">
+              <option value="daylight">☀ Daylight</option>
+              <option value="golden">🌅 Golden Hour</option>
+              <option value="morning">🌫 Morning Dew</option>
+              <option value="night">🏟 Night Stadium</option>
+            </select>
+            <select id="gl-ghost-select" aria-label="Ghost rival">
+              <option value="off">Ghost: Off</option>
+              <option value="scratch">👻 Scratch Ghost</option>
+              <option value="tour">🏆 Tour Ghost</option>
+            </select>
+            <select id="gl-cond-select" aria-label="Wind conditions">
+              <option value="course">💨 Course Wind</option>
+              <option value="calm">🍃 Calm (0 mph)</option>
+              <option value="breezy">🌬 Breezy (12 mph)</option>
+              <option value="gale">⛈ Gale (20 mph)</option>
+            </select>
+            <button type="button" class="btn btn-xs" id="gl-sunday-pins-btn" title="Toggle championship Sunday tuck pin placements">⛳ Sunday Pins</button>
             <select id="gl-course-select" aria-label="Game Lab course">
               <optgroup label="Showcase">
                 <option value="shotlab_links">ShotLab Links (9H)</option>
               </optgroup>
               <optgroup label="Shot Shapes Challenge">
                 <option value="shot_shapes_9">🎯 Shot Shapes Course (9H)</option>
+              </optgroup>
+              <optgroup label="Arcade Stadium">
+                <option value="shotlab_stadium">🏟 ShotLab Neon Stadium (3 Games)</option>
               </optgroup>
               <optgroup label="Windsor, CA">
                 <option value="windsor_front9">Windsor GC — Front 9</option>
@@ -976,6 +998,8 @@
               <option value="solo">Solo 9H</option>
               <option value="ctp">Closest-to-Pin (10)</option>
               <option value="scramble">Family Scramble</option>
+              <option value="match">Match Play vs Ghost</option>
+              <option value="skins">Skins vs Ghost</option>
             </select>
             <select id="gl-tee-select" aria-label="Handicap tee preset">
               <option value="back">Back (100%)</option>
@@ -1439,6 +1463,8 @@
   <script src="../engine/physics.js"></script>
   <script src="vendor/three.bundle.min.js"></script>
   <script src="clubhead3d.js"></script>
+  <script src="range3d.js"></script>
+  <script src="links3dEffects.js"></script>
   <script src="links3d.js"></script>
   <script src="courses/windsorGolfClub.js"></script>
   <script src="courses/woodcreekGolfClub.js"></script>
@@ -1446,6 +1472,7 @@
   <script src="courses/timberCreekGolfCourse.js"></script>
   <script src="courses/darkHorseGolfClub.js"></script>
   <script src="courses/shotShapesCourse.js"></script>
+  <script src="courses/stadiumArena.js"></script>
   <script src="golfGame.js"></script>
   <script src="gameLabController.js"></script>
   <script src="app.js"></script>

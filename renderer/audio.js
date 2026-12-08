@@ -704,6 +704,146 @@
     return clean;
   }
 
+  // ==================== PROCEDURAL GOLF FOLEY ENGINE ====================
+
+  function scheduleNoiseBurst(ctx, centerFreq, durSec, peakGain = 0.25, {
+    startOffsetSec = 0,
+    Q = 1.6,
+    endFreq = null,
+    filterType = 'bandpass',
+  } = {}) {
+    if (!ctx || typeof ctx.createBuffer !== 'function') return;
+    try {
+      const now = ctx.currentTime + Math.max(0, startOffsetSec);
+      const sr = Number(ctx.sampleRate) || 44100;
+      const len = Math.max(64, Math.floor(sr * durSec));
+      const buf = ctx.createBuffer(1, len, sr);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i += 1) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = filterType;
+      filter.frequency.setValueAtTime(centerFreq, now);
+      if (endFreq && endFreq !== centerFreq && typeof filter.frequency.exponentialRampToValueAtTime === 'function') {
+        filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + durSec);
+      }
+      filter.Q.setValueAtTime(Q, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peakGain, now + Math.min(0.012, durSec * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+    } catch {
+      // ignore foley failures cleanly
+    }
+  }
+
+  function playClubImpact(clubCode = '7I', ballSpeedMph = 120, strikeLocation = 'center') {
+    const ctx = getAudioContext();
+    if (!ctx) return false;
+    if (ctx.state === 'suspended') {
+      try { ctx.resume?.().catch?.(() => {}); } catch {}
+      return false;
+    }
+    const code = String(clubCode || '7I').toUpperCase();
+    const speedScale = Math.max(0.45, Math.min(1.25, (Number(ballSpeedMph) || 110) / 135));
+    const loc = String(strikeLocation || 'center').toLowerCase();
+    const isOffCenter = loc.includes('toe') || loc.includes('heel') || loc.includes('thin');
+    const isFat = loc.includes('fat') || loc.includes('heavy');
+    const pureBonus = (!isOffCenter && !isFat) ? 1.0 : 0.62;
+
+    if (code === 'PT' || code === 'PUTTER') {
+      scheduleTone(ctx, 210, 0, 0.055, { type: 'sine', peakGain: 0.14, attackSec: 0.002, endFreq: 145 });
+      return true;
+    }
+
+    if (code === 'DR' || code.endsWith('W')) {
+      // Titanium wood crack + resonant shell harmonic
+      scheduleTone(ctx, 118, 0, 0.095, { type: 'sine', peakGain: 0.28 * speedScale, attackSec: 0.001, endFreq: 56 });
+      scheduleTone(ctx, isOffCenter ? 1950 : 2750, 0, 0.085, { type: 'triangle', peakGain: 0.14 * pureBonus * speedScale, attackSec: 0.001, endFreq: 2100 });
+      scheduleNoiseBurst(ctx, isFat ? 950 : 3200, 0.055, 0.30 * speedScale, { Q: 1.4 });
+      return true;
+    }
+
+    if (code === 'PW' || code === 'GW' || code === 'AW' || code === 'SW' || code === 'LW') {
+      // Crisp forged wedge groove pinch + light turf brush
+      scheduleTone(ctx, 168, 0, 0.065, { type: 'sine', peakGain: 0.22 * speedScale, attackSec: 0.001, endFreq: 86 });
+      scheduleNoiseBurst(ctx, isFat ? 760 : 2550, isFat ? 0.11 : 0.075, 0.24 * speedScale, { Q: 1.8 });
+      return true;
+    }
+
+    // Hybrids & Irons: compressed low-mid thud + pure click + turf divot whisper
+    scheduleTone(ctx, 148, 0, 0.075, { type: 'sine', peakGain: 0.26 * speedScale, attackSec: 0.001, endFreq: 74 });
+    scheduleTone(ctx, isOffCenter ? 1420 : 2150, 0, 0.045, { type: 'triangle', peakGain: 0.11 * pureBonus * speedScale, attackSec: 0.001 });
+    scheduleNoiseBurst(ctx, isFat ? 720 : 1450, isFat ? 0.12 : 0.07, 0.26 * speedScale, { Q: 1.5 });
+    return true;
+  }
+
+  function playLandingFoley(kind = 'fairway') {
+    const ctx = getAudioContext();
+    if (!ctx) return false;
+    if (ctx.state === 'suspended') {
+      try { ctx.resume?.().catch?.(() => {}); } catch {}
+      return false;
+    }
+    const k = String(kind || 'fairway').toLowerCase();
+
+    if (k === 'water') {
+      scheduleTone(ctx, 460, 0, 0.11, { type: 'sine', peakGain: 0.20, attackSec: 0.002, endFreq: 185 });
+      scheduleTone(ctx, 1280, 0.07, 0.14, { type: 'sine', peakGain: 0.11, attackSec: 0.004, endFreq: 1760 });
+      scheduleNoiseBurst(ctx, 1850, 0.28, 0.22, { startOffsetSec: 0.02, Q: 1.2, endFreq: 680 });
+      return true;
+    }
+    if (k === 'bunker') {
+      scheduleTone(ctx, 76, 0, 0.08, { type: 'sine', peakGain: 0.15, attackSec: 0.002, endFreq: 48 });
+      scheduleNoiseBurst(ctx, 1750, 0.22, 0.22, { Q: 1.0, endFreq: 820 });
+      return true;
+    }
+    if (k === 'tree_trunk') {
+      scheduleTone(ctx, 355, 0, 0.075, { type: 'triangle', peakGain: 0.26, attackSec: 0.001, endFreq: 215 });
+      scheduleTone(ctx, 640, 0.005, 0.055, { type: 'sine', peakGain: 0.14, attackSec: 0.001, endFreq: 430 });
+      return true;
+    }
+    if (k === 'tree_canopy') {
+      scheduleNoiseBurst(ctx, 1500, 0.26, 0.20, { Q: 0.9, endFreq: 740 });
+      return true;
+    }
+    if (k === 'glass_shatter') {
+      scheduleNoiseBurst(ctx, 4800, 0.26, 0.28, { Q: 0.85, endFreq: 2100 });
+      [2350, 3420, 4680, 5620].forEach((f, idx) => {
+        scheduleTone(ctx, f, idx * 0.032, 0.16, { type: 'triangle', peakGain: 0.11, attackSec: 0.001, endFreq: f * 0.86 });
+      });
+      return true;
+    }
+    if (k === 'holed') {
+      scheduleTone(ctx, 790, 0, 0.075, { type: 'triangle', peakGain: 0.16, attackSec: 0.002, endFreq: 690 });
+      scheduleTone(ctx, 1140, 0.065, 0.11, { type: 'sine', peakGain: 0.13, attackSec: 0.002, endFreq: 980 });
+      return true;
+    }
+    if (k === 'celebration') {
+      scheduleNoiseBurst(ctx, 1250, 0.85, 0.12, { Q: 0.7, endFreq: 1850 });
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+        scheduleTone(ctx, f, idx * 0.07, 0.34, { type: 'triangle', peakGain: 0.095 });
+      });
+      return true;
+    }
+
+    // Standard turf bounce (fairway / green / rough)
+    const isRough = k === 'rough';
+    scheduleTone(ctx, isRough ? 82 : 104, 0, 0.065, { type: 'sine', peakGain: 0.14, attackSec: 0.002, endFreq: 56 });
+    scheduleNoiseBurst(ctx, isRough ? 920 : 1280, isRough ? 0.11 : 0.06, 0.11, { Q: 1.4 });
+    return true;
+  }
+
   const api = {
     TEMPO_PRESETS,
     TEMPO_SOUNDS,
@@ -717,6 +857,8 @@
     setTempoOptions,
     getTempoOptions,
     playGradeChime,
+    playClubImpact,
+    playLandingFoley,
     buildShotSpeechText,
     speakShot,
     stopSpeech,

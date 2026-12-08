@@ -1104,13 +1104,14 @@ test('links3d Chase camera framing, polar crane orbital turn, double-render guar
     });
     ctrl.init();
     ctrl.render(ctrlSnap);
+    const baselineRafs = rafCallbacks.size;
     ctrlDom.get('mg-btn-sim').onclick();
     stepAllRaf(80);
-    assert.ok(rafCallbacks.size > 0, '3D Test Shot should schedule flight RAF');
+    assert.ok(rafCallbacks.size > baselineRafs, '3D Test Shot should schedule flight RAF');
     ctrl.render(ctrlSnap, false);
-    assert.ok(rafCallbacks.size > 0, 'Background render in 3D mode must not abort active flight');
+    assert.ok(rafCallbacks.size > baselineRafs, 'Background render in 3D mode must not abort active flight');
     ctrlDom.get('mg-btn-reset').onclick();
-    assert.equal(rafCallbacks.size, 0, 'Reset Round on Hole #1 must cancel active 3D flight RAF');
+    assert.equal(rafCallbacks.size, baselineRafs, 'Reset Round on Hole #1 must cancel active 3D flight RAF');
 
     // CTP rapid double-click frames new hole tee (flight.from), not landing green
     ctrlDom.get('gl-mode-select').onchange({ target: { value: 'ctp' } });
@@ -1118,6 +1119,7 @@ test('links3d Chase camera framing, polar crane orbital turn, double-render guar
     ctrlDom.get('mg-btn-sim').onclick();
     assert.ok(lastCam.position.z > -40, `Rapid CTP double-click must frame new hole tee, got z=${lastCam.position.z}`);
     ctrl.destroy();
+    assert.equal(rafCallbacks.size, 0, 'Controller destroy must cancel all RAF handles including ambient loop');
   } finally {
     if (prevThree === undefined) delete globalThis.THREE;
     else globalThis.THREE = prevThree;

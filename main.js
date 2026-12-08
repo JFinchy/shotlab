@@ -166,6 +166,7 @@ const VALID_STRUGGLE_KEYS = new Set(['driver_ob', 'approach_fat', 'wedges', 'put
 const VALID_GAMELAB_TRACKS = new Set(['links', 'unreal', 'gspro']);
 const VALID_LINKS_COURSES = new Set([
   'shotlab_links',
+  'shotlab_stadium',
   'shot_shapes_9',
   'windsor_front9', 'windsor_back9', 'windsor_18',
   'woodcreek_front9', 'woodcreek_back9', 'woodcreek_18',
@@ -175,9 +176,9 @@ const VALID_LINKS_COURSES = new Set([
 ]);
 const VALID_OPCD_STAGES = new Set(['lidar_dem', 'osm_splines', 'terrain_sculpt', 'unity_materials', 'gspro_package']);
 const VALID_GAMELAB_RENDERERS = new Set(['3d', '2d']);
-const VALID_GAMELAB_MODES = new Set(['solo', 'ctp', 'scramble']);
+const VALID_GAMELAB_MODES = new Set(['solo', 'ctp', 'scramble', 'match', 'skins']);
 const VALID_TEE_PRESETS = new Set(['black', 'copper', 'gold', 'blue', 'white', 'green', 'jade', 'red', 'back', 'middle', 'forward', 'kid']);
-const VALID_CAMERA_MODES = new Set(['tee', 'chase', 'pin']);
+const VALID_CAMERA_MODES = new Set(['tee', 'chase', 'pin', 'broadcast']);
 const BLOCKED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function toFiniteNumOrNull(v) {

@@ -287,11 +287,24 @@
       animatedFlightRef3d = null;
     }
 
+    function isArcadeRouting(gs, course) {
+      const gm = gs?.gameMode || 'solo';
+      const activeC = course || getGolfGameApi()?.COURSES?.[gs?.courseId || 'shotlab_links'];
+      return gm === 'ctp' || gm === 'scramble' || Boolean(activeC?.isStadiumCourse);
+    }
+
+    function getHoleKey2d(gs, hole) {
+      return `${gs?.courseId || 'shotlab_links'}:${hole?.id || ''}`;
+    }
+
+    function getHoleKey3d(gs, hole) {
+      return `${gs?.courseId || 'shotlab_links'}:${hole?.id || ''}:${gs?.pinPreset || 'standard'}:${gs?.windPreset || 'course'}`;
+    }
+
     function syncRoutingMode(snap = getState()) {
       if (snap?.kidsMode) return;
       const gs = golfGameStore?.state;
-      const gm = gs?.gameMode || 'solo';
-      const desired = (activeTrack === 'links' && (gm === 'ctp' || gm === 'scramble'))
+      const desired = (activeTrack === 'links' && isArcadeRouting(gs))
         ? 'gamelab_arcade'
         : 'gamelab_solo';
       const authMode = typeof snap?.shotRoutingMode === 'string' ? snap.shotRoutingMode : null;
@@ -534,9 +547,11 @@
         ctx.fill();
       }
 
-      // Green & Pin
+      // Green & Pin (draw surface at surfaceCx/surfaceCy if Sunday Pin shifted pin)
       if (hole.green) {
-        drawEllipse(hole.green.cx, hole.green.cy, hole.green.rx, hole.green.ry, '#34d399', '#a7f3d0');
+        const gSurfX = hole.green.surfaceCx ?? hole.green.cx;
+        const gSurfY = hole.green.surfaceCy ?? hole.green.cy;
+        drawEllipse(gSurfX, gSurfY, hole.green.rx, hole.green.ry, '#34d399', '#a7f3d0');
         const pinPx = mapX(hole.green.cx);
         const pinPy = mapY(hole.green.cy);
         ctx.beginPath();
@@ -652,7 +667,8 @@
       const pinY = hole.green?.cy ?? hole.yds ?? 137;
       if (gs.lie !== 'holed') {
         const rem = Math.max(1, Math.hypot(pinX - ball.x, pinY - ball.y));
-        const aimRad = Math.atan2(pinX - ball.x, pinY - ball.y) + ((Number(gs.aimOffsetDeg) || 0) * Math.PI / 180);
+        const baseB = (hole.shapeChallenge && gs.lie === 'tee') ? 0 : Math.atan2(pinX - ball.x, pinY - ball.y);
+        const aimRad = baseB + ((Number(gs.aimOffsetDeg) || 0) * Math.PI / 180);
         const ax = ball.x + Math.sin(aimRad) * rem;
         const ay = ball.y + Math.cos(aimRad) * rem;
         ctx.save?.();
@@ -938,7 +954,11 @@
                 ? `${coursePrefix}CTP · Best ${r.bestFt ?? '—'}ft (Avg ${r.avgFt ?? '—'}ft)`
                 : r.mode === 'scramble'
                   ? `${coursePrefix}Scramble (${(r.players || []).join(' & ') || 'Team'}) · ${r.totalStrokes ?? '—'}/${r.totalPar ?? '—'}`
-                  : `${coursePrefix}Solo · ${r.totalStrokes ?? '—'}/${r.totalPar ?? '—'}`;
+                  : r.mode === 'match'
+                    ? `${coursePrefix}Match vs Ghost · ${r.totalStrokes ?? '—'}/${r.totalPar ?? '—'}`
+                    : r.mode === 'skins'
+                      ? `${coursePrefix}Skins vs Ghost · ${r.totalStrokes ?? '—'}/${r.totalPar ?? '—'}`
+                      : `${coursePrefix}Solo · ${r.totalStrokes ?? '—'}/${r.totalPar ?? '—'}`;
               return `<div style="font-size:10.5px;margin-top:3px;"><strong>${esc(title)}</strong> <span class="dim">${esc(String(r.ts || '').slice(0, 10))}</span></div>`;
             }).join('')
           : '<div class="muted" style="font-size:10.5px;">Click Save Round to store Solo, CTP-10, or Family Scramble cards in <code>gamelab_rounds.json</code>.</div>'}`;
@@ -965,10 +985,49 @@
           const ok = links3d.mount(cvs3d);
           if (!ok) {
             dispose3D();
+          } else {
+            links3d.setOnFlightEvent?.((evt) => {
+              const audio = typeof window !== 'undefined' ? window.ShotLabAudio : root.ShotLabAudio;
+              const curSt = getState();
+              if (!audio || curSt?.settings?.audioChimes === false) return;
+              if (evt.type === 'impact' && audio.playClubImpact) {
+                audio.playClubImpact(evt.club, evt.ballSpeed, evt.strikeLocation);
+              } else if (evt.type === 'collision' && audio.playLandingFoley) {
+                audio.playLandingFoley(evt.kind === 'trunk' ? 'tree_trunk' : 'tree_canopy');
+              } else if (evt.type === 'glass_shatter' && audio.playLandingFoley) {
+                audio.playLandingFoley('glass_shatter');
+              } else if (evt.type === 'landing' && audio.playLandingFoley) {
+                if (evt.isWater) audio.playLandingFoley('water');
+                else if (evt.outcome === 'holed') {
+                  audio.playLandingFoley('holed');
+                  audio.playLandingFoley('celebration');
+                } else if (evt.stadiumHit?.bullseye || evt.stadiumHit?.rackClear) {
+                  audio.playLandingFoley('celebration');
+                } else if (!evt.isPutt) {
+                  audio.playLandingFoley(evt.lie || 'fairway');
+                }
+              }
+            });
+            links3d.setOnCourseClick?.((pt) => {
+              if (!pt || !golfGameStore || activeTrack !== 'links' || golfGameStore.state?.lie === 'holed') return;
+              const tgt = golfGameStore.setAimTarget?.(pt.x, pt.y);
+              if (tgt) {
+                const holeNow = golfGameStore.currentHole?.() || hole;
+                minimapAimTarget = {
+                  holeKey: getHoleKey2d(golfGameStore.state, holeNow),
+                  x: tgt.x,
+                  y: tgt.y,
+                  carryYds: tgt.carryYds,
+                  aimDeg: tgt.aimDeg,
+                };
+              }
+              renderLinks(getState(), false);
+            });
           }
         }
         if (links3d && links3d.isMounted()) {
-          const hKey = `${gs.courseId || 'shotlab_links'}:${hole.id}`;
+          const hKey = getHoleKey3d(gs, hole);
+          const hKey2d = getHoleKey2d(gs, hole);
           if (loadedHoleKey3d !== hKey) {
             const loadGs = (animateNewFlight && gs.lastFlight && gs.lastFlight.from)
               ? { ...gs, ballPos: gs.lastFlight.from }
@@ -977,9 +1036,13 @@
             links3d.loadHole(hole, loadGs);
             links3d.setGreenGridVisible?.(null);
             loadedHoleKey3d = hKey;
-            if (minimapAimTarget && minimapAimTarget.holeKey !== hKey) {
+            if (minimapAimTarget && minimapAimTarget.holeKey !== hKey2d) {
               minimapAimTarget = null;
             }
+          }
+          const atmoSel = $('gl-atmo-select');
+          if (atmoSel && links3d.getAtmosphere) {
+            atmoSel.value = links3d.getAtmosphere();
           }
           if (links3d.getCameraMode() !== cameraMode) {
             links3d.setCameraMode(cameraMode);
@@ -996,7 +1059,7 @@
               ? () => scheduleCtpAdvance(pendingFlight?.outcome === 'water')
               : undefined;
             links3d.animateFlight(pendingFlight, onDone);
-            const curKey = `${golfGameStore?.state?.courseId || 'shotlab_links'}:${golfGameStore?.currentHole?.()?.id}`;
+            const curKey = getHoleKey3d(golfGameStore?.state, golfGameStore?.currentHole?.());
             if (golfGameStore?.state === gs && curKey === hKey) {
               links3d.syncState(gs);
             }
@@ -1123,9 +1186,19 @@
 
       const routingBadge = $('gl-routing-badge');
       if (routingBadge) {
-        const isArcade = gs.gameMode === 'ctp' || gs.gameMode === 'scramble';
+        const isArcade = isArcadeRouting(gs, activeCourse);
         routingBadge.textContent = isArcade ? 'Arcade Quarantined · Dad DB Safe' : 'Solo · Live Stats';
         routingBadge.className = `badge ${isArcade ? 'badge-amber' : 'badge-green'}`;
+      }
+      const ghostSel = $('gl-ghost-select');
+      if (ghostSel) ghostSel.value = gs.ghostMode || 'off';
+      const condSel = $('gl-cond-select');
+      if (condSel) condSel.value = gs.windPreset || 'course';
+      const sunBtn = $('gl-sunday-pins-btn');
+      if (sunBtn) {
+        const isSun = gs.pinPreset === 'sunday';
+        sunBtn.classList?.toggle?.('btn-amber', isSun);
+        sunBtn.textContent = isSun ? '⛳ Sunday Pins: ON' : '⛳ Sunday Pins';
       }
 
       const isShotShapes = Boolean(activeCourse && activeCourse.isShotShapesCourse);
@@ -1193,11 +1266,42 @@
         : null;
 
       let modeBannerHtml = '';
-      if (gs.gameMode === 'ctp') {
+      if (hole && hole.stadiumArena && gs.stadium) {
+        const st = gs.stadium;
+        const winCount = (hole.stadiumArena.glassWindows || []).length;
+        const shCount = (st.shatteredIds || []).length;
+        const modeExtra = hole.stadiumArena.mode === 'glass'
+          ? `Glass: ${shCount}/${winCount} Shattered · Racks: ${st.racksCleared || 0}`
+          : hole.stadiumArena.mode === 'longdrive'
+            ? `Longest Grid Bomb: ${st.bestDriveYds || 0}y`
+            : `2× Bonus Target #${(st.bonusTargetIdx || 0) + 1} · Hits: ${st.hits || 0}`;
+        modeBannerHtml = `
+          <div class="gl-stadium-card">
+            <div class="flex-row" style="justify-content:space-between;align-items:center;">
+              <div>
+                <span class="kicker" style="margin:0;">STADIUM SCORE</span>
+                <div class="gl-stadium-score">${esc(st.score || 0)} PTS</div>
+              </div>
+              <div class="flex-row" style="gap:6px;">
+                <span class="badge ${(st.multiplier || 1) >= 2 ? 'badge-amber' : 'badge-cyan'}">${esc(st.multiplier || 1)}× STREAK (${esc(st.streak || 0)})</span>
+                <button type="button" class="btn btn-xs" id="gl-stadium-reset-btn">↻ New Rack</button>
+              </div>
+            </div>
+            <div class="dim mono mt-8" style="font-size:10.5px;">${esc(modeExtra)}</div>
+          </div>`;
+      } else if (gs.gameMode === 'ctp') {
         modeBannerHtml = `<div class="mt-8"><span class="badge badge-cyan">CTP ${gs.ctpAttempts}/${gs.ctpMaxAttempts}</span> <span class="dim" style="font-size:10.5px;">Best ${gs.ctpBestFt !== null ? `${gs.ctpBestFt}ft` : '—'} · Avg ${gs.ctpAvgFt !== null ? `${gs.ctpAvgFt}ft` : '—'} · GIR ${gs.ctpGirCount}</span></div>`;
       } else if (gs.gameMode === 'scramble') {
         const curPlayer = (gs.players || [])[gs.activePlayerIdx] || gs.players?.[0];
         modeBannerHtml = `<div class="mt-8"><span class="badge badge-cyan">Up Now: ${esc(curPlayer?.name || 'Player 1')}</span> <span class="dim" style="font-size:10.5px;">Shots in turn: ${(gs.scrambleCandidates || []).length}/${(gs.players || []).length}</span></div>`;
+      } else if ((gs.gameMode === 'match' || gs.gameMode === 'skins') && gs.match) {
+        const m = gs.match;
+        const mTxt = gs.gameMode === 'skins'
+          ? `Skins: You ${m.skinsWon} · Ghost ${m.ghostSkins}${m.carryover ? ` (+${m.carryover} carry)` : ''}`
+          : `Match: ${m.statusText} (${m.holesPlayed}H) · Ghost ${gs.ghostFlight?.label || 'Scratch'}`;
+        modeBannerHtml = `<div class="mt-8"><span class="badge badge-amber">${esc(mTxt)}</span></div>`;
+      } else if (gs.ghostFlight) {
+        modeBannerHtml = `<div class="mt-8"><span class="badge badge-amber">👻 ${esc(gs.ghostFlight.label)} (${esc(gs.ghostFlight.mode)}) Target Par ${esc(gs.ghostFlight.ghostScore)}</span></div>`;
       }
 
       const showDropZone = gs.gameMode !== 'ctp'
@@ -1262,11 +1366,27 @@
             renderLinks(getState(), false);
           };
         }
+        const stResetBtn = $('gl-stadium-reset-btn');
+        if (stResetBtn) {
+          stResetBtn.onclick = () => {
+            stopLinksAnim();
+            linksAnimFlightRef = null;
+            golfGameStore?.resetStadiumRack?.();
+            loadedHoleKey3d = null;
+            renderLinks(getState(), false);
+          };
+        }
       }
 
       const vpHud = $('gl-viewport-hud');
       if (vpHud) {
-        const camLabel = cameraMode === 'chase' ? 'Chase Cam' : cameraMode === 'pin' ? 'Pin Cam' : 'Tee Cam';
+        const camLabel = cameraMode === 'chase'
+          ? 'Chase Cam'
+          : cameraMode === 'pin'
+            ? 'Pin Cam'
+            : cameraMode === 'broadcast'
+              ? 'TV Director'
+              : 'Tee Cam';
         const windDeg = Number.isFinite(Number(hole.windDirDeg))
           ? Number(hole.windDirDeg)
           : Math.round(Math.atan2(hole.windVecX || 0, hole.windVecY || 0) * (180 / Math.PI));
@@ -1350,7 +1470,7 @@
           </div>` : '';
 
         const vpHint = is3dActive
-          ? '<div class="gl-vp-hint mono">[M] Map · [G] Grid · [F] Flyover · [R] Reset</div>'
+          ? '<div class="gl-vp-hint mono">Click Course to Aim · [←→↑↓] Move Target · [M] Map · [G] Grid · [F] Flyover · [R] Reset</div>'
           : '';
 
         vpHud.innerHTML = `
@@ -1422,14 +1542,59 @@
         }
       }
 
+      const syncMinimapFromStoreAim = () => {
+        const curGs = golfGameStore?.state;
+        const curHole = golfGameStore?.currentHole?.();
+        if (!curGs || !curHole || !curGs.aimTarget || curGs.lie === 'holed') {
+          minimapAimTarget = null;
+          return;
+        }
+        minimapAimTarget = {
+          holeKey: `${curGs.courseId || 'shotlab_links'}:${curHole.id}`,
+          x: curGs.aimTarget.x,
+          y: curGs.aimTarget.y,
+          carryYds: curGs.aimTarget.carryYds,
+          aimDeg: curGs.aimTarget.aimDeg,
+        };
+      };
+
       const aimEl = $('gl-links-aim');
       if (aimEl) {
-        const aimSig = `${gs.aimOffsetDeg}|${gs.gimmeFt}|${gs.lie === 'holed' ? 1 : 0}`;
+        const aimTgt = gs.aimTarget;
+        const onGreen = gs.lie === 'green';
+        const isLH = gs.handedness === 'LH';
+        const aimSig = `${gs.aimOffsetDeg}|${aimTgt?.x ?? ''}|${aimTgt?.y ?? ''}|${gs.gimmeFt}|${gs.lie}|${isLH ? 'LH' : 'RH'}`;
         if (aimEl.dataset.sig !== aimSig) {
           aimEl.dataset.sig = aimSig;
+          let aimTitle = 'Aim: Center Pin (Click 3D Course or Arrows)';
+          if (aimTgt) {
+            const lat = Number(aimTgt.lateralYds) || 0;
+            const latStr = onGreen
+              ? (Math.abs(lat) < 0.15 ? 'On Line' : `${(Math.abs(lat) * 3).toFixed(1)}ft ${lat > 0 ? 'R' : 'L'}`)
+              : (Math.abs(lat) < 0.4 ? 'On Line' : `${Math.abs(lat).toFixed(0)}y ${lat > 0 ? 'R' : 'L'}`);
+            const distStr = onGreen
+              ? `${Math.round((Number(aimTgt.carryYds) || 0) * 3)}ft`
+              : `${aimTgt.carryYds}y`;
+            const playsStr = onGreen
+              ? `${Math.round((Number(aimTgt.playsLikeYds) || 0) * 3)}ft`
+              : `${aimTgt.playsLikeYds}y`;
+            const elevStr = aimTgt.elevDeltaFt === 0 ? '' : (aimTgt.elevDeltaFt > 0 ? ` · ↑${aimTgt.elevDeltaFt}ft` : ` · ↓${Math.abs(aimTgt.elevDeltaFt)}ft`);
+            aimTitle = `Aim: ${latStr} (${gs.aimOffsetDeg > 0 ? '+' : ''}${gs.aimOffsetDeg}°) · ${distStr} (Plays ${playsStr}${elevStr})`;
+          } else if (gs.aimOffsetDeg !== 0) {
+            aimTitle = `Aim: ${gs.aimOffsetDeg > 0 ? `+${gs.aimOffsetDeg}° R` : `${gs.aimOffsetDeg}° L`}`;
+          }
+
+          const curLatVal = aimTgt ? (onGreen ? Math.round(aimTgt.lateralYds * 3) : Math.round(aimTgt.lateralYds)) : 0;
+          const drawLat = isLH ? -8 : 8;
+          const fadeLat = isLH ? 8 : -8;
+          const stepLbl = onGreen ? '1ft' : '5y';
+          const depthLbl = onGreen ? '3ft' : '10y';
+          const presets = onGreen ? [-6, -4, -2, -1, 0, 1, 2, 4, 6] : [-25, -15, -10, -5, 0, 5, 10, 15, 25];
+          const unitLbl = onGreen ? 'ft' : 'y';
+
           aimEl.innerHTML = `
-            <div class="flex-row" style="justify-content:space-between;">
-              <span class="kicker" style="margin:0;">Aim (${gs.aimOffsetDeg > 0 ? `+${gs.aimOffsetDeg}° R` : gs.aimOffsetDeg < 0 ? `${gs.aimOffsetDeg}° L` : 'Center Pin'})</span>
+            <div class="flex-row" style="justify-content:space-between;gap:6px;">
+              <span class="kicker" style="margin:0;">${esc(aimTitle)}</span>
               <label style="font-size:10.5px;color:var(--text-dim);display:inline-flex;align-items:center;gap:4px;">Gimme:
                 <select id="gl-gimme-select" aria-label="Gimme ring feet">
                   ${[0, 3, 5, 8, 10, 12].map((ft) => `<option value="${ft}" ${gs.gimmeFt === ft ? 'selected' : ''}>${ft === 0 ? 'Putts Out (0 ft)' : `${ft} ft`}</option>`).join('')}
@@ -1437,19 +1602,49 @@
               </label>
             </div>
             <div class="flex-row mt-8" style="gap:4px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-xs ${gs.aimOffsetDeg === -15 ? 'btn-cyan' : ''}" data-gl-aim="-15">◀ 15°</button>
-              <button type="button" class="btn btn-xs ${gs.aimOffsetDeg === -10 ? 'btn-cyan' : ''}" data-gl-aim="-10">◀ 10°</button>
-              <button type="button" class="btn btn-xs ${gs.aimOffsetDeg === -5 ? 'btn-cyan' : ''}" data-gl-aim="-5">◀ 5°</button>
-              <button type="button" class="btn btn-xs ${gs.aimOffsetDeg === 0 ? 'btn-emerald' : ''}" data-gl-aim="0">Center</button>
-              <button type="button" class="btn btn-xs ${gs.aimOffsetDeg === 5 ? 'btn-cyan' : ''}" data-gl-aim="5">5° ▶</button>
-              <button type="button" class="btn btn-xs ${gs.aimOffsetDeg === 10 ? 'btn-cyan' : ''}" data-gl-aim="10">10° ▶</button>
-              <button type="button" class="btn btn-xs ${gs.aimOffsetDeg === 15 ? 'btn-cyan' : ''}" data-gl-aim="15">15° ▶</button>
+              ${presets.map((v) => {
+                if (v === 0) {
+                  return `<button type="button" class="btn btn-xs ${gs.aimOffsetDeg === 0 && !aimTgt ? 'btn-emerald' : ''}" data-gl-aim="0">Pin</button>`;
+                }
+                const cls = curLatVal === v ? 'btn-cyan' : '';
+                const txt = v < 0 ? `◀ ${Math.abs(v)}${unitLbl}` : `${v}${unitLbl} ▶`;
+                return `<button type="button" class="btn btn-xs ${cls}" data-gl-aim="${v}">${txt}</button>`;
+              }).join('')}
+            </div>
+            <div class="flex-row mt-8" style="gap:4px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-xs" data-gl-nudge="-1,0" title="ArrowLeft">◀ ${stepLbl}</button>
+              <button type="button" class="btn btn-xs" data-gl-nudge="0,1" title="ArrowUp">▲ +${depthLbl}</button>
+              <button type="button" class="btn btn-xs" data-gl-nudge="0,-1" title="ArrowDown">▼ -${depthLbl}</button>
+              <button type="button" class="btn btn-xs" data-gl-nudge="1,0" title="ArrowRight">${stepLbl} ▶</button>
+              ${!onGreen ? `
+                <button type="button" class="btn btn-xs ${curLatVal === drawLat ? 'btn-cyan' : ''}" data-gl-aim="${drawLat}" title="Aim for stock draw curve">↪ Stock Draw (${Math.abs(drawLat)}y ${drawLat > 0 ? 'R' : 'L'})</button>
+                <button type="button" class="btn btn-xs ${curLatVal === fadeLat ? 'btn-cyan' : ''}" data-gl-aim="${fadeLat}" title="Aim for stock fade curve">↩ Stock Fade (${Math.abs(fadeLat)}y ${fadeLat > 0 ? 'R' : 'L'})</button>
+              ` : ''}
               ${gs.lie === 'holed' ? '<button type="button" class="btn btn-xs btn-emerald" id="mg-btn-next" style="margin-left:auto;">Next Hole →</button>' : ''}
             </div>`;
           aimEl.querySelectorAll('[data-gl-aim]').forEach((b) => {
             b.onclick = () => {
-              minimapAimTarget = null;
-              (golfGameStore.setAimOffset || golfGameStore.setAim)?.(Number(b.dataset.glAim));
+              if (golfGameStore?.state?.lie === 'holed') return;
+              const rawVal = Number(b.dataset.glAim);
+              const latYds = onGreen ? (rawVal / 3) : rawVal;
+              if (typeof golfGameStore.setAimLateralYards === 'function') {
+                golfGameStore.setAimLateralYards(latYds);
+                syncMinimapFromStoreAim();
+              } else {
+                minimapAimTarget = null;
+                (golfGameStore.setAimOffset || golfGameStore.setAim)?.(rawVal);
+              }
+              renderLinks(getState(), false);
+            };
+          });
+          aimEl.querySelectorAll('[data-gl-nudge]').forEach((b) => {
+            b.onclick = () => {
+              if (golfGameStore?.state?.lie === 'holed') return;
+              const [dl, dd] = String(b.dataset.glNudge || '0,0').split(',').map(Number);
+              const latStep = onGreen ? (1 / 3) : 5;
+              const distStep = onGreen ? 1 : 10;
+              golfGameStore?.nudgeAimTarget?.(dl * latStep, dd * distStep);
+              syncMinimapFromStoreAim();
               renderLinks(getState(), false);
             };
           });
@@ -2243,15 +2438,27 @@
       const pinAngle = Math.atan2(pinX - ball.x, pinY - ball.y);
       const clickAngle = Math.atan2(dxTarget, dyTarget);
       const rawDeg = Math.atan2(Math.sin(clickAngle - pinAngle), Math.cos(clickAngle - pinAngle)) * (180 / Math.PI);
-      const clampedDeg = Math.max(-20, Math.min(20, Math.round(rawDeg)));
-
-      (golfGameStore.setAimOffset || golfGameStore.setAim)?.(clampedDeg);
+      let nextAimDeg = Math.max(-35, Math.min(35, Math.round(rawDeg * 10) / 10));
+      let nextCarry = carryYds;
+      let nextX = wx;
+      let nextY = wy;
+      if (typeof golfGameStore.setAimTarget === 'function') {
+        const tgt = golfGameStore.setAimTarget(wx, wy);
+        if (!tgt) return null;
+        nextAimDeg = tgt.aimDeg;
+        nextCarry = tgt.carryYds;
+        nextX = tgt.x;
+        nextY = tgt.y;
+      } else {
+        nextAimDeg = Math.max(-20, Math.min(20, Math.round(rawDeg)));
+        (golfGameStore.setAimOffset || golfGameStore.setAim)?.(nextAimDeg);
+      }
       minimapAimTarget = {
         holeKey,
-        x: wx,
-        y: wy,
-        carryYds,
-        aimDeg: clampedDeg,
+        x: nextX,
+        y: nextY,
+        carryYds: nextCarry,
+        aimDeg: nextAimDeg,
       };
       renderLinks(getState(), false);
       return minimapAimTarget;
@@ -2279,13 +2486,44 @@
         });
         document.querySelectorAll('#gl-cam-seg button').forEach((b) => {
           b.onclick = () => {
-            const nextCam = ['tee', 'chase', 'pin'].includes(b.dataset.glCam) ? b.dataset.glCam : 'tee';
+            const nextCam = ['tee', 'chase', 'pin', 'broadcast'].includes(b.dataset.glCam) ? b.dataset.glCam : 'tee';
             cameraMode = nextCam;
             if (links3d && links3d.isMounted()) links3d.setCameraMode(nextCam);
             api.updateStudioState?.({ gameLab: { cameraMode: nextCam } });
             renderLinks(getState(), false);
           };
         });
+      }
+
+      if ($('gl-atmo-select')) {
+        $('gl-atmo-select').onchange = (e) => {
+          const val = String(e.target.value || 'daylight');
+          if (links3d && links3d.isMounted() && links3d.setAtmosphere) {
+            links3d.setAtmosphere(val);
+          }
+          renderLinks(getState(), false);
+        };
+      }
+      if ($('gl-ghost-select')) {
+        $('gl-ghost-select').onchange = (e) => {
+          golfGameStore?.setGhostMode?.(e.target.value);
+          renderLinks(getState(), false);
+        };
+      }
+      if ($('gl-cond-select')) {
+        $('gl-cond-select').onchange = (e) => {
+          golfGameStore?.setConditions?.({ windPreset: e.target.value });
+          renderLinks(getState(), false);
+        };
+      }
+      if ($('gl-sunday-pins-btn')) {
+        $('gl-sunday-pins-btn').onclick = () => {
+          const cur = golfGameStore?.state?.pinPreset || 'standard';
+          const next = cur === 'sunday' ? 'standard' : 'sunday';
+          golfGameStore?.setConditions?.({ pinPreset: next });
+          loadedHoleKey3d = null;
+          renderLinks(getState(), false);
+        };
       }
 
       if ($('gl-cam-reset')) {
@@ -2307,9 +2545,10 @@
         keydownHandler = (ev) => {
           if (!ev || ev.metaKey || ev.ctrlKey || ev.altKey) return;
           const k = String(ev.key || '').toLowerCase();
-          if (k !== 'm' && k !== 'g' && k !== 'f') return;
+          const isArrow = k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown';
+          if (k !== 'm' && k !== 'g' && k !== 'f' && !isArrow) return;
           const tag = String(ev.target?.tagName || '').toUpperCase();
-          if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+          if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || ev.target?.isContentEditable) return;
           if (typeof document !== 'undefined' && document.querySelector?.('dialog[open]')) return;
           const modeEl = $('mode-gamelab');
           if (modeEl && modeEl.classList && !modeEl.classList.contains('active')) return;
@@ -2318,11 +2557,33 @@
           if (mgOv && mgOv.classList && !mgOv.classList.contains('hidden')) return;
           const kzOv = $('kids-zone-overlay');
           if (kzOv && kzOv.classList && !kzOv.classList.contains('hidden')) return;
+          ev.preventDefault?.();
           ev.stopImmediatePropagation?.();
           ev.stopPropagation?.();
           if (k === 'm') toggleMinimap();
           else if (k === 'g') toggleGreenGrid();
           else if (k === 'f') toggleFlyover();
+          else if (isArrow && golfGameStore && golfGameStore.state?.lie !== 'holed') {
+            const onG = golfGameStore.state?.lie === 'green';
+            const latStep = onG ? (ev.shiftKey ? 0.25 / 3 : 1 / 3) : (ev.shiftKey ? 1 : 5);
+            const distStep = onG ? (ev.shiftKey ? 0.5 : 1) : (ev.shiftKey ? 5 : 10);
+            if (k === 'arrowleft') golfGameStore.nudgeAimTarget?.(-latStep, 0);
+            else if (k === 'arrowright') golfGameStore.nudgeAimTarget?.(latStep, 0);
+            else if (k === 'arrowup') golfGameStore.nudgeAimTarget?.(0, distStep);
+            else if (k === 'arrowdown') golfGameStore.nudgeAimTarget?.(0, -distStep);
+            const curGs = golfGameStore.state;
+            const curH = golfGameStore.currentHole?.();
+            if (curGs?.aimTarget && curH) {
+              minimapAimTarget = {
+                holeKey: `${curGs.courseId || 'shotlab_links'}:${curH.id}`,
+                x: curGs.aimTarget.x,
+                y: curGs.aimTarget.y,
+                carryYds: curGs.aimTarget.carryYds,
+                aimDeg: curGs.aimTarget.aimDeg,
+              };
+            }
+            renderLinks(getState(), false);
+          }
         };
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
           window.addEventListener('keydown', keydownHandler, true);
@@ -2338,6 +2599,7 @@
           minimapAimTarget = null;
           loadedHoleKey3d = null;
           api.updateStudioState?.({ gameLab: { linksCourseId: courseId } });
+          syncRoutingMode(getState());
           renderLinks(getState(), false);
         };
       }

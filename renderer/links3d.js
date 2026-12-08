@@ -8,7 +8,24 @@
 
   const DEG_TO_RAD = Math.PI / 180;
   const RAD_TO_DEG = 180 / Math.PI;
-  const VALID_CAMERAS = new Set(['tee', 'chase', 'pin']);
+  const VALID_CAMERAS = new Set(['tee', 'chase', 'pin', 'broadcast']);
+
+  let _cachedEffects = null;
+  function getEffects() {
+    if (root && root.ShotLabLinks3DEffects) return root.ShotLabLinks3DEffects;
+    if (typeof window !== 'undefined' && window.ShotLabLinks3DEffects) return window.ShotLabLinks3DEffects;
+    if (typeof globalThis !== 'undefined' && globalThis.ShotLabLinks3DEffects) return globalThis.ShotLabLinks3DEffects;
+    if (_cachedEffects) return _cachedEffects;
+    if (typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try {
+        _cachedEffects = require('./links3dEffects');
+        return _cachedEffects;
+      } catch (_) {
+        _cachedEffects = null;
+      }
+    }
+    return null;
+  }
 
   function getTHREE() {
     if (root && root.THREE) return root.THREE;
@@ -126,7 +143,7 @@
 
   function disposeObjectResources(obj, seen) {
     if (!obj) return;
-    if (obj.geometry && typeof obj.geometry.dispose === 'function' && (!seen || !seen.has(obj.geometry))) {
+    if (!obj.isSprite && obj.geometry && typeof obj.geometry.dispose === 'function' && (!seen || !seen.has(obj.geometry))) {
       if (seen) seen.add(obj.geometry);
       obj.geometry.dispose();
     }
@@ -181,8 +198,23 @@
 
     let holeGroup = null;
     let skyGroup = null;
+    let skyDomeObj = null;
     let dynamicGroup = null;
+    let ghostGroup = null;
     let flightGroup = null;
+    let fxGroup = null;
+    let fxManager = null;
+    let floodlightsGroup = null;
+    let windMotes = null;
+    let flagClothObj = null;
+    let breakBeadsMeta = null;
+    let terrainMeshRef = null;
+    let waterMeshesRef = [];
+    let aimReticleGroup = null;
+    let lastReticleSig = null;
+    let lastAimFramingSig = null;
+    let stadiumRefs = null;
+    let waterMats = [];
     let ballMesh = null;
     let shadowMesh = null;
     let aimLine = null;
@@ -200,7 +232,15 @@
     let lastGameState = null;
     let lastFramedBallSig = null;
     let renderedFlightRef = null;
+    let renderedGhostRef = null;
     let sunLight = null;
+    let ambientLight = null;
+    let hemiLight = null;
+    let userAtmosphere = 'daylight';
+    let activeAtmosphere = 'daylight';
+    let userTouchedAtmosphere = false;
+    let onFlightEventCb = null;
+    let onCourseClickCb = null;
     let currentDpr = 1;
     let hasSizedRenderer = false;
     let lastLogicalW = 640;
@@ -211,6 +251,9 @@
     let camTransRafId = null;
     let flyoverRafId = null;
     let renderRafId = null;
+    let ambientRafId = null;
+    let ambientStartMs = 0;
+    let ambientLastMs = 0;
     let flightAnimActive = false;
     let flyoverActive = false;
     let flyoverDoneCb = null;
@@ -222,6 +265,10 @@
     let onContextRestored = null;
     let onControlsChange = null;
     let onControlsStart = null;
+    let onPointerDown = null;
+    let onPointerUp = null;
+    let onPointerCancel = null;
+    let ptrDownPos = null;
 
     function cancelRaf(id) {
       if (id !== null && id !== undefined && typeof cancelAnimationFrame === 'function') {
@@ -391,34 +438,57 @@
         return { camPos: camV, targetPos: tgtV };
       }
 
-      // Default 'tee' mode: low behind ball looking downrange toward green/pin
+      if (mode === 'broadcast') {
+        const aimYaw = (Number(lastGameState?.aimOffsetDeg) || 0) * 0.72 * DEG_TO_RAD;
+        const ax = ux * Math.cos(aimYaw) + uy * Math.sin(aimYaw);
+        const ay = uy * Math.cos(aimYaw) - ux * Math.sin(aimYaw);
+        const backDist = clamp(dist * 0.13, 12, 26);
+        const sideShift = clamp(dist * 0.04, 2.2, 7.5);
+        const camYdsX = ball.x - ax * backDist + ay * sideShift;
+        const camYdsY = ball.y - ay * backDist - ax * sideShift;
+        const camH = ballElev + clamp(dist * 0.11, 10, 32);
+        const camV = toThreeSceneCoords(camYdsY, camH, camYdsX);
+        const lookFrac = dist > 200 ? 0.54 : 0.68;
+        const tgtV = toThreeSceneCoords(
+          ball.y + ay * (dist * lookFrac),
+          ballElev * 0.35 + pinElev * 0.65 + 2.6,
+          ball.x + ax * (dist * lookFrac)
+        );
+        return { camPos: camV, targetPos: tgtV };
+      }
+
+      // Default 'tee' mode: low behind ball looking toward aim target / pin
       const hasCanopy = Array.isArray(hole.landmarks) && hole.landmarks.some((l) => l && l.type === 'canopy_arch');
+      const aimYaw = (Number(lastGameState?.aimOffsetDeg) || 0) * 0.72 * DEG_TO_RAD;
+      const ax = ux * Math.cos(aimYaw) + uy * Math.sin(aimYaw);
+      const ay = uy * Math.cos(aimYaw) - ux * Math.sin(aimYaw);
+
       if (hole.shapeChallenge && rawDist <= 55) {
         // Greenside ShotTracer framing for short-sided chips & bump-and-runs
         const shortBack = clamp(rawDist * 0.44, 8.0, 14.5);
         const sideShift = rawDist <= 26 ? 3.2 : 4.2;
-        const camYdsX = ball.x - ux * shortBack + uy * sideShift;
-        const camYdsY = ball.y - uy * shortBack - ux * sideShift;
+        const camYdsX = ball.x - ax * shortBack + ay * sideShift;
+        const camYdsY = ball.y - ay * shortBack - ax * sideShift;
         const camH = ballElev + clamp(rawDist * 0.28, 8.0, 14.0);
         const camV = toThreeSceneCoords(camYdsY, camH, camYdsX);
         const tgtV = toThreeSceneCoords(
-          ball.y + uy * (rawDist * 0.58),
+          ball.y + ay * (rawDist * 0.58),
           ballElev * 0.4 + pinElev * 0.6 + 2.2,
-          ball.x + ux * (rawDist * 0.58)
+          ball.x + ax * (rawDist * 0.58)
         );
         return { camPos: camV, targetPos: tgtV };
       }
       const backDist = hasCanopy ? 12.5 : clamp(dist * 0.14, 13, 30);
-      const camYdsX = ball.x - ux * backDist;
-      const camYdsY = ball.y - uy * backDist;
+      const camYdsX = ball.x - ax * backDist;
+      const camYdsY = ball.y - ay * backDist;
       const camH = hasCanopy ? (ballElev + 11.5) : (ballElev + clamp(dist * 0.14, 16, 48));
       const camV = toThreeSceneCoords(camYdsY, camH, camYdsX);
       const lookDist = Math.max(6, rawDist);
       const lookFrac = rawDist > 200 ? 0.52 : 0.65;
       const tgtV = toThreeSceneCoords(
-        ball.y + uy * (lookDist * lookFrac),
+        ball.y + ay * (lookDist * lookFrac),
         ballElev * 0.35 + pinElev * 0.65 + (hasCanopy ? 4.0 : 2.5),
-        ball.x + ux * (lookDist * lookFrac)
+        ball.x + ax * (lookDist * lookFrac)
       );
       return { camPos: camV, targetPos: tgtV };
     }
@@ -670,11 +740,21 @@
       geo.computeVertexNormals?.();
       geo.computeBoundingSphere?.();
 
-      const mat = new THREE.MeshStandardMaterial({
+      const Effects = getEffects();
+      const turfTex = Effects ? Effects.createTurfDetailTextures(THREE) : null;
+      const matOpts = {
         vertexColors: true,
-        roughness: 0.88,
-        metalness: 0.02,
-      });
+        roughness: 0.84,
+        metalness: 0.03,
+      };
+      if (turfTex && turfTex.bumpMap) {
+        matOpts.bumpMap = turfTex.bumpMap;
+        matOpts.bumpScale = 0.14;
+      }
+      if (turfTex && turfTex.roughnessMap) {
+        matOpts.roughnessMap = turfTex.roughnessMap;
+      }
+      const mat = new THREE.MeshStandardMaterial(matOpts);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.receiveShadow = true;
       return mesh;
@@ -841,20 +921,27 @@
 
       const isSonoma = hole.theme === 'sonoma_oak';
       const bumpMap = createWaterBumpTexture(THREE);
-      const matOpts = {
-        color: isSonoma ? 0x1b7f96 : 0x1688aa,
-        emissive: isSonoma ? 0x0a3444 : 0x093b52,
-        roughness: 0.14,
-        metalness: 0.30,
-        transparent: true,
-        opacity: 0.84,
-        side: THREE.DoubleSide,
-      };
-      if (bumpMap) {
-        matOpts.bumpMap = bumpMap;
-        matOpts.bumpScale = 0.09;
+      const Effects = getEffects();
+      let mat = null;
+      if (Effects && typeof Effects.createAnimatedWaterMaterial === 'function') {
+        mat = Effects.createAnimatedWaterMaterial(THREE, activeAtmosphere, isSonoma, bumpMap);
+        waterMats.push(mat);
+      } else {
+        const matOpts = {
+          color: isSonoma ? 0x1b7f96 : 0x1688aa,
+          emissive: isSonoma ? 0x0a3444 : 0x093b52,
+          roughness: 0.14,
+          metalness: 0.30,
+          transparent: true,
+          opacity: 0.84,
+          side: THREE.DoubleSide,
+        };
+        if (bumpMap) {
+          matOpts.bumpMap = bumpMap;
+          matOpts.bumpScale = 0.09;
+        }
+        mat = new THREE.MeshStandardMaterial(matOpts);
       }
-      const mat = new THREE.MeshStandardMaterial(matOpts);
 
       const meshes = [];
       if (isIsland) {
@@ -881,6 +968,11 @@
     }
 
     function buildSkyGroup(THREE) {
+      const Effects = getEffects();
+      if (Effects && typeof Effects.createSkyDome === 'function') {
+        skyDomeObj = Effects.createSkyDome(THREE, activeAtmosphere);
+        return skyDomeObj.group;
+      }
       const grp = new THREE.Group();
       if (!THREE.SphereGeometry || !THREE.BufferGeometry) return grp;
 
@@ -972,13 +1064,17 @@
       const pinElevFt = sampleHeightFt(hole, pinX, pinY);
       const pinV = toThreeSceneCoords(pinY, pinElevFt, pinX);
 
-      // Subtle green fringe collar ring
+      // Subtle green fringe collar ring (anchored on green ellipse surface, not shifted cup)
       if (THREE.TorusGeometry && hole.green) {
+        const surfX = hole.green.surfaceCx ?? pinX;
+        const surfY = hole.green.surfaceCy ?? pinY;
+        const surfElevFt = sampleHeightFt(hole, surfX, surfY);
+        const surfV = toThreeSceneCoords(surfY, surfElevFt, surfX);
         const collarGeo = new THREE.TorusGeometry(1, 0.018, 8, 56);
         collarGeo.rotateX?.(Math.PI / 2);
         const collarMat = new THREE.MeshBasicMaterial({ color: 0x1b6e3f, transparent: true, opacity: 0.28 });
         const collarMesh = new THREE.Mesh(collarGeo, collarMat);
-        collarMesh.position?.set(pinV.x, pinV.y + 0.04, pinV.z);
+        collarMesh.position?.set(surfV.x, surfV.y + 0.04, surfV.z);
         collarMesh.scale?.set(hole.green.rx || 14, 1, hole.green.ry || 14);
         grp.add(collarMesh);
       }
@@ -1006,25 +1102,56 @@
       stickMesh.castShadow = true;
       grp.add(stickMesh);
 
-      // Wind-oriented pennant
+      // Wind-oriented animated cloth pennant
       const windDeg = Number.isFinite(Number(hole.windDirDeg))
         ? Number(hole.windDirDeg)
         : Math.atan2(hole.windVecX || 0, hole.windVecY || 0) * RAD_TO_DEG;
       const windRad = windDeg * DEG_TO_RAD;
 
       const pennantPivot = new THREE.Group();
-      pennantPivot.position?.set(pinV.x, pinV.y + 3.05, pinV.z);
+      pennantPivot.position?.set(pinV.x, pinV.y + 3.02, pinV.z);
       if (pennantPivot.rotation) {
         pennantPivot.rotation.y = Math.PI / 2 - windRad;
       }
-      const flagGeo = THREE.ConeGeometry
-        ? new THREE.ConeGeometry(0.36, 1.35, 4)
-        : new THREE.CylinderGeometry(0, 0.36, 1.35, 4);
-      flagGeo.rotateZ?.(-Math.PI / 2);
-      const flagMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0x6b0f22, roughness: 0.35 });
-      const flagMesh = new THREE.Mesh(flagGeo, flagMat);
-      flagMesh.position?.set(0.66, 0, 0);
-      pennantPivot.add(flagMesh);
+      if (THREE.PlaneGeometry) {
+        const flagGeo = new THREE.PlaneGeometry(1.42, 0.74, 8, 3);
+        const fPos = flagGeo.attributes && flagGeo.attributes.position;
+        if (fPos) {
+          const baseZ = new Float32Array(fPos.count);
+          const baseY = new Float32Array(fPos.count);
+          const baseX = new Float32Array(fPos.count);
+          for (let i = 0; i < fPos.count; i += 1) {
+            const lx = fPos.getX(i) + 0.71;
+            const ly = fPos.getY(i);
+            const taper = 1.0 - (lx / 1.42) * 0.34;
+            const ty = ly * taper;
+            fPos.setXYZ(i, lx, ty, 0);
+            baseX[i] = lx;
+            baseY[i] = ty;
+            baseZ[i] = 0;
+          }
+          fPos.needsUpdate = true;
+          flagClothObj = { geo: flagGeo, baseX, baseY, baseZ, windMph: Math.max(2, Number(hole.windMph) || 6) };
+        }
+        const flagMat = new THREE.MeshStandardMaterial({
+          color: 0xf43f5e,
+          emissive: 0x7f1d1d,
+          roughness: 0.42,
+          side: THREE.DoubleSide,
+        });
+        const flagMesh = new THREE.Mesh(flagGeo, flagMat);
+        flagMesh.castShadow = true;
+        pennantPivot.add(flagMesh);
+      } else {
+        const flagGeo = THREE.ConeGeometry
+          ? new THREE.ConeGeometry(0.36, 1.35, 4)
+          : new THREE.CylinderGeometry(0, 0.36, 1.35, 4);
+        flagGeo.rotateZ?.(-Math.PI / 2);
+        const flagMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0x6b0f22, roughness: 0.35 });
+        const flagMesh = new THREE.Mesh(flagGeo, flagMat);
+        flagMesh.position?.set(0.66, 0, 0);
+        pennantPivot.add(flagMesh);
+      }
       grp.add(pennantPivot);
 
       // Fairway yardage stakes (100y / 150y / 200y) on longer holes
@@ -2143,8 +2270,8 @@
         return null;
       }
       const g = hole.green;
-      const cx = Number(g.cx) || 0;
-      const cy = Number(g.cy) || Number(hole.yds) || 137;
+      const cx = Number(g.surfaceCx ?? g.cx) || 0;
+      const cy = Number(g.surfaceCy ?? g.cy) || Number(hole.yds) || 137;
       const rx = Math.max(4, Number(g.rx) || 14);
       const ry = Math.max(4, Number(g.ry) || 14);
       const step = 1.5;
@@ -2170,6 +2297,7 @@
 
       const positions = [];
       const colors = [];
+      const beadSegs = [];
       const pushSeg = (ax, ay, bx, by, rgb) => {
         const ah = sampleHeightFt(hole, ax, ay) + 0.08;
         const bh = sampleHeightFt(hole, bx, by) + 0.08;
@@ -2198,8 +2326,8 @@
           if (y + step <= endY && ellipseRadiusRatio(x, y + step, g) <= 0.98) {
             pushSeg(x, y, x, y + step, rgb);
           }
-          // Tiny downhill break tick pointing down the gradient
-          if (r0 <= 0.90 && gradePct >= 0.6) {
+          // Downhill break tick + flowing luminous break bead trajectory
+          if (r0 <= 0.90 && gradePct >= 0.45) {
             const gx = Number(sl.slopeZ) || 0; // lateral dH/dx
             const gy = Number(sl.slopeX) || 0; // downrange dH/dy
             const gLen = Math.hypot(gx, gy);
@@ -2209,6 +2337,20 @@
               const ty = y - (gy / gLen) * tickLen;
               if (ellipseRadiusRatio(tx, ty, g) <= 0.98) {
                 pushSeg(x, y, tx, ty, rgb);
+              }
+              const flowLen = 1.35;
+              const fx = x - (gx / gLen) * flowLen;
+              const fy = y - (gy / gLen) * flowLen;
+              if (ellipseRadiusRatio(fx, fy, g) <= 0.95) {
+                const av = toThreeSceneCoords(y, sampleHeightFt(hole, x, y) + 0.14, x);
+                const bv = toThreeSceneCoords(fy, sampleHeightFt(hole, fx, fy) + 0.14, fx);
+                beadSegs.push({
+                  ax: av.x, ay: av.y, az: av.z,
+                  bx: bv.x, by: bv.y, bz: bv.z,
+                  rgb,
+                  speed: clamp(0.32 + gradePct * 0.16, 0.30, 1.35),
+                  phase: ((Math.abs(x * 7 + y * 13)) % 100) / 100,
+                });
               }
             }
           }
@@ -2235,6 +2377,41 @@
       const segMesh = new THREE.LineSegments(geo, mat);
       segMesh.name = 'green_slope_lines';
       grp.add(segMesh);
+
+      if (beadSegs.length > 0 && THREE.Points && THREE.PointsMaterial && THREE.Float32BufferAttribute) {
+        const bPos = new Float32Array(beadSegs.length * 3);
+        const bCol = new Float32Array(beadSegs.length * 3);
+        for (let i = 0; i < beadSegs.length; i += 1) {
+          const s = beadSegs[i];
+          const u = s.phase;
+          bPos[i * 3] = s.ax + (s.bx - s.ax) * u;
+          bPos[i * 3 + 1] = s.ay + (s.by - s.ay) * u;
+          bPos[i * 3 + 2] = s.az + (s.bz - s.az) * u;
+          bCol[i * 3] = s.rgb[0];
+          bCol[i * 3 + 1] = s.rgb[1];
+          bCol[i * 3 + 2] = s.rgb[2];
+        }
+        const bGeo = new THREE.BufferGeometry();
+        bGeo.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
+        bGeo.setAttribute('color', new THREE.Float32BufferAttribute(bCol, 3));
+        bGeo.computeBoundingSphere?.();
+        const bMatOpts = {
+          size: 0.28,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.94,
+          depthWrite: false,
+        };
+        if (THREE.AdditiveBlending !== undefined) bMatOpts.blending = THREE.AdditiveBlending;
+        const bMat = new THREE.PointsMaterial(bMatOpts);
+        const beadsPts = new THREE.Points(bGeo, bMat);
+        beadsPts.name = 'green_slope_beads';
+        grp.add(beadsPts);
+        breakBeadsMeta = { attr: bGeo.attributes.position, segs: beadSegs };
+      } else {
+        breakBeadsMeta = null;
+      }
+
       return grp;
     }
 
@@ -2543,21 +2720,38 @@
       if (aimLine) {
         aimLine.visible = !hideBall;
         if (!hideBall) {
+          const aimTgt = gameState?.aimTarget;
           const pinX = hole.green?.cx ?? 0;
           const pinY = hole.green?.cy ?? hole.yds ?? 137;
-          const rem = Math.max(1, Math.hypot(pinX - ball.x, pinY - ball.y));
-          const aimRad = Math.atan2(pinX - ball.x, pinY - ball.y) + ((Number(gameState?.aimOffsetDeg) || 0) * DEG_TO_RAD);
+          const endX = (aimTgt && Number.isFinite(Number(aimTgt.x))) ? Number(aimTgt.x) : null;
+          const endY = (aimTgt && Number.isFinite(Number(aimTgt.y))) ? Number(aimTgt.y) : null;
           const steps = 16;
           const coords = new Float32Array((steps + 1) * 3);
-          for (let i = 0; i <= steps; i += 1) {
-            const u = i / steps;
-            const px = ball.x + Math.sin(aimRad) * rem * u;
-            const py = ball.y + Math.cos(aimRad) * rem * u;
-            const hFt = sampleHeightFt(hole, px, py);
-            const tv = toThreeSceneCoords(py, hFt + 0.4, px);
-            coords[i * 3] = tv.x;
-            coords[i * 3 + 1] = tv.y;
-            coords[i * 3 + 2] = tv.z;
+          if (endX !== null && endY !== null) {
+            for (let i = 0; i <= steps; i += 1) {
+              const u = i / steps;
+              const px = ball.x + (endX - ball.x) * u;
+              const py = ball.y + (endY - ball.y) * u;
+              const hFt = sampleHeightFt(hole, px, py);
+              const tv = toThreeSceneCoords(py, hFt + 0.45, px);
+              coords[i * 3] = tv.x;
+              coords[i * 3 + 1] = tv.y;
+              coords[i * 3 + 2] = tv.z;
+            }
+          } else {
+            const rem = Math.max(1, Math.hypot(pinX - ball.x, pinY - ball.y));
+            const baseB = (hole?.shapeChallenge && lie === 'tee') ? 0 : Math.atan2(pinX - ball.x, pinY - ball.y);
+            const aimRad = baseB + ((Number(gameState?.aimOffsetDeg) || 0) * DEG_TO_RAD);
+            for (let i = 0; i <= steps; i += 1) {
+              const u = i / steps;
+              const px = ball.x + Math.sin(aimRad) * rem * u;
+              const py = ball.y + Math.cos(aimRad) * rem * u;
+              const hFt = sampleHeightFt(hole, px, py);
+              const tv = toThreeSceneCoords(py, hFt + 0.4, px);
+              coords[i * 3] = tv.x;
+              coords[i * 3 + 1] = tv.y;
+              coords[i * 3 + 2] = tv.z;
+            }
           }
           const newGeo = new THREE.BufferGeometry();
           if (typeof newGeo.setAttribute === 'function' && THREE.Float32BufferAttribute) {
@@ -2569,6 +2763,110 @@
           aimLine.geometry = newGeo;
         }
       }
+
+      updateAimReticle(THREE, hole, gameState);
+    }
+
+    function updateAimReticle(THREE, hole, gameState) {
+      if (!dynamicGroup || !hole) return;
+      const aimTgt = (gameState && gameState.lie !== 'holed') ? gameState.aimTarget : null;
+      const isGreenLike = (gameState?.lie === 'green');
+      const nextSig = aimTgt
+        ? `${aimTgt.x}|${aimTgt.y}|${aimTgt.carryYds}|${aimTgt.lateralYds}|${aimTgt.playsLikeYds}|${hole.id}|${isGreenLike ? 'g' : 'f'}`
+        : 'none';
+      if (nextSig === lastReticleSig) return;
+      lastReticleSig = nextSig;
+
+      if (aimReticleGroup) {
+        removeAndDisposeNode(dynamicGroup, aimReticleGroup);
+        aimReticleGroup = null;
+      }
+      if (!aimTgt || !THREE.Group) return;
+
+      const tX = Number(aimTgt.x) || 0;
+      const tY = Number(aimTgt.y) || 0;
+      const gFt = sampleHeightFt(hole, tX, tY);
+      const tv = toThreeSceneCoords(tY, gFt, tX);
+      const grp = new THREE.Group();
+      grp.name = 'aim_target_reticle';
+      grp.position?.set(tv.x, tv.y + 0.12, tv.z);
+
+      const rIn = isGreenLike ? 0.35 : 0.9;
+      const rOut = isGreenLike ? 0.72 : 2.3;
+      if (THREE.RingGeometry) {
+        const innerGeo = new THREE.RingGeometry(rIn * 0.75, rIn * 1.1, 24);
+        innerGeo.rotateX?.(-Math.PI / 2);
+        const innerMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false });
+        grp.add(new THREE.Mesh(innerGeo, innerMat));
+
+        const outerGeo = new THREE.RingGeometry(rOut * 0.85, rOut * 1.05, 32);
+        outerGeo.rotateX?.(-Math.PI / 2);
+        const outerMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false });
+        grp.add(new THREE.Mesh(outerGeo, outerMat));
+      }
+      if (THREE.BoxGeometry) {
+        const barLen = rOut * 2.35;
+        const barMat = new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.78 });
+        const barX = new THREE.Mesh(new THREE.BoxGeometry(barLen, 0.04, 0.14), barMat);
+        const barZ = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, barLen), barMat);
+        grp.add(barX);
+        grp.add(barZ);
+      }
+      if (THREE.CylinderGeometry) {
+        const poleH = isGreenLike ? 1.8 : 4.2;
+        const poleMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.72 });
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, poleH, 8), poleMat);
+        pole.position?.set(0, poleH * 0.5, 0);
+        grp.add(pole);
+        if (THREE.SphereGeometry) {
+          const orbMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+          const orb = new THREE.Mesh(new THREE.SphereGeometry(isGreenLike ? 0.12 : 0.24, 10, 8), orbMat);
+          orb.position?.set(0, poleH, 0);
+          grp.add(orb);
+        }
+      }
+
+      const Effects = getEffects();
+      if (Effects && typeof Effects.createFloatingTagSprite === 'function') {
+        const lat = Number(aimTgt.lateralYds) || 0;
+        const latTxt = isGreenLike
+          ? (Math.abs(lat) < 0.15 ? 'ON LINE' : `${(Math.abs(lat) * 3).toFixed(1)}FT ${lat > 0 ? 'R' : 'L'}`)
+          : (Math.abs(lat) < 0.4 ? 'ON LINE' : `${Math.abs(lat).toFixed(0)}Y ${lat > 0 ? 'R' : 'L'}`);
+        const distTxt = isGreenLike
+          ? `${Math.round((Number(aimTgt.carryYds) || 0) * 3)}FT`
+          : `${aimTgt.carryYds}Y`;
+        const playsTxt = isGreenLike
+          ? `PLAYS ${Math.round((Number(aimTgt.playsLikeYds) || 0) * 3)}FT`
+          : `PLAYS ${aimTgt.playsLikeYds}Y`;
+        const elev = Number(aimTgt.elevDeltaFt) || 0;
+        const elevTxt = elev === 0 ? 'LEVEL' : (elev > 0 ? `UP ${elev}FT` : `DN ${Math.abs(elev)}FT`);
+        const sp = Effects.createFloatingTagSprite(THREE, `${distTxt} · ${latTxt}`, `${elevTxt} · ${playsTxt}`, '#00e5ff');
+        if (sp) {
+          const sc = clamp((Number(aimTgt.carryYds) || 120) / 145, 0.55, 1.25);
+          sp.scale?.set(13.5 * sc, 3.8 * sc, 1);
+          sp.position?.set(0, (isGreenLike ? 3.2 : 6.6) * sc, 0);
+          grp.add(sp);
+        }
+      }
+
+      dynamicGroup.add(grp);
+      aimReticleGroup = grp;
+    }
+
+    function pickWorldPoint(ndcX, ndcY) {
+      const THREE = getTHREE();
+      if (!mounted || disposed || !THREE || !THREE.Raycaster || !THREE.Vector2 || !camera || !currentHole) {
+        return null;
+      }
+      const targets = [terrainMeshRef, ...(Array.isArray(waterMeshesRef) ? waterMeshesRef : [])].filter(Boolean);
+      if (!targets.length) return null;
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(new THREE.Vector2(Number(ndcX) || 0, Number(ndcY) || 0), camera);
+      const hits = raycaster.intersectObjects(targets, false);
+      if (!hits || !hits.length || !hits[0].point) return null;
+      const pt = hits[0].point;
+      if (!Number.isFinite(pt.x) || !Number.isFinite(pt.z)) return null;
+      return { x: pt.x, y: -pt.z };
     }
 
     function extractCurvePoints(THREE, flight) {
@@ -2637,11 +2935,261 @@
       return bestIdx;
     }
 
+    function buildStadiumProps(THREE, hole, gameState) {
+      const sa = hole && hole.stadiumArena;
+      if (!sa || !THREE.Group) return null;
+      const grp = new THREE.Group();
+      grp.name = 'stadium_arena_props';
+      const refs = { bonusBeacon: null, glassPanes: new Map(), bullseyeList: sa.bullseyes || [] };
+      const stState = (gameState && gameState.stadium) || {};
+      const shatteredSet = new Set(Array.isArray(stState.shatteredIds) ? stState.shatteredIds : []);
+
+      // 1. Covered Illuminated Hitting Bay Deck around Tee (x=0, y=0)
+      if (THREE.BoxGeometry) {
+        const deckMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6, metalness: 0.4 });
+        const neonCyanMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+        const neonEmMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+        const gFt = sampleHeightFt(hole, 0, 0);
+        const teeV = toThreeSceneCoords(0, gFt, 0);
+
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.25, 7.5), deckMat);
+        deck.position?.set(teeV.x, teeV.y - 0.10, teeV.z + 1.2);
+        deck.receiveShadow = true;
+        grp.add(deck);
+
+        // Side LED neon bay divider rails
+        const railGeo = new THREE.BoxGeometry(0.18, 0.14, 7.6);
+        for (const side of [-1, 1]) {
+          const rail = new THREE.Mesh(railGeo, neonCyanMat);
+          rail.position?.set(teeV.x + side * 5.65, teeV.y + 0.12, teeV.z + 1.2);
+          grp.add(rail);
+        }
+        // Forward bay launch line
+        const frontBar = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.12, 0.18), neonEmMat);
+        frontBar.position?.set(teeV.x, teeV.y + 0.12, teeV.z - 2.55);
+        grp.add(frontBar);
+      }
+
+      // 2. Concentric Glowing Topgolf-Style Bullseye Targets
+      if (Array.isArray(sa.bullseyes) && THREE.RingGeometry) {
+        const activeBonusIdx = Number.isInteger(stState.bonusTargetIdx) ? stState.bonusTargetIdx : 0;
+        sa.bullseyes.forEach((b, idx) => {
+          const gFt = sampleHeightFt(hole, b.x, b.y);
+          const tv = toThreeSceneCoords(b.y, gFt + 0.18, b.x);
+          const outerR = Math.max(4, Number(b.outerR) || 12);
+          const midR = Math.max(2, Number(b.midR) || outerR * 0.58);
+          const innerR = Math.max(0.9, Number(b.innerR) || outerR * 0.26);
+          const ringColors = [0x38bdf8, 0x34d399, 0xfacc15];
+          const ringRadii = [
+            [outerR - 0.45, outerR],
+            [midR - 0.42, midR],
+            [0.05, innerR],
+          ];
+          const tGrp = new THREE.Group();
+          tGrp.name = `stadium_bullseye_${b.id || idx}`;
+          tGrp.position?.set(tv.x, tv.y, tv.z);
+
+          // Dark recessed pit disc
+          if (THREE.CircleGeometry) {
+            const discGeo = new THREE.CircleGeometry(outerR, 32);
+            discGeo.rotateX?.(-Math.PI / 2);
+            const discMat = new THREE.MeshBasicMaterial({
+              color: 0x071224,
+              transparent: true,
+              opacity: 0.72,
+              depthWrite: false,
+            });
+            tGrp.add(new THREE.Mesh(discGeo, discMat));
+          }
+
+          ringRadii.forEach(([rIn, rOut], k) => {
+            const rGeo = new THREE.RingGeometry(rIn, rOut, 32);
+            rGeo.rotateX?.(-Math.PI / 2);
+            const rMat = new THREE.MeshBasicMaterial({
+              color: b.colorHex ? parseHexColor(b.colorHex, ringColors[k]) : ringColors[k],
+              transparent: true,
+              opacity: k === 2 ? 0.92 : 0.78,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            });
+            const m = new THREE.Mesh(rGeo, rMat);
+            m.position?.set(0, 0.04 * (k + 1), 0);
+            tGrp.add(m);
+          });
+
+          // Target distance flag pole at edge
+          if (THREE.CylinderGeometry) {
+            const pMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.85 });
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.12, 3.2, 8), pMat);
+            post.position?.set(0, 1.6, 0);
+            tGrp.add(post);
+          }
+
+          grp.add(tGrp);
+
+          if (idx === activeBonusIdx && THREE.TorusGeometry) {
+            const bGeo = new THREE.TorusGeometry(outerR * 0.42, 0.18, 8, 32);
+            bGeo.rotateX?.(Math.PI / 2);
+            const bMat = new THREE.MeshBasicMaterial({
+              color: 0xfacc15,
+              transparent: true,
+              opacity: 0.88,
+            });
+            const beacon = new THREE.Mesh(bGeo, bMat);
+            beacon.position?.set(tv.x, tv.y + 1.8, tv.z);
+            beacon.userData = { baseY: tv.y + 1.8 };
+            grp.add(beacon);
+            refs.bonusBeacon = beacon;
+          }
+        });
+      }
+
+      // 3. Floating Illuminated 3D Glass Break Windows
+      if (Array.isArray(sa.glassWindows) && THREE.BoxGeometry) {
+        const frameMat = new THREE.MeshStandardMaterial({
+          color: 0x1e293b,
+          emissive: 0x0e7490,
+          emissiveIntensity: 0.7,
+          roughness: 0.35,
+          metalness: 0.7,
+        });
+        for (const gw of sa.glassWindows) {
+          const wYds = Math.max(2.5, Number(gw.wYds) || 8);
+          const hFt = Math.max(4, Number(gw.hFt) || 12);
+          const hYds = hFt / 3.0;
+          const baseFt = sampleHeightFt(hole, gw.x, gw.y);
+          const tv = toThreeSceneCoords(gw.y, baseFt + Number(gw.elevFt || 18), gw.x);
+
+          const paneGrp = new THREE.Group();
+          paneGrp.name = `stadium_glass_${gw.id}`;
+          paneGrp.position?.set(tv.x, tv.y, tv.z);
+          paneGrp.visible = !shatteredSet.has(gw.id);
+
+          const glassColor = parseHexColor(gw.colorHex, 0x38bdf8);
+          const glassMat = new THREE.MeshStandardMaterial({
+            color: glassColor,
+            emissive: glassColor,
+            emissiveIntensity: 0.35,
+            roughness: 0.12,
+            metalness: 0.15,
+            transparent: true,
+            opacity: 0.44,
+            side: THREE.DoubleSide,
+          });
+          const pane = new THREE.Mesh(new THREE.BoxGeometry(wYds, hYds, 0.24), glassMat);
+          paneGrp.add(pane);
+
+          // Glowing neon frame edges
+          const rimMat = new THREE.MeshBasicMaterial({ color: glassColor });
+          const topBar = new THREE.Mesh(new THREE.BoxGeometry(wYds + 0.4, 0.28, 0.36), rimMat);
+          topBar.position?.set(0, hYds * 0.5, 0);
+          paneGrp.add(topBar);
+          const botBar = new THREE.Mesh(new THREE.BoxGeometry(wYds + 0.4, 0.28, 0.36), rimMat);
+          botBar.position?.set(0, -hYds * 0.5, 0);
+          paneGrp.add(botBar);
+          for (const sx of [-1, 1]) {
+            const sideBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, hYds + 0.3, 0.36), frameMat);
+            sideBar.position?.set(sx * (wYds * 0.5), 0, 0);
+            paneGrp.add(sideBar);
+          }
+
+          grp.add(paneGrp);
+          refs.glassPanes.set(gw.id, paneGrp);
+        }
+      }
+
+      // 4. Floodlit Long Drive Grid Boundary Rails & Yardage Bars
+      if (sa.longDriveGrid && THREE.BoxGeometry) {
+        const halfW = Number(sa.longDriveGrid.halfWidthYds) || 25;
+        const maxLen = Number(sa.longDriveGrid.lengthYds) || 350;
+        const railMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.85 });
+        const lineMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.62 });
+
+        // Left & Right white boundary glow lines segmented along terrain height
+        const step = 25;
+        for (const side of [-1, 1]) {
+          const sx = side * halfW;
+          for (let y0 = 25; y0 < maxLen; y0 += step) {
+            const y1 = Math.min(maxLen, y0 + step);
+            const midY = (y0 + y1) * 0.5;
+            const hFt = sampleHeightFt(hole, sx, midY) + 0.25;
+            const mv = toThreeSceneCoords(midY, hFt, sx);
+            const seg = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, y1 - y0), railMat);
+            seg.position?.set(mv.x, mv.y, mv.z);
+            grp.add(seg);
+          }
+        }
+        // Lit cross-yardage lines every 50y from 150y to maxLen
+        for (let wy = 150; wy <= maxLen; wy += 50) {
+          const hFt = sampleHeightFt(hole, 0, wy) + 0.22;
+          const cv = toThreeSceneCoords(wy, hFt, 0);
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2, 0.16, 0.28), lineMat);
+          bar.position?.set(cv.x, cv.y, cv.z);
+          grp.add(bar);
+        }
+        // Personal Best Stake if set
+        if (stState.bestDriveYds > 0 && THREE.CylinderGeometry) {
+          const pbY = clamp(Number(stState.bestDriveYds), 20, maxLen + 25);
+          const pbFt = sampleHeightFt(hole, 0, pbY);
+          const pbV = toThreeSceneCoords(pbY, pbFt, 0);
+          const stakeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+          const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 4.5, 10), stakeMat);
+          stake.position?.set(pbV.x, pbV.y + 2.25, pbV.z);
+          grp.add(stake);
+        }
+      }
+
+      stadiumRefs = refs;
+      return grp;
+    }
+
+    function updateGhostFlight(THREE, gameState) {
+      if (!ghostGroup) return;
+      const gf = gameState && gameState.ghostFlight;
+      if (gf === renderedGhostRef) return;
+      renderedGhostRef = gf || null;
+      while (ghostGroup.children && ghostGroup.children.length > 0) {
+        removeAndDisposeNode(ghostGroup, ghostGroup.children[ghostGroup.children.length - 1]);
+      }
+      if (!gf || !THREE.TubeGeometry || !THREE.CatmullRomCurve3) return;
+      const gPts = extractCurvePoints(THREE, gf);
+      if (gPts.length < 2) return;
+      const gCurve = new THREE.CatmullRomCurve3(gPts);
+      const segs = clamp(gPts.length * 2, 12, 72);
+      const gGeo = new THREE.TubeGeometry(gCurve, segs, 0.085, 5, false);
+      const gMat = new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      });
+      ghostGroup.add(new THREE.Mesh(gGeo, gMat));
+
+      const endP = gPts[gPts.length - 1];
+      if (THREE.SphereGeometry && endP) {
+        const bGeo = new THREE.SphereGeometry(0.24, 10, 8);
+        const bMat = new THREE.MeshBasicMaterial({
+          color: 0xfde047,
+          transparent: true,
+          opacity: 0.56,
+        });
+        const gBall = new THREE.Mesh(bGeo, bMat);
+        gBall.position?.set(endP.x, endP.y + 0.24, endP.z);
+        ghostGroup.add(gBall);
+      }
+    }
+
     function buildTrajectoryRibbon(THREE, pts, isWater, isPutt, flight = null) {
       if (!flightGroup || !pts || pts.length < 2 || !THREE.TubeGeometry || !THREE.CatmullRomCurve3) return null;
       clearFlightMeshes();
 
-      const colorHex = isWater ? 0xfb7185 : 0x22d3ee;
+      const stHit = flight && flight.stadiumHit;
+      let colorHex = 0x22d3ee;
+      if (isWater) colorHex = 0xfb7185;
+      else if (flight && flight.collision) colorHex = 0xf97316;
+      else if (flight && (flight.outcome === 'holed' || stHit?.rackClear || (stHit?.multiplier || 1) >= 2)) colorHex = 0xfacc15;
+      else if (flight && (flight.lie === 'green' || flight.shapeEval?.passed || stHit?.kind === 'bullseye' || stHit?.kind === 'glass')) colorHex = 0x10f296;
+
       const radialSegs = 6;
       const carryIdx = (!isPutt && !isWater) ? findCarrySplitIndex(pts, flight) : (pts.length - 1);
       const hasRollTail = !isPutt && !isWater && carryIdx >= 2 && carryIdx <= pts.length - 3;
@@ -2651,21 +3199,48 @@
       const coreSegs = clamp(airPts.length * 2, 12, 96);
       const haloSegs = Math.max(10, Math.floor(coreSegs * 0.7));
 
-      const coreGeo = new THREE.TubeGeometry(airCurve, coreSegs, isPutt ? 0.055 : 0.11, radialSegs, false);
-      const coreMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.94 });
+      const coreGeo = new THREE.TubeGeometry(airCurve, coreSegs, isPutt ? 0.055 : 0.115, radialSegs, false);
+      const coreMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.96 });
       flightGroup.add(new THREE.Mesh(coreGeo, coreMat));
 
-      const haloGeo = new THREE.TubeGeometry(airCurve, haloSegs, isPutt ? 0.11 : 0.22, radialSegs, false);
-      const haloMat = new THREE.MeshBasicMaterial({
+      const haloGeo = new THREE.TubeGeometry(airCurve, haloSegs, isPutt ? 0.12 : 0.27, radialSegs, false);
+      const haloMatOpts = {
         color: colorHex,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.34,
         depthWrite: false,
-      });
+      };
+      if (THREE.AdditiveBlending !== undefined) haloMatOpts.blending = THREE.AdditiveBlending;
+      const haloMat = new THREE.MeshBasicMaterial(haloMatOpts);
       flightGroup.add(new THREE.Mesh(haloGeo, haloMat));
 
       const coreTotal = coreGeo.index ? coreGeo.index.count : (coreSegs * radialSegs * 6);
       const haloTotal = haloGeo.index ? haloGeo.index.count : (haloSegs * radialSegs * 6);
+
+      // 3D Apex / Shot Outcome Callout Tag at peak of flight arc
+      const Effects = getEffects();
+      if (Effects && !isPutt && flight && (flight.carryYds > 12 || stHit)) {
+        let peakPt = airPts[0];
+        for (const p of airPts) {
+          if (p.y > peakPt.y) peakPt = p;
+        }
+        const tagTitle = stHit?.points > 0
+          ? `+${stHit.points} PTS`
+          : flight.collision
+            ? flight.collision.label || 'TREE HIT'
+            : `${Math.round(flight.carryYds || 0)}Y CARRY`;
+        const tagSub = stHit?.label
+          ? stHit.label
+          : (flight.apexFt > 0 ? `APEX ${Math.round(flight.apexFt)} FT` : '');
+        const accentCss = isWater ? '#fb7185' : colorHex === 0xfacc15 ? '#facc15' : colorHex === 0x10f296 ? '#34d399' : '#22d3ee';
+        const sprite = Effects.createFloatingTagSprite(THREE, tagTitle, tagSub, accentCss);
+        if (sprite && peakPt) {
+          const distScale = clamp((Number(flight.carryYds) || 120) / 145, 0.65, 1.35);
+          sprite.scale?.set(15.5 * distScale, 4.4 * distScale, 1);
+          sprite.position?.set(peakPt.x, peakPt.y + 4.8 * distScale, peakPt.z);
+          flightGroup.add(sprite);
+        }
+      }
 
       let tailCurve = null;
       let tailCoreGeo = null;
@@ -2682,15 +3257,15 @@
         tailCurve = new THREE.CatmullRomCurve3(tailPts);
         tailCoreSegs = clamp(tailPts.length * 2, 8, 48);
         tailHaloSegs = Math.max(6, Math.floor(tailCoreSegs * 0.75));
-        tailCoreGeo = new THREE.TubeGeometry(tailCurve, tailCoreSegs, 0.042, radialSegs, false);
-        const tailCoreMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.80 });
+        tailCoreGeo = new THREE.TubeGeometry(tailCurve, tailCoreSegs, 0.045, radialSegs, false);
+        const tailCoreMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85 });
         flightGroup.add(new THREE.Mesh(tailCoreGeo, tailCoreMat));
 
-        tailHaloGeo = new THREE.TubeGeometry(tailCurve, tailHaloSegs, 0.085, radialSegs, false);
+        tailHaloGeo = new THREE.TubeGeometry(tailCurve, tailHaloSegs, 0.095, radialSegs, false);
         const tailHaloMat = new THREE.MeshBasicMaterial({
-          color: 0x67e8f9,
+          color: colorHex,
           transparent: true,
-          opacity: 0.18,
+          opacity: 0.22,
           depthWrite: false,
         });
         flightGroup.add(new THREE.Mesh(tailHaloGeo, tailHaloMat));
@@ -2699,12 +3274,12 @@
         tailHaloTotal = tailHaloGeo.index ? tailHaloGeo.index.count : (tailHaloSegs * radialSegs * 6);
 
         if (THREE.RingGeometry) {
-          const pmGeo = new THREE.RingGeometry(0.18, 0.34, 24);
+          const pmGeo = new THREE.RingGeometry(0.18, 0.36, 24);
           pmGeo.rotateX?.(-Math.PI / 2);
           const pmMat = new THREE.MeshBasicMaterial({
             color: 0xa5f3fc,
             transparent: true,
-            opacity: 0.85,
+            opacity: 0.88,
             side: THREE.DoubleSide,
             depthWrite: false,
           });
@@ -2777,6 +3352,156 @@
       return { tip: p0 || fullPts[0], prev: fullPts[Math.max(0, idx - 1)] };
     }
 
+    function applyAtmosphere(THREE, presetId = activeAtmosphere, hole = currentHole, bounds = null) {
+      const Effects = getEffects();
+      const preset = Effects ? Effects.resolvePreset(presetId) : {
+        id: 'daylight', fogHex: 0x285073, fogNearMin: 185, fogFarBonus: 480,
+        sunColorHex: 0xfff1d0, sunIntensity: 1.95, sunDir: [0.58, 0.56, 0.59],
+        hemiSkyHex: 0x9bd3ff, hemiGroundHex: 0x264e32, hemiIntensity: 0.95,
+        ambientHex: 0xdbeafe, ambientIntensity: 0.36, exposure: 1.15, isNight: false,
+      };
+      activeAtmosphere = preset.id;
+
+      if (skyDomeObj && typeof skyDomeObj.setPreset === 'function') {
+        skyDomeObj.setPreset(preset.id);
+      }
+      if (scene) {
+        if (typeof THREE.Color === 'function' && scene.background && typeof scene.background.setHex === 'function') {
+          scene.background.setHex(preset.fogHex);
+        }
+        if (scene.fog) {
+          if (scene.fog.color && typeof scene.fog.color.setHex === 'function') scene.fog.color.setHex(preset.fogHex);
+          const holeYds = Number(hole?.yds) || 150;
+          scene.fog.near = Math.max(preset.fogNearMin || 185, Math.round(holeYds * 0.42));
+          scene.fog.far = Math.max(640, holeYds + (preset.fogFarBonus || 480));
+        }
+      }
+      if (ambientLight) {
+        ambientLight.color?.setHex?.(preset.ambientHex);
+        ambientLight.intensity = preset.ambientIntensity;
+      }
+      if (hemiLight) {
+        hemiLight.color?.setHex?.(preset.hemiSkyHex);
+        hemiLight.groundColor?.setHex?.(preset.hemiGroundHex);
+        hemiLight.intensity = preset.hemiIntensity;
+      }
+      if (sunLight) {
+        sunLight.color?.setHex?.(preset.sunColorHex);
+        sunLight.intensity = preset.sunIntensity;
+        if (Array.isArray(preset.sunDir) && sunLight.position?.set) {
+          sunLight.position.set(preset.sunDir[0] * 180, Math.max(25, preset.sunDir[1] * 180), preset.sunDir[2] * 180);
+        }
+      }
+      if (renderer && 'toneMappingExposure' in renderer) {
+        renderer.toneMappingExposure = preset.exposure;
+      }
+      if (Effects && waterMats.length) {
+        const curNow = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+        const tSecNow = ambientStartMs ? Math.max(0, (curNow - ambientStartMs) * 0.001) : 0;
+        for (const wm of waterMats) {
+          Effects.updateAnimatedWaterUniforms(THREE, wm, tSecNow, preset.id);
+        }
+      }
+      if (holeGroup && hole && Effects) {
+        const needFlood = Boolean(preset.isNight || hole.theme === 'neon_stadium');
+        if (needFlood && !floodlightsGroup) {
+          const b = bounds || computeTerrainBounds(hole);
+          floodlightsGroup = Effects.createStadiumFloodlights(THREE, hole, b, sampleHeightFt, toThreeSceneCoords);
+          if (floodlightsGroup) holeGroup.add(floodlightsGroup);
+        } else if (!needFlood && floodlightsGroup) {
+          removeAndDisposeNode(holeGroup, floodlightsGroup);
+          floodlightsGroup = null;
+        }
+      }
+      return activeAtmosphere;
+    }
+
+    function updateSceneAnimations(nowMs) {
+      const THREE = getTHREE();
+      if (!THREE || !mounted || disposed || contextLost) return;
+      if (!ambientStartMs) {
+        ambientStartMs = nowMs;
+        ambientLastMs = nowMs;
+      }
+      const tSec = Math.max(0, (nowMs - ambientStartMs) * 0.001);
+      const dtSec = clamp((nowMs - ambientLastMs) * 0.001, 0, 0.08);
+      ambientLastMs = nowMs;
+
+      if (skyDomeObj) skyDomeObj.update(tSec);
+      const Effects = getEffects();
+      if (Effects && waterMats.length) {
+        for (const wm of waterMats) Effects.updateAnimatedWaterUniforms(THREE, wm, tSec);
+      }
+      if (windMotes) windMotes.update(dtSec, tSec);
+      if (flagClothObj && flagClothObj.geo && flagClothObj.geo.attributes?.position) {
+        const pos = flagClothObj.geo.attributes.position;
+        const { baseX, baseY, baseZ, windMph } = flagClothObj;
+        const amp = clamp(windMph / 18, 0.08, 0.28);
+        const freq = clamp(2.8 + windMph * 0.35, 3.0, 9.0);
+        for (let i = 0; i < pos.count; i += 1) {
+          const u = clamp(baseX[i] / 1.42, 0, 1);
+          const wave = Math.sin(u * 6.2 - tSec * freq) * amp * u;
+          const flutter = Math.cos(u * 9.0 - tSec * (freq * 1.4) + baseY[i] * 3.0) * (amp * 0.25) * u;
+          pos.setZ(i, baseZ[i] + wave + flutter);
+        }
+        pos.needsUpdate = true;
+      }
+      if (breakBeadsMeta && greenGridGroup && greenGridGroup.visible && breakBeadsMeta.attr) {
+        const { attr, segs } = breakBeadsMeta;
+        const arr = attr.array;
+        for (let i = 0; i < segs.length; i += 1) {
+          const s = segs[i];
+          const u = (s.phase + tSec * s.speed) % 1.0;
+          arr[i * 3] = s.ax + (s.bx - s.ax) * u;
+          arr[i * 3 + 1] = s.ay + (s.by - s.ay) * u;
+          arr[i * 3 + 2] = s.az + (s.bz - s.az) * u;
+        }
+        attr.needsUpdate = true;
+      }
+      if (stadiumRefs && stadiumRefs.bonusBeacon) {
+        const b = stadiumRefs.bonusBeacon;
+        const baseY = b.userData?.baseY ?? (b.position?.y || 1.8);
+        if (b.position) b.position.y = baseY + Math.sin(tSec * 3.2) * 0.45;
+        if (b.material) b.material.opacity = 0.65 + 0.30 * Math.sin(tSec * 4.5);
+      }
+      if (fxManager) fxManager.update(dtSec);
+    }
+
+    function stopAmbientLoop() {
+      ambientRafId = cancelRaf(ambientRafId);
+    }
+
+    function startAmbientLoop() {
+      if (
+        ambientRafId !== null
+        || !mounted
+        || disposed
+        || contextLost
+        || typeof requestAnimationFrame !== 'function'
+        || typeof document === 'undefined'
+        || prefersReducedMotion()
+      ) {
+        return;
+      }
+      ambientStartMs = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+      ambientLastMs = ambientStartMs;
+      const tick = (now) => {
+        ambientRafId = null;
+        if (!mounted || disposed || contextLost) return;
+        const hidden = typeof document !== 'undefined' && document.hidden;
+        if (!hidden) {
+          updateSceneAnimations(now || Date.now());
+          if (!flightAnimActive && !flyoverActive && camTransRafId === null) {
+            renderFrame();
+          }
+        } else {
+          ambientLastMs = now || Date.now();
+        }
+        ambientRafId = requestAnimationFrame(tick);
+      };
+      ambientRafId = requestAnimationFrame(tick);
+    }
+
     function mount(canvasArg) {
       if (disposed) return false;
       if (mounted) return true;
@@ -2835,10 +3560,12 @@
       }
 
       if (typeof THREE.AmbientLight === 'function') {
-        scene.add(new THREE.AmbientLight(0xdbeafe, 0.36));
+        ambientLight = new THREE.AmbientLight(0xdbeafe, 0.36);
+        scene.add(ambientLight);
       }
       if (typeof THREE.HemisphereLight === 'function') {
-        scene.add(new THREE.HemisphereLight(0x9bd3ff, 0x264e32, 0.95));
+        hemiLight = new THREE.HemisphereLight(0x9bd3ff, 0x264e32, 0.95);
+        scene.add(hemiLight);
       }
       if (typeof THREE.DirectionalLight === 'function') {
         const sun = new THREE.DirectionalLight(0xfff1d0, 1.95);
@@ -2885,6 +3612,7 @@
           contextLost = true;
           const pendingFlight = activeFlightRef;
           const pendingCb = activeFlightCb;
+          stopAmbientLoop();
           cancelAllAnimations();
           pendingCb?.(pendingFlight);
         };
@@ -2894,6 +3622,8 @@
             const holeToReload = currentHole;
             currentHole = null;
             loadHole(holeToReload, lastGameState);
+          } else {
+            startAmbientLoop();
           }
           if (lastGameState) {
             syncState(lastGameState);
@@ -2903,6 +3633,45 @@
         };
         targetCanvas.addEventListener('webglcontextlost', onContextLost, false);
         targetCanvas.addEventListener('webglcontextrestored', onContextRestored, false);
+
+        onPointerDown = (ev) => {
+          if (!ev || (ev.button !== undefined && ev.button !== 0)) return;
+          ptrDownPos = { x: Number(ev.clientX) || 0, y: Number(ev.clientY) || 0, pointerId: ev.pointerId };
+        };
+        onPointerUp = (ev) => {
+          if (!ptrDownPos || !ev || (ev.button !== undefined && ev.button !== 0)) {
+            if (!ev || ev.pointerId === undefined || ptrDownPos?.pointerId === ev.pointerId) ptrDownPos = null;
+            return;
+          }
+          if (ptrDownPos.pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== ptrDownPos.pointerId) {
+            return;
+          }
+          if (!onCourseClickCb || !currentHole || flightAnimActive) {
+            ptrDownPos = null;
+            return;
+          }
+          const dx = (Number(ev.clientX) || 0) - ptrDownPos.x;
+          const dy = (Number(ev.clientY) || 0) - ptrDownPos.y;
+          ptrDownPos = null;
+          if (Math.hypot(dx, dy) > 5.5) return; // Dragged camera (OrbitControls), not a click-to-aim tap
+          const rect = typeof targetCanvas.getBoundingClientRect === 'function' ? targetCanvas.getBoundingClientRect() : null;
+          const w = Math.max(1, Number(rect?.width) || targetCanvas.clientWidth || lastLogicalW || 640);
+          const h = Math.max(1, Number(rect?.height) || targetCanvas.clientHeight || lastLogicalH || 360);
+          const left = Number(rect?.left) || 0;
+          const top = Number(rect?.top) || 0;
+          const ndcX = (((Number(ev.clientX) || 0) - left) / w) * 2 - 1;
+          const ndcY = -(((Number(ev.clientY) || 0) - top) / h) * 2 + 1;
+          const hit = pickWorldPoint(ndcX, ndcY);
+          if (hit) {
+            try { onCourseClickCb(hit); } catch (_) {}
+          }
+        };
+        onPointerCancel = () => {
+          ptrDownPos = null;
+        };
+        targetCanvas.addEventListener('pointerdown', onPointerDown, false);
+        targetCanvas.addEventListener('pointerup', onPointerUp, false);
+        targetCanvas.addEventListener('pointercancel', onPointerCancel, false);
       }
 
       mounted = true;
@@ -2911,12 +3680,17 @@
         currentHole = null;
         loadHole(pending, lastGameState);
       }
+      startAmbientLoop();
       return true;
     }
 
     function loadHole(holeOrIdx, gameState = null) {
+      const prevCourseId = currentCourseId;
       if (gameState && gameState.courseId) {
         currentCourseId = gameState.courseId;
+      }
+      if (currentCourseId !== prevCourseId) {
+        userTouchedAtmosphere = false;
       }
       const hole = resolveHole(holeOrIdx, gameState);
       if (!hole) return false;
@@ -2928,17 +3702,32 @@
       if (!THREE) return false;
 
       cancelAllAnimations();
+      if (fxManager) fxManager.clear();
       removeAndDisposeNode(scene, holeGroup);
       removeAndDisposeNode(scene, dynamicGroup);
       removeAndDisposeNode(scene, flightGroup);
+      removeAndDisposeNode(scene, fxGroup);
       ballMesh = null;
       shadowMesh = null;
       aimLine = null;
+      aimReticleGroup = null;
+      lastReticleSig = null;
+      lastAimFramingSig = null;
+      terrainMeshRef = null;
+      waterMeshesRef = [];
       gimmeMesh = null;
       greenGridGroup = null;
+      ghostGroup = null;
+      floodlightsGroup = null;
+      windMotes = null;
+      flagClothObj = null;
+      breakBeadsMeta = null;
+      stadiumRefs = null;
+      waterMats = [];
       teeMarkers = [];
       currentGimmeFt = null;
       renderedFlightRef = null;
+      renderedGhostRef = null;
 
       const holes = getHolesForState(gameState);
       const foundIdx = holes.findIndex((h) => h.id === hole.id);
@@ -2946,22 +3735,29 @@
         ? foundIdx
         : (typeof gameState?.holeIdx === 'number' ? gameState.holeIdx : (typeof holeOrIdx === 'number' ? holeOrIdx : -1));
 
-      if (scene.fog) {
-        scene.fog.near = Math.max(185, Math.round((hole.yds || 150) * 0.42));
-        scene.fog.far = Math.max(640, (hole.yds || 150) + 480);
-      }
       if (controls) {
         controls.maxDistance = Math.max(680, (hole.yds || 150) + 280);
       }
 
       holeGroup = new THREE.Group();
       dynamicGroup = new THREE.Group();
+      ghostGroup = new THREE.Group();
       flightGroup = new THREE.Group();
+      fxGroup = new THREE.Group();
       scene.add(holeGroup);
       scene.add(dynamicGroup);
+      dynamicGroup.add(ghostGroup);
       scene.add(flightGroup);
+      scene.add(fxGroup);
+
+      const Effects = getEffects();
+      fxManager = Effects ? Effects.createParticleFxManager(THREE, fxGroup) : null;
 
       const bounds = computeTerrainBounds(hole);
+      const targetAtmo = userTouchedAtmosphere
+        ? userAtmosphere
+        : (hole.defaultAtmosphere || (hole.theme === 'neon_stadium' ? 'night' : userAtmosphere));
+
       if (sunLight) {
         const halfW = Math.max(80, Math.max(Math.abs(bounds.minX), Math.abs(bounds.maxX)) + 20);
         const halfD = Math.max(80, (bounds.maxY - bounds.minY) * 0.55 + 20);
@@ -2982,8 +3778,13 @@
           cam.updateProjectionMatrix?.();
         }
       }
-      holeGroup.add(buildTerrainMesh(THREE, hole, bounds));
+      applyAtmosphere(THREE, targetAtmo, hole, bounds);
+
+      terrainMeshRef = buildTerrainMesh(THREE, hole, bounds);
+      holeGroup.add(terrainMeshRef);
+      waterMeshesRef = [];
       for (const wm of buildWaterMeshes(THREE, hole, bounds)) {
+        waterMeshesRef.push(wm);
         holeGroup.add(wm);
       }
       const skirtMesh = buildHorizonSkirt(THREE, hole);
@@ -2997,12 +3798,25 @@
       if (teeBoxes) holeGroup.add(teeBoxes);
       const landmarks = buildLandmarks(THREE, hole);
       if (landmarks) holeGroup.add(landmarks);
+      const stadiumProps = buildStadiumProps(THREE, hole, gameState || lastGameState);
+      if (stadiumProps) holeGroup.add(stadiumProps);
       const shapeGuide = buildShapeGuide(THREE, hole, (gameState || lastGameState)?.handedness || 'RH');
       if (shapeGuide) holeGroup.add(shapeGuide);
       const nativeUnderstory = buildNativeUnderstory(THREE, hole);
       if (nativeUnderstory) holeGroup.add(nativeUnderstory);
       for (const tm of buildTreeInstancedMeshes(THREE, hole)) {
         holeGroup.add(tm);
+      }
+      if (Effects && !hole.stadiumArena) {
+        windMotes = Effects.createWindParticles(
+          THREE,
+          bounds,
+          hole.windVecX || 0.5,
+          hole.windVecY || 0.5,
+          hole.windMph || 6,
+          activeAtmosphere === 'night'
+        );
+        if (windMotes && windMotes.mesh) holeGroup.add(windMotes.mesh);
       }
 
       const stateForHole = gameState || lastGameState;
@@ -3011,9 +3825,12 @@
       updateGreenGridVisibility();
       const gimmeFt = stateForHole && typeof stateForHole.gimmeFt === 'number' ? stateForHole.gimmeFt : 8;
       rebuildGimmeTorus(gimmeFt);
+      updateGhostFlight(THREE, stateForHole);
       updateBallAndAim(hole, stateForHole);
       applyCameraFraming(cameraMode, stateForHole?.ballPos);
       lastFramedBallSig = stateForHole?.ballPos ? `${stateForHole.ballPos.x},${stateForHole.ballPos.y}` : '0,0';
+      lastAimFramingSig = `${Number(stateForHole?.aimOffsetDeg) || 0}|${stateForHole?.aimTarget?.x ?? ''}|${stateForHole?.aimTarget?.y ?? ''}`;
+      startAmbientLoop();
       renderFrame();
       return true;
     }
@@ -3022,6 +3839,7 @@
       if (!gameState || typeof gameState !== 'object') return false;
       lastGameState = gameState;
       if (!mounted || disposed || !scene) return false;
+      const THREE = getTHREE();
 
       const holes = getHolesForState(gameState);
       const hasIdx = typeof gameState.holeIdx === 'number';
@@ -3058,19 +3876,42 @@
 
       if (!flightAnimActive) {
         updateBallAndAim(currentHole, gameState);
+        if (THREE) updateGhostFlight(THREE, gameState);
+      }
+      if (stadiumRefs && gameState.stadium) {
+        const shSet = new Set(Array.isArray(gameState.stadium.shatteredIds) ? gameState.stadium.shatteredIds : []);
+        stadiumRefs.glassPanes.forEach((paneGrp, winId) => {
+          paneGrp.visible = !shSet.has(winId);
+        });
+        if (stadiumRefs.bonusBeacon && Array.isArray(stadiumRefs.bullseyeList)) {
+          const b = stadiumRefs.bullseyeList[gameState.stadium.bonusTargetIdx];
+          if (b && currentHole) {
+            const gFt = sampleHeightFt(currentHole, b.x, b.y);
+            const tv = toThreeSceneCoords(b.y, gFt + 0.18, b.x);
+            stadiumRefs.bonusBeacon.position?.set(tv.x, tv.y + 1.8, tv.z);
+            if (stadiumRefs.bonusBeacon.userData) {
+              stadiumRefs.bonusBeacon.userData.baseY = tv.y + 1.8;
+            }
+          }
+        }
       }
 
       const keepShapeTeeView = Boolean(currentHole?.shapeChallenge && gameState.lastFlight?.shapeEval && cameraMode === 'tee');
       const ballSig = gameState.ballPos ? `${gameState.ballPos.x},${gameState.ballPos.y}` : '0,0';
-      if (ballSig !== lastFramedBallSig && !flightAnimActive && !flyoverActive && !keepShapeTeeView) {
+      const aimFramingSig = `${Number(gameState.aimOffsetDeg) || 0}|${gameState.aimTarget?.x ?? ''}|${gameState.aimTarget?.y ?? ''}`;
+      const ballChanged = ballSig !== lastFramedBallSig;
+      const aimChanged = aimFramingSig !== lastAimFramingSig;
+      if ((ballChanged || (aimChanged && (cameraMode === 'tee' || cameraMode === 'broadcast'))) && !flightAnimActive && !flyoverActive && !keepShapeTeeView) {
         camTransRafId = cancelRaf(camTransRafId);
         lastFramedBallSig = ballSig;
+        lastAimFramingSig = aimFramingSig;
         applyCameraFraming(cameraMode, gameState.ballPos);
+      } else {
+        lastAimFramingSig = aimFramingSig;
       }
 
       const fl = gameState.lastFlight;
       if (fl && !flightAnimActive && fl !== renderedFlightRef && (fl.holeIdx === undefined || fl.holeIdx === currentHoleIdx)) {
-        const THREE = getTHREE();
         const pts = THREE ? extractCurvePoints(THREE, fl) : [];
         if (THREE && pts.length >= 2) {
           buildTrajectoryRibbon(THREE, pts, fl.outcome === 'water', Boolean(fl.isPutt), fl);
@@ -3124,6 +3965,47 @@
       const isPutt = Boolean(flight.isPutt);
       ensureDynamicMarkers(THREE);
       const ribbon = buildTrajectoryRibbon(THREE, fullPts, isWater, isPutt, flight);
+      const startPt0 = fullPts[0];
+      const noMotion = prefersReducedMotion();
+      if (fxManager && startPt0 && !isPutt && !noMotion) {
+        fxManager.emitDivot(startPt0, lastGameState?.lie || 'fairway');
+      }
+      try {
+        onFlightEventCb?.({
+          type: 'impact',
+          club: flight.club,
+          ballSpeed: flight.ballSpeed,
+          strikeLocation: flight.strikeLocation,
+        });
+      } catch (_) {}
+
+      const emitLandingEffects = () => {
+        const endPt = fullPts[fullPts.length - 1];
+        if (fxManager && endPt && !noMotion) {
+          if (isWater) {
+            fxManager.emitWaterPlume(endPt, currentWaterSurfaceFt / 3.0);
+          } else if (flight.lie === 'bunker') {
+            fxManager.emitSandBurst(endPt);
+          } else if (
+            flight.outcome === 'holed'
+            || flight.stadiumHit?.bullseye
+            || flight.stadiumHit?.rackClear
+            || flight.shapeEval?.passed
+          ) {
+            fxManager.emitCelebration(endPt);
+          }
+        }
+        try {
+          onFlightEventCb?.({
+            type: 'landing',
+            outcome: flight.outcome,
+            lie: flight.lie,
+            stadiumHit: flight.stadiumHit,
+            isWater,
+            isPutt,
+          });
+        } catch (_) {}
+      };
 
       const finishFlight = () => {
         if (ribbon) {
@@ -3136,6 +4018,7 @@
         if (isWater) {
           createSplashRing(THREE, fullPts[fullPts.length - 1]);
         }
+        emitLandingEffects();
         if (lastGameState) {
           updateBallAndAim(currentHole, lastGameState);
         }
@@ -3163,6 +4046,19 @@
       const startTs = typeof performance !== 'undefined' && typeof performance.now === 'function'
         ? performance.now()
         : Date.now();
+      let prevTs = startTs;
+      let weightedMs = 0;
+      let collFired = false;
+      let glassFired = false;
+      const isExcitingBroadcast = Boolean(
+        cameraMode === 'broadcast' && !isPutt && (
+          flight.outcome === 'holed'
+          || (flight.proxFt != null && flight.proxFt !== '' && Number.isFinite(Number(flight.proxFt)) && Number(flight.proxFt) <= 12)
+          || flight.collision
+          || flight.stadiumHit?.kind === 'glass'
+          || flight.stadiumHit?.bullseye
+        )
+      );
       const hole = currentHole;
       const startPt = fullPts[0];
       const endPt = fullPts[fullPts.length - 1];
@@ -3184,11 +4080,18 @@
           flightAnimActive = false;
           return;
         }
-        const elapsed = (now || Date.now()) - startTs;
-        const u = clamp(elapsed / durMs, 0.04, 1.0);
+        const curNow = now || Date.now();
+        const rawDt = Math.max(0, Math.min(2000, curNow - prevTs));
+        prevTs = curNow;
+        const preU = clamp(weightedMs / durMs, 0, 1);
+        const timeScale = (isExcitingBroadcast && preU >= 0.62) ? 0.45 : 1.0;
+        weightedMs += rawDt * timeScale;
+        const u = clamp(weightedMs / durMs, 0.04, 1.0);
         const cf = ribbon && ribbon.carryFrac > 0 ? ribbon.carryFrac : 1;
         const airU = clamp(u / cf, 0, 1);
         const tailU = cf < 1 ? clamp((u - cf) / Math.max(1e-4, 1 - cf), 0, 1) : 0;
+
+        if (ambientRafId === null) updateSceneAnimations(curNow);
 
         if (ribbon) {
           const coreSegDrawn = Math.max(1, Math.round(airU * ribbon.coreSegs));
@@ -3235,6 +4138,24 @@
           shadowMesh.position?.set(tip.x, groundFt / 3.0 + 0.05, tip.z);
         }
 
+        if (!collFired && flight.collision && u >= (flight.collision.progressFrac || 0.35) && tip) {
+          collFired = true;
+          fxManager?.emitLeafBurst(tip, flight.collision.kind === 'trunk');
+          try {
+            onFlightEventCb?.({ type: 'collision', kind: flight.collision.kind, label: flight.collision.label });
+          } catch (_) {}
+        }
+
+        if (!glassFired && flight.stadiumHit?.kind === 'glass' && u >= (flight.stadiumHit.progressFrac || 0.40) && tip) {
+          glassFired = true;
+          const pane = stadiumRefs?.glassPanes?.get(flight.stadiumHit.windowId);
+          if (pane) pane.visible = false;
+          fxManager?.emitGlassShatter(tip);
+          try {
+            onFlightEventCb?.({ type: 'glass_shatter', points: flight.stadiumHit.points, windowId: flight.stadiumHit.windowId });
+          } catch (_) {}
+        }
+
         if (cameraMode === 'chase' && tip && endPt) {
           const sideX = -chordUz;
           const sideZ = chordUx;
@@ -3272,6 +4193,43 @@
           } else {
             setCameraPose(desiredCam, desiredTgt);
           }
+        } else if (cameraMode === 'broadcast' && tip && endPt) {
+          // Multi-angle PGA TV Director: Launch ShotTracer -> Side Drone Apex -> Hero Greenside Lookback
+          const sideX = -chordUz;
+          const sideZ = chordUx;
+          const shortScale = isPutt ? 0.45 : clamp(chordLen / 35, 0.45, 1.0);
+          let bCam;
+          let bTgt;
+          if (u < 0.28) {
+            const behind = 15 * shortScale;
+            bCam = {
+              x: startPt.x - chordUx * behind + sideX * (2.6 * shortScale),
+              y: startPt.y + 3.2 * shortScale,
+              z: startPt.z - chordUz * behind + sideZ * (2.6 * shortScale),
+            };
+            bTgt = { x: tip.x, y: Math.max(startPt.y + 1.0, tip.y * 0.88), z: tip.z };
+          } else if (u < 0.66) {
+            const sideDist = clamp(chordLen * 0.24, 14, 34) * shortScale;
+            bCam = {
+              x: tip.x - chordUx * (7 * shortScale) + sideX * sideDist,
+              y: Math.max(tip.y + 5.5, endPt.y + 8.5),
+              z: tip.z - chordUz * (7 * shortScale) + sideZ * sideDist,
+            };
+            bTgt = { x: tip.x + chordUx * (4 * shortScale), y: tip.y * 0.78 + endPt.y * 0.22, z: tip.z + chordUz * (4 * shortScale) };
+          } else {
+            const greenOff = clamp(chordLen * 0.16, 8, 22) * shortScale;
+            bCam = {
+              x: endPt.x + chordUx * greenOff + sideX * (greenOff * 0.65),
+              y: endPt.y + clamp(chordLen * 0.08, 4.5, 12.0),
+              z: endPt.z + chordUz * greenOff + sideZ * (greenOff * 0.65),
+            };
+            bTgt = {
+              x: tip.x * 0.45 + endPt.x * 0.55,
+              y: Math.max(endPt.y + 0.6, tip.y * 0.4 + endPt.y * 0.6),
+              z: tip.z * 0.45 + endPt.z * 0.55,
+            };
+          }
+          setCameraPose(bCam, bTgt);
         }
 
         renderFrame();
@@ -3289,6 +4247,7 @@
           ribbon.tailHaloGeo?.setDrawRange?.(0, ribbon.tailHaloTotal);
           if (ribbon.pitchMark) ribbon.pitchMark.visible = true;
         }
+        emitLandingEffects();
         if (lastGameState) {
           updateBallAndAim(currentHole, lastGameState);
         }
@@ -3398,14 +4357,24 @@
       disposed = true;
       mounted = false;
       contextLost = false;
+      stopAmbientLoop();
       cancelAllAnimations();
+      if (fxManager) fxManager.clear();
 
       if (targetCanvas && typeof targetCanvas.removeEventListener === 'function') {
         if (onContextLost) targetCanvas.removeEventListener('webglcontextlost', onContextLost, false);
         if (onContextRestored) targetCanvas.removeEventListener('webglcontextrestored', onContextRestored, false);
+        if (onPointerDown) targetCanvas.removeEventListener('pointerdown', onPointerDown, false);
+        if (onPointerUp) targetCanvas.removeEventListener('pointerup', onPointerUp, false);
+        if (onPointerCancel) targetCanvas.removeEventListener('pointercancel', onPointerCancel, false);
       }
       onContextLost = null;
       onContextRestored = null;
+      onPointerDown = null;
+      onPointerUp = null;
+      onPointerCancel = null;
+      ptrDownPos = null;
+      onCourseClickCb = null;
 
       if (controls) {
         if (onControlsChange && typeof controls.removeEventListener === 'function') {
@@ -3436,8 +4405,23 @@
 
       holeGroup = null;
       skyGroup = null;
+      skyDomeObj = null;
       dynamicGroup = null;
+      ghostGroup = null;
       flightGroup = null;
+      fxGroup = null;
+      fxManager = null;
+      floodlightsGroup = null;
+      windMotes = null;
+      flagClothObj = null;
+      breakBeadsMeta = null;
+      stadiumRefs = null;
+      waterMats = [];
+      waterMeshesRef = [];
+      terrainMeshRef = null;
+      aimReticleGroup = null;
+      lastReticleSig = null;
+      lastAimFramingSig = null;
       ballMesh = null;
       shadowMesh = null;
       aimLine = null;
@@ -3448,10 +4432,25 @@
       currentHole = null;
       lastGameState = null;
       renderedFlightRef = null;
+      renderedGhostRef = null;
       sunLight = null;
+      ambientLight = null;
+      hemiLight = null;
+      onFlightEventCb = null;
       hasSizedRenderer = false;
       camera = null;
       targetCanvas = null;
+    }
+
+    function setAtmosphere(presetId) {
+      userTouchedAtmosphere = true;
+      userAtmosphere = String(presetId || 'daylight');
+      const THREE = getTHREE();
+      if (mounted && !disposed && THREE) {
+        applyAtmosphere(THREE, userAtmosphere, currentHole);
+        renderFrame();
+      }
+      return activeAtmosphere;
     }
 
     return {
@@ -3464,6 +4463,15 @@
       setGreenGridVisible,
       isGreenGridVisible: () => getEffectiveGreenGridVisible(),
       isGreenGridRendered: () => Boolean(greenGridGroup && greenGridGroup.visible),
+      setAtmosphere,
+      getAtmosphere: () => activeAtmosphere,
+      setOnFlightEvent(fn) {
+        onFlightEventCb = typeof fn === 'function' ? fn : null;
+      },
+      setOnCourseClick(fn) {
+        onCourseClickCb = typeof fn === 'function' ? fn : null;
+      },
+      pickWorldPoint,
       cancelAnimations() {
         cancelAllAnimations();
       },
