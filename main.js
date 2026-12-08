@@ -32,6 +32,7 @@ function flightAltitudeFt() {
 }
 const { sanitizeShotTags, parseShotTags, isQuarantinedGameLabShot } = require('./engine/swingDb');
 const { DEMO_SHOTS, makeDemoShot } = require('./engine/demo_shots');
+const { defaultPracticeLayout, sanitizePracticeLayout } = require('./engine/practiceLayout');
 const { createReplayOverlay } = require('./replayOverlay');
 const { createShotVideoService } = require('./shotVideoService');
 const { DEFAULT_REPLAY_SETTINGS, sanitizeReplaySettings, shouldFocusOnSecondInstance } = require('./replay');
@@ -118,6 +119,7 @@ function defaultStudioState() {
     matType: 'fiberbuilt',
     intendedShape: 'stock',
     showGoalLine: true,
+    practiceLayout: typeof defaultPracticeLayout === 'function' ? defaultPracticeLayout() : undefined,
     activeCues: [
       { id: 'cue_shaft', text: 'Shaft pointed at left thigh at address (P1)', club: 'All' },
       { id: 'cue_wrist', text: 'Lead wrist flat through P6–P7 impact zone', club: 'Irons' },
@@ -209,6 +211,9 @@ function sanitizeStudioState(patch = {}, prev = defaultStudioState()) {
   };
   base.flowConfig = { ...defaults.flowConfig, ...(isPlainObj(base.flowConfig) ? base.flowConfig : {}) };
   base.gameLab = { ...defaults.gameLab, ...(isPlainObj(base.gameLab) ? base.gameLab : {}) };
+  if (typeof sanitizePracticeLayout === 'function') {
+    base.practiceLayout = sanitizePracticeLayout(base.practiceLayout, defaults.practiceLayout);
+  }
   if (!Array.isArray(base.flowLogs)) base.flowLogs = [];
   if (!Array.isArray(base.wedgeMatrix) || !base.wedgeMatrix.length) base.wedgeMatrix = defaults.wedgeMatrix;
   const p = isPlainObj(patch) ? patch : {};
@@ -433,6 +438,11 @@ function sanitizeStudioState(patch = {}, prev = defaultStudioState()) {
       : sanitizeOpcdCompleted(prevGl.opcdCompleted),
     ctpBestFt: ctpNum !== null ? Math.max(0, Math.min(300, Math.round(ctpNum * 10) / 10)) : null,
   };
+  if (typeof sanitizePracticeLayout === 'function') {
+    next.practiceLayout = Object.hasOwn(p, 'practiceLayout')
+      ? sanitizePracticeLayout(p.practiceLayout, base.practiceLayout)
+      : sanitizePracticeLayout(base.practiceLayout, defaults.practiceLayout);
+  }
   return next;
 }
 

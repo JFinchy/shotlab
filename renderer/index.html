@@ -256,6 +256,7 @@
               <button type="button" data-lmode="raw">Scorecard Grid Only</button>
               <button type="button" data-lmode="flow">Flow / Play Box</button>
             </div>
+            <button type="button" class="btn btn-xs btn-cyan" id="btn-prac-customize" data-open-layout-settings="1" title="Choose visible tiles and drag-and-drop order">⚙ Customize Tiles</button>
           </div>
         </div>
       </div>
@@ -263,7 +264,7 @@
       <!-- FLOW / PLAY-BOX STAGE (SHOWN ONLY IN flow LAB MODE) -->
       <div class="rail flow-stage" id="prac-flow-stage" style="display:none;"></div>
 
-      <!-- PRIMARY 5-KPI HERO STRIP WITH +/- GOAL DELTAS -->
+      <!-- PRIMARY 5-KPI HERO STRIP WITH GOAL MEASUREMENTS -->
       <div class="kpi-strip" id="prac-kpi-strip"></div>
 
       <!-- CHALLENGE ARENA PANEL (SHOWN IN CHALLENGE SUB-MODE) -->
@@ -275,10 +276,10 @@
       <!-- 4 BROADCAST TELEMETRY BOXES -->
       <div class="grid-4-live" id="prac-live-grid">
         <!-- BOX 1: SHOT SHAPE & TRAJECTORY -->
-        <article class="card" id="box-shape">
+        <article class="card" id="box-shape" data-live-box="box-shape">
           <div class="card-head">
             <div class="card-title-wrap">
-              <span class="kicker">SHOT SHAPE &amp; BALL FLIGHT</span>
+              <span class="kicker"><span class="card-drag-handle" draggable="true" title="Drag card to reorder" aria-hidden="true">⋮⋮</span>SHOT SHAPE &amp; BALL FLIGHT</span>
               <h3 id="shape-name">—</h3>
             </div>
             <div class="flex-row">
@@ -308,10 +309,10 @@
         </article>
 
         <!-- BOX 2: CLUB AUTO-DETECTOR -->
-        <article class="card" id="box-club">
+        <article class="card" id="box-club" data-live-box="box-club">
           <div class="card-head">
             <div class="card-title-wrap">
-              <span class="kicker">CLUB AUTO-DETECTOR</span>
+              <span class="kicker"><span class="card-drag-handle" draggable="true" title="Drag card to reorder" aria-hidden="true">⋮⋮</span>CLUB AUTO-DETECTOR</span>
               <div class="flex-row">
                 <h3 id="club-pred-name">—</h3>
                 <span id="club-conf-badge" class="badge badge-cyan">—%</span>
@@ -348,10 +349,10 @@
         </article>
 
         <!-- BOX 3: RELEASE & DELIVERY COACH -->
-        <article class="card" id="box-delivery">
+        <article class="card" id="box-delivery" data-live-box="box-delivery">
           <div class="card-head">
             <div class="card-title-wrap">
-              <span class="kicker">RELEASE &amp; DELIVERY COACH</span>
+              <span class="kicker"><span class="card-drag-handle" draggable="true" title="Drag card to reorder" aria-hidden="true">⋮⋮</span>RELEASE &amp; DELIVERY COACH</span>
               <h3 id="delivery-name">—</h3>
             </div>
             <div class="flex-row">
@@ -374,10 +375,10 @@
         </article>
 
         <!-- BOX 4: PHOTOREALISTIC 3D FACE STRIKE & POTENTIAL -->
-        <article class="card" id="box-strike">
+        <article class="card" id="box-strike" data-live-box="box-strike">
           <div class="card-head">
             <div class="card-title-wrap">
-              <span class="kicker">CLUBFACE STRIKE &amp; POTENTIAL</span>
+              <span class="kicker"><span class="card-drag-handle" draggable="true" title="Drag card to reorder" aria-hidden="true">⋮⋮</span>CLUBFACE STRIKE &amp; POTENTIAL</span>
               <h3 id="strike-label">—</h3>
             </div>
             <div class="flex-row">
@@ -405,7 +406,11 @@
             <span class="kicker">Abstracted Diagnostic Signal Pairing</span>
             <h3>Coupled Lab Matrix</h3>
           </div>
-          <span class="badge badge-cyan" id="prac-mat-badge">Mat: Fiberbuilt</span>
+          <div class="flex-row">
+            <span class="drag-hint-pill" title="Drag any tile to change its order">⋮⋮ Drag tiles</span>
+            <button type="button" class="btn btn-xs" data-open-layout-settings="1">⚙ Tiles</button>
+            <span class="badge badge-cyan" id="prac-mat-badge">Mat: Fiberbuilt</span>
+          </div>
         </div>
         <div id="prac-coupled-wrap"></div>
       </div>
@@ -414,9 +419,11 @@
       <div class="rail" id="prac-scorecard-rail">
         <div class="head-row">
           <div class="flex-row">
-            <span class="kicker" style="margin:0;">PRIORITY METRICS &amp; TARGET DELTAS</span>
+            <span class="kicker" style="margin:0;">PRIORITY METRICS &amp; TARGET GOALS</span>
             <span id="scorecard-tier-label" class="badge badge-cyan">Low HCP</span>
             <span id="session-summary-chip" class="badge hidden">Session</span>
+            <span class="drag-hint-pill" title="Drag any metric tile to change its order">⋮⋮ Drag to reorder</span>
+            <button type="button" class="btn btn-xs" data-open-layout-settings="1">⚙ Choose Tiles</button>
           </div>
           <div class="flex-row">
             <span id="sum-green" class="badge badge-green">0 Green</span>
@@ -437,7 +444,7 @@
       <div class="rail" id="shot-video-inspector"></div>
 
       <!-- SESSION SHOT TAPE -->
-      <div class="rail">
+      <div class="rail" id="prac-tape-rail">
         <div class="head-row" style="margin-bottom:8px;">
           <span class="kicker" style="margin:0;">SESSION SHOT TAPE · CLICK TO RE-INSPECT</span>
           <div class="flex-row">
@@ -1326,29 +1333,56 @@
     <p id="csv-status-msg" class="muted mono mt-8" style="font-size:11px;"></p>
   </dialog>
 
-  <dialog class="studio-dlg" id="dlg-settings" closedby="any">
+  <dialog class="studio-dlg studio-dlg-wide" id="dlg-settings" closedby="any">
     <div class="head-row">
-      <div><span class="kicker">Profile, Mat Type, Auto-Switch &amp; Static Lofts</span><h3>ShotLab Settings</h3></div>
-      <button type="button" class="btn btn-sm" data-close-dlg="dlg-settings">✕</button>
+      <div><span class="kicker">Profile, Mat Type, Static Lofts &amp; Practice Dashboard Tiles</span><h3>ShotLab Settings</h3></div>
+      <div class="flex-row">
+        <div class="seg" id="settings-tab-seg" role="tablist" aria-label="Settings sections">
+          <button type="button" class="active" id="tab-settings-general" data-stab="general" role="tab" aria-selected="true" aria-controls="settings-pane-general">General &amp; Rig</button>
+          <button type="button" id="tab-settings-layout" data-stab="layout" role="tab" aria-selected="false" aria-controls="settings-pane-layout">Tiles &amp; Layout</button>
+        </div>
+        <button type="button" class="btn btn-sm" data-close-dlg="dlg-settings">✕</button>
+      </div>
     </div>
-    <div class="grid-2">
-      <label class="sub-well">Driver Baseline Speed (mph)<input type="number" id="set-driver-speed" min="65" max="135" step="1" style="width:100%;margin-top:4px;" /></label>
-      <label class="sub-well">Handedness<select id="set-handedness" style="width:100%;margin-top:4px;"><option value="RH">Right-Handed (RH)</option><option value="LH">Left-Handed (LH)</option></select></label>
-      <label class="sub-well" title="Pressure altitude. To match FSX Premier on Device Barometer, enter the elevation Premier shows that day (can be below 0 on a high-pressure day).">Altitude (ft)<input type="number" id="set-altitude" min="-2000" max="10000" step="10" style="width:100%;margin-top:4px;" /></label>
-      <label class="sub-well" title="Set to the same temperature as FSX Premier / GSPro so carry matches (the flight model was fitted at 80 °F)">Air Temp (°F)<input type="number" id="set-air-temp" min="20" max="115" step="1" style="width:100%;margin-top:4px;" /></label>
-      <label class="sub-well">Hitting Mat Type<select id="set-mat-type" style="width:100%;margin-top:4px;"><option value="fiberbuilt">Fiberbuilt Strip</option><option value="divot">Divot Action</option><option value="firm">Firm Turf</option></select></label>
-      <label class="sub-well">GSPro Auto-Switch Conf (%)<input type="number" id="set-autoswitch-conf" min="70" max="99" step="1" style="width:100%;margin-top:4px;" /></label>
-      <label class="sub-well">OBS Auto-Hide (sec, 0=stay)<input type="number" id="set-obs-autohide" min="0" max="300" step="1" style="width:100%;margin-top:4px;" /></label>
+
+    <div id="settings-pane-general" role="tabpanel" aria-labelledby="tab-settings-general">
+      <div class="grid-2">
+        <label class="sub-well">Driver Baseline Speed (mph)<input type="number" id="set-driver-speed" min="65" max="135" step="1" style="width:100%;margin-top:4px;" /></label>
+        <label class="sub-well">Handedness<select id="set-handedness" style="width:100%;margin-top:4px;"><option value="RH">Right-Handed (RH)</option><option value="LH">Left-Handed (LH)</option></select></label>
+        <label class="sub-well" title="Pressure altitude. To match FSX Premier on Device Barometer, enter the elevation Premier shows that day (can be below 0 on a high-pressure day).">Altitude (ft)<input type="number" id="set-altitude" min="-2000" max="10000" step="10" style="width:100%;margin-top:4px;" /></label>
+        <label class="sub-well" title="Set to the same temperature as FSX Premier / GSPro so carry matches (the flight model was fitted at 80 °F)">Air Temp (°F)<input type="number" id="set-air-temp" min="20" max="115" step="1" style="width:100%;margin-top:4px;" /></label>
+        <label class="sub-well">Hitting Mat Type<select id="set-mat-type" style="width:100%;margin-top:4px;"><option value="fiberbuilt">Fiberbuilt Strip</option><option value="divot">Divot Action</option><option value="firm">Firm Turf</option></select></label>
+        <label class="sub-well">GSPro Auto-Switch Conf (%)<input type="number" id="set-autoswitch-conf" min="70" max="99" step="1" style="width:100%;margin-top:4px;" /></label>
+        <label class="sub-well">OBS Auto-Hide (sec, 0=stay)<input type="number" id="set-obs-autohide" min="0" max="300" step="1" style="width:100%;margin-top:4px;" /></label>
+      </div>
+      <div class="flex-row mt-8">
+        <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-audio-chimes" /> R/Y/G Grade Chimes</label>
+        <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-audio-caddie" /> Voice Caddie</label>
+      </div>
+      <div class="mt-12" id="replay-settings-mount"></div>
+      <div class="mt-12">
+        <span class="kicker">Custom Static Lofts (°)</span>
+        <div id="custom-lofts-grid" class="grid-4" style="gap:6px;"></div>
+      </div>
     </div>
-    <div class="flex-row mt-8">
-      <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-audio-chimes" /> R/Y/G Grade Chimes</label>
-      <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-audio-caddie" /> Voice Caddie</label>
+
+    <div id="settings-pane-layout" class="hidden" role="tabpanel" aria-labelledby="tab-settings-layout">
+      <div class="sub-well layout-presets-bar">
+        <div>
+          <span class="kicker">Quick Practice Presets</span>
+          <div class="muted" style="font-size:11px;">Toggle tiles on/off, drag chips (or use ‹ › buttons), or drag directly on Practice. Flow mode keeps Ball Flight visible as its Play-Box anchor.</div>
+        </div>
+        <div class="flex-row" style="gap:5px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-xs btn-cyan" data-layout-preset="full">Full Lab</button>
+          <button type="button" class="btn btn-xs" data-layout-preset="clean">Clean Range</button>
+          <button type="button" class="btn btn-xs" data-layout-preset="striking">Ball Striking</button>
+          <button type="button" class="btn btn-xs" data-layout-preset="launch">Distance &amp; Launch</button>
+          <button type="button" class="btn btn-xs btn-amber" id="btn-layout-reset">↺ Reset Default</button>
+        </div>
+      </div>
+      <div id="settings-layout-mount" class="layout-editor-stack mt-8"></div>
     </div>
-    <div class="mt-12" id="replay-settings-mount"></div>
-    <div class="mt-12">
-      <span class="kicker">Custom Static Lofts (°)</span>
-      <div id="custom-lofts-grid" class="grid-4" style="gap:6px;"></div>
-    </div>
+
     <div class="flex-row mt-12" style="justify-content:flex-end;">
       <button type="button" class="btn" data-close-dlg="dlg-settings">Cancel</button>
       <button type="button" class="btn btn-primary" id="btn-save-settings">Save Settings</button>
@@ -1461,6 +1495,7 @@
   <script src="kids.js"></script>
   <script src="shortGame.js"></script>
   <script src="../engine/physics.js"></script>
+  <script src="../engine/practiceLayout.js"></script>
   <script src="vendor/three.bundle.min.js"></script>
   <script src="clubhead3d.js"></script>
   <script src="range3d.js"></script>

@@ -397,19 +397,32 @@
     }).join('');
   }
 
-  function renderCoupledSignalsGrid(coupledSignals) {
-    const cards = (coupledSignals && Array.isArray(coupledSignals.cards)) ? coupledSignals.cards : [];
-    if (!cards.length) {
+  function renderCoupledSignalsGrid(coupledSignals, layoutOpts = null) {
+    const rawCards = (coupledSignals && Array.isArray(coupledSignals.cards)) ? coupledSignals.cards : [];
+    if (!rawCards.length) {
       return '<div class="sub-well muted">Hit a shot to unlock coupled launch, turf &amp; D-Plane telemetry.</div>';
     }
-    return `<div class="coupled-grid">${cards.map((c) => `
-      <div class="coupled-card grade-${esc(c.severity)}">
+    const hiddenSet = new Set(Array.isArray(layoutOpts?.hidden) ? layoutOpts.hidden : []);
+    const order = Array.isArray(layoutOpts?.order) ? layoutOpts.order : null;
+    let cards = rawCards.filter((c) => c && !hiddenSet.has(c.id));
+    if (order && order.length) {
+      const rank = new Map(order.map((id, idx) => [id, idx]));
+      cards = cards.slice().sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 99) - (rank.has(b.id) ? rank.get(b.id) : 99));
+    }
+    if (!cards.length) {
+      return '<div class="sub-well muted">All Coupled Lab Matrix tiles are hidden — open <strong>Settings → Tiles &amp; Layout</strong> to restore them.</div>';
+    }
+    return `<div class="coupled-grid" data-visible-count="${cards.length}">${cards.map((c) => {
+      const goalPill = c.goal || c.delta || '—';
+      return `
+      <div class="coupled-card grade-${esc(c.severity)}" draggable="true" data-coupled-id="${esc(c.id)}">
         <div class="coupled-head">
           <span class="coupled-title">
+            <span class="drag-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
             <strong>${esc(c.title)}</strong>
             <button type="button" class="q-btn" data-metric-help="${esc(c.helpKey || 'carry')}" aria-label="Explain ${esc(c.title)}">?</button>
           </span>
-          <span class="goal-delta sev-pill-${esc(c.severity)}">${esc(c.delta || '—')}</span>
+          <span class="goal-delta sev-pill-${esc(c.severity)}" title="Target goal window">${esc(goalPill)}</span>
         </div>
         <span class="verdict-tag sev-pill-${esc(c.severity)}">${esc(c.verdict)}</span>
         <div class="coupled-rows">
@@ -417,7 +430,8 @@
         </div>
         <div class="coupled-takeaway">${esc(c.takeaway)}</div>
       </div>
-    `).join('')}</div>`;
+    `;
+    }).join('')}</div>`;
   }
 
   function renderHeatmap91(daysArr = []) {

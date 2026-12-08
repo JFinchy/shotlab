@@ -235,6 +235,7 @@ function applyDataQuality({ metrics, clubSpec, delivery, strike, scorecard, prac
       if (CLUB_METRIC_KEYS.has(c.key) && (c.raw === null || c.raw === undefined)) {
         c.source = 'missing';
         c.target = 'no club read';
+        c.goal = 'No Read';
       }
     }
   }
@@ -532,7 +533,7 @@ function analyzeShot(rawShot, options = {}) {
     strike,
     clubSpec,
     potential,
-    { practiceMode, matType: options.matType || 'fiberbuilt', handedness }
+    { practiceMode, matType: options.matType || 'fiberbuilt', handedness, tierId }
   );
   const faultCoach = buildFaultCoach(
     delivery,

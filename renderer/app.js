@@ -21,6 +21,52 @@
     SW: 'Sand Wedge (54°)', LW: 'Lob Wedge (58°)',
   };
 
+  // ==================== PRACTICE LAYOUT & DRAG-DROP REGISTRY ====================
+  const PRACTICE_LAYOUT_STORAGE_KEY = 'shotlab_practice_layout_v1';
+  const PL = window.ShotLabPracticeLayout || {};
+  const PRACTICE_SECTION_DEFS = PL.PRACTICE_SECTION_DEFS || [];
+  const LIVE_BOX_DEFS = PL.LIVE_BOX_DEFS || [];
+  const COUPLED_CARD_DEFS = PL.COUPLED_CARD_DEFS || [];
+  const KPI_CARD_DEFS = PL.KPI_CARD_DEFS || [];
+  const METRIC_TILE_DEFS = PL.METRIC_TILE_DEFS || [];
+  const DEFAULT_PRACTICE_LAYOUT = PL.DEFAULT_PRACTICE_LAYOUT || {
+    sections: { kpiStrip: true, liveBoxes: true, coupledMatrix: true, scorecardGrid: true, faultCoach: true, shotTape: true },
+    liveOrder: ['box-shape', 'box-club', 'box-delivery', 'box-strike'],
+    hiddenLive: [],
+    coupledOrder: ['launchSpin', 'turfStrike', 'dplaneShape', 'speedEfficiency'],
+    hiddenCoupled: [],
+    kpiOrder: ['carry', 'offline', 'smash', 'ballSpeed', 'sg'],
+    hiddenKpis: [],
+    metricOrder: ['carry', 'offline', 'smash', 'ballSpeed', 'clubSpeed', 'aoa', 'path', 'face', 'faceToPath', 'vla', 'backSpin', 'spinAxis', 'hla', 'shaftLean', 'descent'],
+    hiddenMetrics: [],
+  };
+  const PRACTICE_LAYOUT_PRESETS = PL.PRACTICE_LAYOUT_PRESETS || { full: DEFAULT_PRACTICE_LAYOUT };
+  const sanitizePracticeLayout = PL.sanitizePracticeLayout || ((x) => ({ ...DEFAULT_PRACTICE_LAYOUT, ...(x || {}) }));
+  const reorderKeys = PL.reorderKeys || ((a) => (Array.isArray(a) ? a.slice() : []));
+  const moveKeyByStep = PL.moveKeyByStep || ((a) => (Array.isArray(a) ? a.slice() : []));
+  const formatMetricGoalPill = PL.formatMetricGoalPill || ((c) => (c?.goal || c?.target || ''));
+  const formatMetricFootLeft = PL.formatMetricFootLeft || ((c) => (c?.delta || c?.goalDelta || ''));
+
+  function loadLocalPracticeLayout() {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PRACTICE_LAYOUT_STORAGE_KEY) : null;
+      return raw ? sanitizePracticeLayout(JSON.parse(raw)) : sanitizePracticeLayout(DEFAULT_PRACTICE_LAYOUT);
+    } catch (_) {
+      return sanitizePracticeLayout(DEFAULT_PRACTICE_LAYOUT);
+    }
+  }
+
+  function saveLocalPracticeLayout(layout) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(PRACTICE_LAYOUT_STORAGE_KEY, JSON.stringify(layout));
+      }
+    } catch (_) {}
+  }
+
+  let activeSettingsTab = 'general';
+  let settingsLayoutDraft = null;
+
   const HAS_IPC = Boolean(typeof window !== 'undefined' && window.shotlabAPI);
   const $ = (id) => document.getElementById(id);
 
@@ -235,6 +281,7 @@
         matType: 'fiberbuilt',
         intendedShape: 'stock',
         showGoalLine: true,
+        practiceLayout: loadLocalPracticeLayout(),
         activeCues: [
           { id: 'c1', text: 'Shaft pointed at left thigh at address (P1)', club: 'All' },
           { id: 'c2', text: 'Lead wrist flat through P6–P7 impact zone', club: 'Irons' },
@@ -290,11 +337,76 @@
 
     function toAnalyzed(d) {
       const cat = d.club === 'DR' ? 'driver' : d.club === '4H' ? 'hybrid' : ['PW', 'GW', 'SW', 'LW'].includes(d.club) ? 'wedge' : 'mid_iron';
-      const goalCarry = d.club === 'DR' ? 250 : d.club === '4H' ? 196 : d.club === 'SW' ? 99 : 166;
+      const demoSpecs = {
+        DR: { carry: 250, off: 16, smashG: 1.45, smashIdeal: 1.48, bsG: 140, cs: 98, aoaLo: 1.0, aoaHi: 5.0, aoaIdeal: 3.0, vlaLo: 10.5, vlaHi: 15.0, vlaIdeal: 12.8, spLo: 2000, spHi: 2950, spIdeal: 2450, leanLo: -6.5, leanHi: -0.5, descLo: 32, descHi: 43 },
+        '4H': { carry: 196, off: 13, smashG: 1.38, smashIdeal: 1.41, bsG: 124, cs: 88, aoaLo: -4.2, aoaHi: -0.5, aoaIdeal: -2.5, vlaLo: 12.0, vlaHi: 16.8, vlaIdeal: 14.2, spLo: 4100, spHi: 5450, spIdeal: 4750, leanLo: 0.5, leanHi: 6.5, descLo: 42, descHi: 52 },
+        SW: { carry: 99, off: 6, smashG: 1.11, smashIdeal: 1.16, bsG: 78, cs: 68, aoaLo: -7.2, aoaHi: -2.5, aoaIdeal: -5.1, vlaLo: 27.5, vlaHi: 34.2, vlaIdeal: 30.8, spLo: 8800, spHi: 11400, spIdeal: 10000, leanLo: 7.0, leanHi: 16.5, descLo: 50, descHi: 59 },
+        '7I': { carry: 166, off: 10, smashG: 1.35, smashIdeal: 1.36, bsG: 114, cs: 85.5, aoaLo: -5.6, aoaHi: -1.8, aoaIdeal: -4.0, vlaLo: 15.8, vlaHi: 20.5, vlaIdeal: 18.0, spLo: 6100, spHi: 7700, spIdeal: 6900, leanLo: 5.0, leanHi: 11.5, descLo: 46, descHi: 54 },
+      };
+      const demoTiers = {
+        tour_pro: { label: 'Tour Pro', path: 2.0, face: 1.5, f2p: 1.5, hla: 1.5, axis: 5.0, offScale: 0.7 },
+        scratch: { label: 'Scratch', path: 2.5, face: 1.8, f2p: 2.0, hla: 2.0, axis: 6.5, offScale: 0.85 },
+        low_hcp: { label: 'Low HCP', path: 3.0, face: 2.0, f2p: 2.5, hla: 2.5, axis: 8.0, offScale: 1.0 },
+        mid_hcp: { label: 'Mid HCP', path: 4.5, face: 3.0, f2p: 3.5, hla: 3.5, axis: 11.0, offScale: 1.35 },
+        personal: { label: 'Personal', path: 3.0, face: 2.0, f2p: 2.5, hla: 2.5, axis: 8.0, offScale: 1.0 },
+      };
+      const tCfg = demoTiers[settings.tierId] || demoTiers.low_hcp;
+      const isAlmost = settings.practiceMode === 'almost';
+      const isSore = settings.practiceMode === 'sore';
+      const sp = demoSpecs[d.club] || demoSpecs['7I'];
+      const offLim = Math.max(5, Math.round(sp.off * tCfg.offScale));
+      const hlaLim = isAlmost ? 1.5 : tCfg.hla;
+      const goalCarry = sp.carry;
+      const sgn = (v, digs = 1) => `${v >= 0 ? '+' : ''}${v.toFixed(digs)}`;
+      const gradeRng = (v, lo, hi, pad = 2) => (v >= lo && v <= hi ? 'green' : (v >= lo - pad && v <= hi + pad ? 'yellow' : 'red'));
       const curvePts = Array.from({ length: 16 }, (_, i) => {
         const t = i / 15;
         return { x: Math.round(d.carry * t * 10) / 10, y: Math.round(4 * d.apex * t * (1 - t) * 10) / 10 };
       });
+      const carryDiff = Math.round(d.carry - goalCarry);
+      const smashDiff = d.smash - sp.smashG;
+      const bsDiff = d.ballSpeed - sp.bsG;
+      const csDiff = d.clubSpeed - sp.cs;
+      const aoaDiff = d.aoa - sp.aoaIdeal;
+      const vlaDiff = d.vla - sp.vlaIdeal;
+      const spinDiff = Math.round(d.backSpin - sp.spIdeal);
+      const maxCarryPot = d.carry + d.leftYds + 2;
+      const spLoK = (sp.spLo / 1000).toFixed(1);
+      const spHiK = (sp.spHi / 1000).toFixed(1);
+      const ALMOST_KEYS = new Set(['clubSpeed', 'aoa', 'path', 'face', 'faceToPath', 'hla']);
+      const rawCards = [
+        { key: 'carry', label: 'Carry', value: `${d.carry}`, raw: d.carry, unit: 'yds', grade: d.sev, source: 'measured', target: `${goalCarry}y`, goal: `Goal ${goalCarry}y`, delta: `${carryDiff >= 0 ? '+' : ''}${carryDiff}y · Tot ${d.total}y`, goalDelta: `${carryDiff >= 0 ? '+' : ''}${carryDiff}y vs ${goalCarry}y`, tooltip: 'Carry distance' },
+        { key: 'offline', label: 'Offline', value: `${Math.abs(d.offline)}y ${d.offline < 0 ? 'L' : 'R'}`, raw: d.offline, unit: '', grade: Math.abs(d.offline) <= offLim ? 'green' : Math.abs(d.offline) <= offLim + 8 ? 'yellow' : 'red', source: 'measured', target: `±${offLim}y`, goal: `Goal ±${offLim}y`, delta: Math.abs(d.offline) <= offLim ? 'In Corridor' : `${d.offline < 0 ? 'L' : 'R'} Miss`, goalDelta: Math.abs(d.offline) <= offLim ? 'In Corridor' : `+${Math.abs(d.offline) - offLim}y past ±${offLim}y`, tooltip: 'Lateral miss' },
+        { key: 'smash', label: 'Smash Factor', value: d.smash.toFixed(2), raw: d.smash, unit: '', grade: d.smash >= sp.smashG ? 'green' : d.smash >= sp.smashG - 0.05 ? 'yellow' : 'red', source: 'measured', target: `≥${sp.smashG.toFixed(2)}`, goal: `Goal ≥${sp.smashG.toFixed(2)}`, delta: `${smashDiff >= 0 ? '+' : ''}${smashDiff.toFixed(2)} vs ${sp.smashG.toFixed(2)}`, goalDelta: `${smashDiff >= 0 ? '+' : ''}${smashDiff.toFixed(2)} vs ${sp.smashG.toFixed(2)}`, tooltip: 'Ball / Club Speed' },
+        { key: 'ballSpeed', label: 'Ball Speed', value: d.ballSpeed.toFixed(1), raw: d.ballSpeed, unit: 'mph', grade: d.ballSpeed >= sp.bsG ? 'green' : d.ballSpeed >= sp.bsG - 6 ? 'yellow' : 'red', source: 'measured', target: `≥${sp.bsG} mph`, goal: `Goal ≥${sp.bsG} mph`, delta: `${sgn(bsDiff)} mph vs target`, goalDelta: `${sgn(bsDiff)} mph vs target`, tooltip: 'Ball Speed' },
+        { key: 'clubSpeed', label: 'Club Speed', value: d.clubSpeed.toFixed(1), raw: d.clubSpeed, unit: 'mph', grade: 'green', source: 'measured', target: `~${sp.cs} mph`, goal: `Goal ~${sp.cs} mph`, delta: `${sgn(csDiff)} mph cruise`, goalDelta: `${sgn(csDiff)} mph cruise`, tooltip: 'Club Speed' },
+        { key: 'aoa', label: 'Angle of Attack', value: `${d.aoa}°`, raw: d.aoa, unit: '', grade: gradeRng(d.aoa, sp.aoaLo, sp.aoaHi, 2.0), source: 'measured', target: `${sgn(sp.aoaLo)} to ${sgn(sp.aoaHi)}°`, goal: `Goal ${sgn(sp.aoaLo)} to ${sgn(sp.aoaHi)}°`, delta: `${sgn(aoaDiff)}° vs ideal`, goalDelta: `${sgn(aoaDiff)}° vs ideal`, tooltip: 'AoA' },
+        { key: 'path', label: 'Club Path', value: `${d.path}°`, raw: d.path, unit: '', grade: Math.abs(d.path) <= tCfg.path ? 'green' : Math.abs(d.path) <= tCfg.path + 2 ? 'yellow' : 'red', source: 'measured', target: `±${tCfg.path.toFixed(1)}°`, goal: `Goal ±${tCfg.path.toFixed(1)}°`, delta: d.path > 0.3 ? 'In-to-Out' : d.path < -0.3 ? 'Out-to-In' : 'Neutral', goalDelta: Math.abs(d.path) <= tCfg.path ? `In ±${tCfg.path.toFixed(1)}°` : `${(Math.abs(d.path) - tCfg.path).toFixed(1)}° past ±${tCfg.path.toFixed(1)}°`, tooltip: 'Path' },
+        { key: 'face', label: 'Face to Target', value: `${d.face}°`, raw: d.face, unit: '', grade: Math.abs(d.face) <= tCfg.face ? 'green' : Math.abs(d.face) <= tCfg.face + 1.5 ? 'yellow' : 'red', source: 'estimated', target: `±${tCfg.face.toFixed(1)}°`, goal: `Goal ±${tCfg.face.toFixed(1)}°`, delta: d.face > 0.3 ? 'Open' : d.face < -0.3 ? 'Closed' : 'Square', goalDelta: Math.abs(d.face) <= tCfg.face ? `In ±${tCfg.face.toFixed(1)}°` : `${(Math.abs(d.face) - tCfg.face).toFixed(1)}° past ±${tCfg.face.toFixed(1)}°`, tooltip: 'Face' },
+        { key: 'faceToPath', label: 'Face to Path', value: `${d.f2p}°`, raw: d.f2p, unit: '', grade: Math.abs(d.f2p) <= tCfg.f2p ? 'green' : Math.abs(d.f2p) <= tCfg.f2p + 1.5 ? 'yellow' : 'red', source: 'estimated', target: `±${tCfg.f2p.toFixed(1)}°`, goal: `Goal ±${tCfg.f2p.toFixed(1)}°`, delta: d.f2p < -0.4 ? 'Draw bias' : d.f2p > 0.4 ? 'Fade bias' : 'Straight', goalDelta: Math.abs(d.f2p) <= tCfg.f2p ? `In ±${tCfg.f2p.toFixed(1)}°` : `${(Math.abs(d.f2p) - tCfg.f2p).toFixed(1)}° past ±${tCfg.f2p.toFixed(1)}°`, tooltip: 'F2P' },
+        { key: 'vla', label: 'Launch (VLA)', value: `${d.vla}°`, raw: d.vla, unit: '', grade: gradeRng(d.vla, sp.vlaLo, sp.vlaHi, 2.5), source: 'measured', target: `${sp.vlaLo}–${sp.vlaHi}°`, goal: `Goal ${sp.vlaLo}–${sp.vlaHi}°`, delta: `${sgn(vlaDiff)}° vs ideal`, goalDelta: `${sgn(vlaDiff)}° vs ideal`, tooltip: 'VLA' },
+        { key: 'backSpin', label: 'Backspin', value: String(d.backSpin), raw: d.backSpin, unit: 'rpm', grade: gradeRng(d.backSpin, sp.spLo, sp.spHi, 900), source: 'measured', target: `${spLoK}–${spHiK}k`, goal: `Goal ${spLoK}–${spHiK}k`, delta: `${spinDiff >= 0 ? '+' : ''}${spinDiff} rpm`, goalDelta: `${spinDiff >= 0 ? '+' : ''}${spinDiff} rpm`, tooltip: 'Backspin' },
+        { key: 'spinAxis', label: 'Spin Axis', value: `${d.spinAxis}°`, raw: d.spinAxis, unit: '', grade: Math.abs(d.spinAxis) <= tCfg.axis ? 'green' : Math.abs(d.spinAxis) <= tCfg.axis + 5 ? 'yellow' : 'red', source: 'measured', target: `±${tCfg.axis.toFixed(1)}°`, goal: `Goal ±${tCfg.axis.toFixed(1)}°`, delta: d.spinAxis < -1 ? 'Draw/Hook' : d.spinAxis > 1 ? 'Fade/Slice' : 'Flat', goalDelta: Math.abs(d.spinAxis) <= tCfg.axis ? `In ±${tCfg.axis.toFixed(1)}°` : `${(Math.abs(d.spinAxis) - tCfg.axis).toFixed(1)}° past ±${tCfg.axis.toFixed(1)}°`, tooltip: 'Spin Axis' },
+        { key: 'hla', label: isAlmost ? 'Start Line Gate' : 'Start Line (HLA)', value: `${d.hla}°`, raw: d.hla, unit: '', grade: Math.abs(d.hla) <= hlaLim ? 'green' : Math.abs(d.hla) <= hlaLim + 1.5 ? 'yellow' : 'red', source: 'measured', target: `±${hlaLim.toFixed(1)}°`, goal: `Goal ±${hlaLim.toFixed(1)}°`, delta: d.hla < -0.4 ? 'Left' : d.hla > 0.4 ? 'Right' : 'On Line', goalDelta: Math.abs(d.hla) <= hlaLim ? `In ±${hlaLim.toFixed(1)}°` : `${(Math.abs(d.hla) - hlaLim).toFixed(1)}° past ±${hlaLim.toFixed(1)}°`, tooltip: 'HLA' },
+        { key: 'shaftLean', label: 'Est. Shaft Lean', value: `${d.lean}°`, raw: d.lean, unit: '', grade: gradeRng(d.lean, sp.leanLo, sp.leanHi, 3.0), source: 'estimated', target: `${sgn(sp.leanLo)} to ${sgn(sp.leanHi)}°`, goal: `Goal ${sgn(sp.leanLo)} to ${sgn(sp.leanHi)}°`, delta: `Dyn ${d.dynLoft}°`, goalDelta: `Dyn ${d.dynLoft}°`, tooltip: 'Shaft Lean' },
+        { key: 'descent', label: 'Descent Angle', value: `${d.descent}°`, raw: d.descent, unit: '', grade: gradeRng(d.descent, sp.descLo, sp.descHi, 5), source: 'physics', target: `${sp.descLo}–${sp.descHi}°`, goal: `Goal ${sp.descLo}–${sp.descHi}°`, delta: `Apex ${d.apex} ft`, goalDelta: `Apex ${d.apex} ft`, tooltip: 'Descent' },
+      ];
+      if (isAlmost) {
+        for (const c of rawCards) {
+          if (!ALMOST_KEYS.has(c.key)) {
+            c.grade = 'neutral';
+            c.source = 'foam_na';
+            c.target = 'Foam N/A';
+            c.goal = 'Foam N/A';
+            c.delta = 'Quiet mode';
+            c.goalDelta = 'Foam N/A';
+          }
+        }
+        rawCards.sort((a, b) => (ALMOST_KEYS.has(b.key) ? 1 : 0) - (ALMOST_KEYS.has(a.key) ? 1 : 0));
+      }
+      const gCnt = rawCards.filter((c) => c.grade === 'green').length;
+      const yCnt = rawCards.filter((c) => c.grade === 'yellow').length;
+      const rCnt = rawCards.filter((c) => c.grade === 'red').length;
       return {
         id: d.id,
         ts: d.ts,
@@ -311,44 +423,30 @@
           effectiveCarry: d.carry, totalYds: d.total, faceToTarget: d.face, faceToPath: d.f2p,
           estDynamicLoft: d.dynLoft, estShaftLean: d.lean, spinLoft: d.spinLoft, clubRead: true,
         },
-        clubSpec: { code: d.club, label: CLUB_LABELS[d.club] || d.club, category: cat, staticLoft: DEFAULT_LOFTS[d.club] || 31.5, idealSmash: d.club === 'DR' ? 1.48 : 1.36 },
+        clubSpec: { code: d.club, label: CLUB_LABELS[d.club] || d.club, category: cat, staticLoft: DEFAULT_LOFTS[d.club] || 31.5, idealSmash: sp.smashIdeal },
         flight: { carryYds: d.carry, totalYds: d.total, rollYds: Math.max(0, d.total - d.carry), apexFt: d.apex, descentAngleDeg: d.descent, curveYds: d.curve, offlineYds: d.offline, points: curvePts },
-        potential: { actualCarryYds: d.carry, centerStrikeCarryYds: d.carry + d.leftYds, maxCarryAtSpeedYds: d.carry + d.leftYds + 2, speedUpsideCarryYds: d.carry + d.leftYds + 10, speedUpsideMph: Math.round((d.clubSpeed || 90) + 5), totalLeftOnTableYds: d.leftYds, reasons: [d.cues[0]] },
+        potential: { actualCarryYds: d.carry, centerStrikeCarryYds: d.carry + d.leftYds, maxCarryAtSpeedYds: maxCarryPot, speedUpsideCarryYds: d.carry + d.leftYds + 10, speedUpsideMph: Math.round((d.clubSpeed || 90) + 5), totalLeftOnTableYds: d.leftYds, reasons: [d.cues[0]] },
         references: [],
         dplane: { faceToTarget: d.face, faceToPath: d.f2p, faceSource: 'estimated', faceRationale: 'D-Plane estimate from HLA & Path.', gearEffectResidual: 0 },
         shotShape: { name: d.shape, shortTag: d.shape, heightTag: d.apex > 105 ? 'High Ball' : 'Optimal Height', severity: d.sev, description: `${d.shape} finishing ${Math.abs(d.offline)}y ${d.offline < 0 ? 'L' : 'R'}.`, svgParams: { hlaDeg: d.hla, curveYds: d.curve, offlineYds: d.offline, carryYds: d.carry, severity: d.sev }, rationale: d.cues },
         delivery: { id: d.deliveryId, name: d.deliveryName, severity: d.sev, confidence: 0.86, estDynamicLoft: d.dynLoft, estShaftLean: d.lean, spinLoft: d.spinLoft, tagline: d.cues[0], cues: d.cues, evidence: [d.cues[0]] },
-        strike: { location: d.strikeLoc, label: d.strikeLabel, severity: d.sev, confidence: 0.85, coords: d.strikeCoords, rationale: [d.cues[0]] },
+        strike: isAlmost
+          ? { location: 'foam_na', label: 'Quiet Mode (Foam Ball)', severity: 'neutral', confidence: 0, coords: { x: 0, y: 0 }, rationale: ['Paused in Kids-Asleep mode.'] }
+          : { location: d.strikeLoc, label: d.strikeLabel, severity: d.sev, confidence: 0.85, coords: d.strikeCoords, rationale: [d.cues[0]] },
         scorecard: {
           tierId: settings.tierId,
-          tierLabel: settings.tierId === 'tour_pro' ? 'Tour Pro' : settings.tierId,
+          tierLabel: isAlmost ? 'Kids-Asleep Quiet Mode' : tCfg.label,
           score: d.score,
           overallGrade: d.sev,
-          counts: { green: d.sev === 'green' ? 11 : 4, yellow: 3, red: d.sev === 'red' ? 5 : 1 },
-          cards: [
-            { key: 'carry', label: 'Carry', value: `${d.carry}`, raw: d.carry, unit: 'yds', grade: d.sev, source: 'measured', target: `${goalCarry}y`, goalDelta: `${d.carry - goalCarry >= 0 ? '+' : ''}${d.carry - goalCarry}y vs ${goalCarry}y`, tooltip: 'Carry distance' },
-            { key: 'offline', label: 'Offline', value: `${Math.abs(d.offline)}y ${d.offline < 0 ? 'L' : 'R'}`, raw: d.offline, unit: '', grade: Math.abs(d.offline) <= 10 ? 'green' : Math.abs(d.offline) <= 18 ? 'yellow' : 'red', source: 'measured', target: '±10y', goalDelta: `${Math.abs(d.offline)}y / ±10y`, tooltip: 'Lateral miss' },
-            { key: 'smash', label: 'Smash Factor', value: d.smash.toFixed(2), raw: d.smash, unit: '', grade: d.sev, source: 'measured', target: '≥1.35', goalDelta: `${(d.smash - 1.35 >= 0 ? '+' : '')}${(d.smash - 1.35).toFixed(2)} vs 1.35`, tooltip: 'Ball / Club Speed' },
-            { key: 'ballSpeed', label: 'Ball Speed', value: d.ballSpeed.toFixed(1), raw: d.ballSpeed, unit: 'mph', grade: d.sev, source: 'measured', target: 'Target', goalDelta: 'In window', tooltip: 'Ball Speed' },
-            { key: 'clubSpeed', label: 'Club Speed', value: d.clubSpeed.toFixed(1), raw: d.clubSpeed, unit: 'mph', grade: 'green', source: 'measured', target: 'Cruise', goalDelta: 'Cruise', tooltip: 'Club Speed' },
-            { key: 'aoa', label: 'Angle of Attack', value: `${d.aoa}°`, raw: d.aoa, unit: '', grade: 'green', source: 'measured', target: '-4°', goalDelta: `${d.aoa}°`, tooltip: 'AoA' },
-            { key: 'path', label: 'Club Path', value: `${d.path}°`, raw: d.path, unit: '', grade: Math.abs(d.path) <= 3 ? 'green' : 'yellow', source: 'measured', target: '±3.0°', goalDelta: `${d.path}°`, tooltip: 'Path' },
-            { key: 'face', label: 'Face to Target', value: `${d.face}°`, raw: d.face, unit: '', grade: Math.abs(d.face) <= 2 ? 'green' : 'red', source: 'estimated', target: '±2.0°', goalDelta: `${d.face}°`, tooltip: 'Face' },
-            { key: 'faceToPath', label: 'Face to Path', value: `${d.f2p}°`, raw: d.f2p, unit: '', grade: Math.abs(d.f2p) <= 2.5 ? 'green' : 'red', source: 'estimated', target: '±2.5°', goalDelta: `${d.f2p}°`, tooltip: 'F2P' },
-            { key: 'vla', label: 'Launch (VLA)', value: `${d.vla}°`, raw: d.vla, unit: '', grade: d.sev, source: 'measured', target: 'Window', goalDelta: `${d.vla}°`, tooltip: 'VLA' },
-            { key: 'backSpin', label: 'Backspin', value: String(d.backSpin), raw: d.backSpin, unit: 'rpm', grade: d.sev, source: 'measured', target: 'Window', goalDelta: `${d.backSpin} rpm`, tooltip: 'Backspin' },
-            { key: 'spinAxis', label: 'Spin Axis', value: `${d.spinAxis}°`, raw: d.spinAxis, unit: '', grade: Math.abs(d.spinAxis) <= 8 ? 'green' : 'red', source: 'measured', target: '±8°', goalDelta: `${d.spinAxis}°`, tooltip: 'Spin Axis' },
-            { key: 'hla', label: 'Start Line (HLA)', value: `${d.hla}°`, raw: d.hla, unit: '', grade: Math.abs(d.hla) <= 2.5 ? 'green' : 'yellow', source: 'measured', target: '±2.5°', goalDelta: `${d.hla}°`, tooltip: 'HLA' },
-            { key: 'shaftLean', label: 'Est. Shaft Lean', value: `${d.lean}°`, raw: d.lean, unit: '', grade: d.lean >= 4 ? 'green' : 'red', source: 'estimated', target: '+5°', goalDelta: `${d.lean}°`, tooltip: 'Shaft Lean' },
-            { key: 'descent', label: 'Descent Angle', value: `${d.descent}°`, raw: d.descent, unit: '', grade: 'green', source: 'physics', target: '45°+', goalDelta: `${d.descent}°`, tooltip: 'Descent' },
-          ],
+          counts: { green: gCnt, yellow: yCnt, red: rCnt },
+          cards: rawCards,
         },
         coupledSignals: {
           cards: [
-            { id: 'launchSpin', title: 'Launch × Spin Window', helpKey: 'vla', severity: d.sev, verdict: d.deliveryId === 'flipping_floater' ? 'OVER-LAUNCHED · HIGH SPIN' : 'TOUR LAUNCH WINDOW', delta: `${d.vla}° / ${d.backSpin}`, rows: [{ label: 'VLA', value: `${d.vla}°` }, { label: 'Spin', value: `${d.backSpin} rpm` }], takeaway: d.cues[0] },
-            { id: 'turfStrike', title: 'Turf × AoA × Smash', helpKey: 'smash', severity: d.strikeLoc === 'fat' ? 'red' : d.sev, verdict: d.strikeLoc === 'fat' ? 'MAT-SAVED FAT RISK' : 'CLEAN TURF STRIKE', delta: `Smash ${d.smash.toFixed(2)}`, rows: [{ label: 'Smash', value: d.smash.toFixed(2) }, { label: 'AoA', value: `${d.aoa}°` }], takeaway: d.strikeLabel },
-            { id: 'dplaneShape', title: 'Start Line × F2P', helpKey: 'faceToPath', severity: Math.abs(d.f2p) > 3 ? 'red' : 'green', verdict: Math.abs(d.f2p) > 3 ? 'EXCESS CURVE' : 'ON-TARGET D-PLANE', delta: `F2P ${d.f2p}°`, rows: [{ label: 'HLA', value: `${d.hla}°` }, { label: 'Path', value: `${d.path}°` }], takeaway: d.shape },
-            { id: 'speedEfficiency', title: 'Speed × Potential', helpKey: 'carry', severity: d.leftYds > 10 ? 'red' : 'green', verdict: d.leftYds > 10 ? `LEFT ${d.leftYds}Y ON TABLE` : 'CRUISE EFFICIENCY', delta: `${d.carry}y`, rows: [{ label: 'Carry', value: `${d.carry}y` }, { label: 'Lost', value: `${d.leftYds}y` }], takeaway: `Avg SG ${d.sg >= 0 ? '+' : ''}${d.sg.toFixed(2)}` },
+            { id: 'launchSpin', title: 'Launch × Spin', helpKey: 'vla', severity: isAlmost ? 'neutral' : d.sev, verdict: isAlmost ? 'FOAM BALL · MUTED FLIGHT' : (d.deliveryId === 'flipping_floater' ? 'OVER-LAUNCHED · HIGH SPIN' : 'TOUR LAUNCH WINDOW'), goal: isAlmost ? 'Quiet Mode' : `Goal ${Math.round(sp.vlaLo)}–${Math.round(sp.vlaHi)}° · ${spLoK}–${spHiK}k`, delta: isAlmost ? 'Quiet Mode' : `Goal ${Math.round(sp.vlaLo)}–${Math.round(sp.vlaHi)}° · ${spLoK}–${spHiK}k`, rows: [{ label: 'VLA', value: isAlmost ? '—' : `${d.vla}°` }, { label: 'Spin', value: isAlmost ? '—' : `${d.backSpin} rpm` }], takeaway: isAlmost ? 'Foam ball ballistics paused.' : d.cues[0] },
+            { id: 'turfStrike', title: 'Turf × AoA × Smash', helpKey: 'smash', severity: isAlmost ? 'green' : (d.strikeLoc === 'fat' ? 'red' : d.sev), verdict: isAlmost ? 'FOAM · TURF DELIVERY' : (d.strikeLoc === 'fat' ? 'MAT-SAVED FAT RISK' : 'CLEAN TURF STRIKE'), goal: isAlmost ? `Goal AoA ${Math.round(sp.aoaLo)} to ${Math.round(sp.aoaHi)}°` : `Goal ≥${sp.smashG.toFixed(2)} · ${Math.round(sp.aoaLo)} to ${Math.round(sp.aoaHi)}°`, delta: isAlmost ? `Goal AoA ${Math.round(sp.aoaLo)} to ${Math.round(sp.aoaHi)}°` : `Goal ≥${sp.smashG.toFixed(2)} · ${Math.round(sp.aoaLo)} to ${Math.round(sp.aoaHi)}°`, rows: [{ label: 'Smash', value: isAlmost ? '—' : d.smash.toFixed(2) }, { label: 'AoA', value: `${d.aoa}°` }], takeaway: isAlmost ? `Measured AoA ${d.aoa}° and Path ${d.path}°.` : d.strikeLabel },
+            { id: 'dplaneShape', title: 'Start Line × F2P', helpKey: 'faceToPath', severity: isAlmost ? (Math.abs(d.hla) <= 1.5 ? 'green' : 'yellow') : (Math.abs(d.f2p) > tCfg.f2p ? 'red' : 'green'), verdict: isAlmost ? (Math.abs(d.hla) <= 1.5 ? 'INSIDE ±1.5° GATE' : 'OUTSIDE QUIET GATE') : (Math.abs(d.f2p) > tCfg.f2p ? 'EXCESS CURVE' : 'ON-TARGET D-PLANE'), goal: isAlmost ? 'Goal HLA ±1.5°' : `Goal HLA ±${tCfg.hla.toFixed(1)}° · F2P ±${tCfg.f2p.toFixed(1)}°`, delta: isAlmost ? 'Goal HLA ±1.5°' : `Goal HLA ±${tCfg.hla.toFixed(1)}° · F2P ±${tCfg.f2p.toFixed(1)}°`, rows: [{ label: 'HLA', value: `${d.hla}°` }, { label: 'Path', value: `${d.path}°` }, { label: 'F2P', value: `${d.f2p}°` }], takeaway: d.shape },
+            { id: 'speedEfficiency', title: 'Speed × Potential', helpKey: 'carry', severity: isAlmost ? 'neutral' : (d.leftYds > 10 ? 'red' : 'green'), verdict: isAlmost ? 'DISTANCE PAUSED (FOAM)' : (d.leftYds > 10 ? `LEFT ${d.leftYds}Y ON TABLE` : 'CRUISE EFFICIENCY'), goal: isAlmost ? 'Quiet Mode' : `Goal ${maxCarryPot}y (≤5y)`, delta: isAlmost ? 'Quiet Mode' : `Goal ${maxCarryPot}y (≤5y)`, rows: [{ label: 'Carry', value: isAlmost ? '—' : `${d.carry}y` }, { label: 'Lost', value: isAlmost ? '—' : `${d.leftYds}y` }], takeaway: isAlmost ? 'Carry potential paused in Kids-Asleep mode.' : (isSore ? 'Strokes Gained paused in Gym-Sore mode.' : `Avg SG ${d.sg >= 0 ? '+' : ''}${d.sg.toFixed(2)}`) },
           ],
         },
         faultCoach: {
@@ -359,7 +457,9 @@
           recommendedDrills: drills.slice(0, 2),
         },
         dataQuality: { clubRead: true, basis: 'full', missing: [] },
-        strokesGained: { sg: d.sg, sgPga: d.sg, category: d.club === 'DR' ? 'OTT' : 'APP', explanation: 'Fallback demo shot.' },
+        strokesGained: (isAlmost || isSore)
+          ? { sg: null, sgPga: null, category: d.club === 'DR' ? 'OTT' : 'APP', explanation: isAlmost ? 'Paused in Kids-Asleep mode.' : 'Paused in Gym-Sore recovery mode.' }
+          : { sg: d.sg, sgPga: d.sg, category: d.club === 'DR' ? 'OTT' : 'APP', explanation: 'Fallback demo shot.' },
         clubDetection: { predictedClub: d.club, predictedLabel: CLUB_LABELS[d.club], confidencePct: 92, top3: [{ club: d.club, confidencePct: 92 }, { club: '6I', confidencePct: 6 }, { club: '8I', confidencePct: 2 }], summary: 'Prior Bayesian club detector' },
       };
     }
@@ -542,7 +642,16 @@
         render(snapshot());
         return snapshot();
       },
-      setPracticeContext: async (patch) => { settings = { ...settings, ...patch }; render(snapshot()); return snapshot(); },
+      setPracticeContext: async (patch) => {
+        settings = { ...settings, ...patch };
+        shotsList = shotsList.map((s) => {
+          const baseId = String(s.id || '').split('#')[0];
+          const raw = demoShots.find((d) => d.id === baseId);
+          return raw ? { ...toAnalyzed({ ...raw, id: s.id, ts: s.ts }) } : s;
+        });
+        render(snapshot());
+        return snapshot();
+      },
       updateStudioState: async (patch = {}) => {
         const nextStudio = { ...settings.studio, ...patch };
         if (patch && patch.gameLab && typeof patch.gameLab === 'object' && !Array.isArray(patch.gameLab)) {
@@ -552,6 +661,10 @@
             mergedGl.gimmeFt = Math.max(0, Math.min(20, Math.round(mergedGl.gimmeFt)));
           }
           nextStudio.gameLab = mergedGl;
+        }
+        if (patch && patch.practiceLayout && typeof patch.practiceLayout === 'object' && !Array.isArray(patch.practiceLayout)) {
+          nextStudio.practiceLayout = sanitizePracticeLayout(patch.practiceLayout, settings.studio?.practiceLayout);
+          saveLocalPracticeLayout(nextStudio.practiceLayout);
         }
         settings.studio = nextStudio;
         render(snapshot());
@@ -1472,40 +1585,240 @@
     });
   }
 
-  function renderPracticeKpis(shot) {
+  function getPracticeLayout(snap = state) {
+    const raw = snap?.settings?.studio?.practiceLayout;
+    return raw ? sanitizePracticeLayout(raw) : (HAS_IPC ? sanitizePracticeLayout(DEFAULT_PRACTICE_LAYOUT) : loadLocalPracticeLayout());
+  }
+
+  async function savePracticeLayout(nextLayout, { toast = null } = {}) {
+    const clean = sanitizePracticeLayout(nextLayout, getPracticeLayout());
+    if (!HAS_IPC) saveLocalPracticeLayout(clean);
+    if (state?.settings?.studio) state.settings.studio.practiceLayout = clean;
+    try {
+      if (api.updateStudioState) {
+        await api.updateStudioState({ practiceLayout: clean });
+      } else if (state) {
+        renderPractice(state);
+      }
+      if (toast) showToast(toast);
+    } catch (err) {
+      showToast(`Could not save tile layout: ${err?.message || err}`);
+    }
+  }
+
+  function wireSortableGrid(container, { itemSelector, getKey, onReorder, handleSelector = null }) {
+    if (!container || container.dataset.dndBound === '1') return;
+    container.dataset.dndBound = '1';
+    let draggedKey = null;
+    let draggedEl = null;
+    let downTarget = null;
+
+    const clearOverClasses = () => {
+      container.querySelectorAll('.drag-over-before, .drag-over-after, .drag-over-top, .drag-over-bottom').forEach((n) => {
+        n.classList.remove('drag-over-before', 'drag-over-after', 'drag-over-top', 'drag-over-bottom');
+      });
+    };
+
+    const resetDrag = () => {
+      clearOverClasses();
+      if (draggedEl) draggedEl.classList.remove('is-dragging');
+      draggedEl = null;
+      draggedKey = null;
+      downTarget = null;
+    };
+
+    const isStackedVertical = () => {
+      const items = Array.from(container.querySelectorAll(itemSelector)).filter((el) => el.offsetParent !== null);
+      if (items.length < 2) return false;
+      const left0 = items[0].getBoundingClientRect().left;
+      return items.every((el) => Math.abs(el.getBoundingClientRect().left - left0) < 4);
+    };
+
+    container.addEventListener('pointerdown', (ev) => {
+      downTarget = ev.target;
+    });
+
+    container.addEventListener('dragstart', (ev) => {
+      const origin = downTarget || ev.target;
+      if (handleSelector) {
+        if (!origin || !origin.closest || !origin.closest(handleSelector)) {
+          ev.preventDefault();
+          return;
+        }
+      } else if (origin && origin.closest && origin.closest('button, input, select, textarea, a')) {
+        ev.preventDefault();
+        return;
+      }
+      const item = ev.target && ev.target.closest ? ev.target.closest(itemSelector) : null;
+      if (!item || !container.contains(item)) return;
+      const key = getKey(item);
+      if (!key) return;
+      draggedKey = key;
+      draggedEl = item;
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = 'move';
+        try { ev.dataTransfer.setData('text/plain', key); } catch (_) {}
+        if (handleSelector && typeof ev.dataTransfer.setDragImage === 'function') {
+          try { ev.dataTransfer.setDragImage(item, 28, 22); } catch (_) {}
+        }
+      }
+      requestAnimationFrame(() => {
+        if (draggedEl === item && item.isConnected) item.classList.add('is-dragging');
+      });
+    });
+
+    container.addEventListener('dragover', (ev) => {
+      if (!draggedKey) return;
+      if (!draggedEl || !draggedEl.isConnected) {
+        resetDrag();
+        return;
+      }
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+      const target = ev.target && ev.target.closest ? ev.target.closest(itemSelector) : null;
+      if (!target || !container.contains(target) || target === draggedEl) {
+        clearOverClasses();
+        return;
+      }
+      clearOverClasses();
+      const rect = target.getBoundingClientRect();
+      const vertical = isStackedVertical();
+      const placeAfter = vertical
+        ? (ev.clientY - rect.top) > rect.height * 0.5
+        : (ev.clientX - rect.left) > rect.width * 0.5;
+      target.classList.add(vertical ? (placeAfter ? 'drag-over-bottom' : 'drag-over-top') : (placeAfter ? 'drag-over-after' : 'drag-over-before'));
+    });
+
+    container.addEventListener('dragleave', (ev) => {
+      if (!draggedKey) return;
+      if (!draggedEl || !draggedEl.isConnected) {
+        resetDrag();
+        return;
+      }
+      const target = ev.target && ev.target.closest ? ev.target.closest(itemSelector) : null;
+      if (target && (!ev.relatedTarget || !target.contains(ev.relatedTarget))) {
+        target.classList.remove('drag-over-before', 'drag-over-after', 'drag-over-top', 'drag-over-bottom');
+      }
+    });
+
+    container.addEventListener('drop', (ev) => {
+      if (!draggedKey) return;
+      if (!draggedEl || !draggedEl.isConnected) {
+        resetDrag();
+        return;
+      }
+      const target = ev.target && ev.target.closest ? ev.target.closest(itemSelector) : null;
+      clearOverClasses();
+      if (!target || !container.contains(target) || target === draggedEl) {
+        resetDrag();
+        return;
+      }
+      ev.preventDefault();
+      const targetKey = getKey(target);
+      if (!targetKey || targetKey === draggedKey) {
+        resetDrag();
+        return;
+      }
+      const rect = target.getBoundingClientRect();
+      const vertical = isStackedVertical();
+      const placeAfter = vertical
+        ? (ev.clientY - rect.top) > rect.height * 0.5
+        : (ev.clientX - rect.left) > rect.width * 0.5;
+      const fromKey = draggedKey;
+      resetDrag();
+      onReorder(fromKey, targetKey, placeAfter);
+    });
+
+    container.addEventListener('dragend', resetDrag);
+  }
+
+  function applyLiveBoxOrder(layout) {
+    const grid = $('prac-live-grid');
+    if (!grid) return;
+    const desired = layout.liveOrder || DEFAULT_PRACTICE_LAYOUT.liveOrder;
+    const current = Array.from(grid.children).map((el) => el.id);
+    if (desired.length === current.length && desired.some((id, idx) => current[idx] !== id)) {
+      for (const id of desired) {
+        const el = $(id);
+        if (el && el.parentElement === grid) grid.appendChild(el);
+      }
+    }
+  }
+
+  function renderPracticeKpis(shot, layout = getPracticeLayout(), snap = state) {
     const el = $('prac-kpi-strip');
     if (!el) return;
+    const labelByKey = new Map(KPI_CARD_DEFS.map((d) => [d.key, d.label]));
     const cards = shot?.scorecard?.cards || [];
-    const find = (k) => cards.find((c) => c.key === k) || { label: k, value: '—', unit: '', grade: 'neutral', target: '—', goalDelta: '—' };
+    const find = (k) => cards.find((c) => c.key === k) || {
+      label: labelByKey.get(k) || k,
+      value: '—',
+      unit: '',
+      grade: 'neutral',
+      target: '',
+      goal: '',
+      delta: '',
+      goalDelta: '',
+    };
+    const pm = (shot && shot.practiceMode) || snap?.settings?.practiceMode || 'real';
     const sg = shot?.strokesGained?.sg;
-    const kpis = [
-      { key: 'carry', ...find('carry') },
-      { key: 'offline', ...find('offline') },
-      { key: 'smash', ...find('smash') },
-      { key: 'ballSpeed', ...find('ballSpeed') },
-      {
+    const hasSg = typeof sg === 'number' && Number.isFinite(sg);
+    const sgGoal = pm === 'almost' ? 'Foam N/A' : pm === 'sore' ? 'Recovery' : (hasSg ? 'Goal ≥+0.00' : '');
+    const sgDelta = hasSg
+      ? `${sg >= 0 ? 'Gain vs Tier' : 'Cost vs Tier'}${shot?.strokesGained?.resultLie ? ` · ${shot.strokesGained.resultLie}` : ''}`
+      : (pm === 'almost' ? 'Quiet mode' : pm === 'sore' ? 'SG paused' : (shot ? 'Paused' : ''));
+    const byKey = {
+      carry: { key: 'carry', ...find('carry') },
+      offline: { key: 'offline', ...find('offline') },
+      smash: { key: 'smash', ...find('smash') },
+      ballSpeed: { key: 'ballSpeed', ...find('ballSpeed') },
+      sg: {
         key: 'sg',
         label: 'Strokes Gained',
-        value: typeof sg === 'number' ? fmtSg(sg, { prefix: '' }) : '—',
-        unit: 'SG',
-        grade: typeof sg === 'number' ? (sg >= 0.04 ? 'green' : sg > -0.15 ? 'yellow' : 'red') : 'neutral',
-        target: shot?.strokesGained?.resultLie || 'Broadie',
-        goalDelta: typeof sg === 'number' ? (sg >= 0 ? 'Gain vs Tier' : 'Cost vs Tier') : 'Paused',
+        value: hasSg ? fmtSg(sg, { prefix: '' }) : '—',
+        unit: hasSg ? 'SG' : '',
+        grade: hasSg ? (sg >= 0.04 ? 'green' : sg > -0.15 ? 'yellow' : 'red') : 'neutral',
+        goal: sgGoal,
+        target: shot?.strokesGained?.resultLie || '',
+        delta: sgDelta,
+        goalDelta: sgDelta,
       },
-    ];
-    el.innerHTML = kpis.map((k) => `
-      <div class="kpi-card grade-${esc(k.grade)}">
+    };
+    const hidden = new Set(layout.hiddenKpis || []);
+    const kpis = (layout.kpiOrder || DEFAULT_PRACTICE_LAYOUT.kpiOrder)
+      .filter((k) => !hidden.has(k) && byKey[k])
+      .map((k) => byKey[k]);
+    el.dataset.visibleCount = String(kpis.length);
+    if (!kpis.length) {
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = kpis.map((k) => {
+      const goalPill = formatMetricGoalPill(k);
+      const subText = formatMetricFootLeft(k, goalPill);
+      return `
+      <div class="kpi-card grade-${esc(k.grade)}" draggable="true" data-kpi-key="${esc(k.key)}">
         <div class="flex-row" style="justify-content:space-between;gap:4px;flex-wrap:nowrap;">
           <div class="flex-row" style="gap:4px;min-width:0;flex-wrap:nowrap;">
+            <span class="drag-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
             <span class="kicker" style="margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(k.label)}</span>
             <button type="button" class="q-btn" data-metric-help="${esc(k.key)}" aria-label="Explain ${esc(k.label)}">?</button>
           </div>
-          ${(k.goalDelta || k.target) ? `<span class="goal-delta sev-pill-${esc(k.grade)}">${esc(k.goalDelta || k.target)}</span>` : ''}
+          ${goalPill ? `<span class="goal-delta sev-pill-${esc(k.grade)}" title="Target goal">${esc(goalPill)}</span>` : ''}
         </div>
-        <div class="kpi-val">${esc(k.value)} <span class="muted" style="font-size:12px;">${esc(k.unit || '')}</span></div>
-        <div class="kpi-sub">Goal: ${esc(k.target)}</div>
+        <div class="kpi-val">${esc(k.value)}${k.unit ? ` <span class="muted" style="font-size:12px;">${esc(k.unit)}</span>` : ''}</div>
+        <div class="kpi-sub">${esc(subText || '—')}</div>
       </div>
-    `).join('');
+    `;
+    }).join('');
+    wireSortableGrid(el, {
+      itemSelector: '.kpi-card',
+      getKey: (node) => node.dataset.kpiKey,
+      onReorder: (fromKey, toKey, after) => {
+        const cur = getPracticeLayout();
+        savePracticeLayout({ ...cur, kpiOrder: reorderKeys(cur.kpiOrder, fromKey, toKey, after) }, { toast: 'KPI order saved' });
+      },
+    });
   }
 
   function renderChallengePanel(snap) {
@@ -1926,10 +2239,54 @@
     const matNames = { fiberbuilt: 'Fiberbuilt Strip', divot: 'Divot Action', firm: 'Firm Turf' };
     $('prac-mat-badge').textContent = `Mat: ${matNames[studio.matType || 'fiberbuilt'] || 'Fiberbuilt'}`;
 
+    const layout = getPracticeLayout(snap);
+    const secVis = layout.sections || DEFAULT_PRACTICE_LAYOUT.sections;
+    const hiddenLiveSet = new Set(layout.hiddenLive || []);
+    const liveGrid = $('prac-live-grid');
+    applyLiveBoxOrder(layout);
+    if (liveGrid) {
+      wireSortableGrid(liveGrid, {
+        itemSelector: 'article.card[data-live-box]',
+        handleSelector: '.card-drag-handle',
+        getKey: (node) => node.dataset.liveBox || node.id,
+        onReorder: (fromKey, toKey, after) => {
+          const cur = getPracticeLayout();
+          savePracticeLayout({ ...cur, liveOrder: reorderKeys(cur.liveOrder, fromKey, toKey, after) }, { toast: 'Broadcast box order saved' });
+        },
+      });
+    }
+
     renderFaultBanner(snap);
-    renderPracticeKpis(shot);
+    renderPracticeKpis(shot, layout, snap);
     renderChallengePanel(snap);
     renderShortGamePanel(snap);
+
+    const applyLiveVisibility = ({ isFlowMode, isAux, batchHeld }) => {
+      const hideFull = isFlowMode || isAux;
+      const showLiveSection = !isAux && (isFlowMode ? !batchHeld : secVis.liveBoxes !== false);
+      let visCount = 0;
+      const boxShow = {
+        'box-shape': showLiveSection && (isFlowMode ? !batchHeld : !hiddenLiveSet.has('box-shape')),
+        'box-club': showLiveSection && !hideFull && !hiddenLiveSet.has('box-club'),
+        'box-delivery': showLiveSection && !hideFull && !hiddenLiveSet.has('box-delivery'),
+        'box-strike': showLiveSection && !hideFull && !hiddenLiveSet.has('box-strike'),
+      };
+      for (const [bid, show] of Object.entries(boxShow)) {
+        if ($(bid)) $(bid).style.display = show ? '' : 'none';
+        if (show) visCount += 1;
+      }
+      if (liveGrid) {
+        liveGrid.style.display = visCount > 0 ? '' : 'none';
+        liveGrid.dataset.visibleCount = String(visCount);
+      }
+      const kpiHiddenAll = (layout.hiddenKpis || []).length >= KPI_CARD_DEFS.length;
+      if ($('prac-kpi-strip')) $('prac-kpi-strip').style.display = (!hideFull && secVis.kpiStrip !== false && !kpiHiddenAll) ? '' : 'none';
+      if ($('prac-coupled-rail')) $('prac-coupled-rail').style.display = (!isAux && activeLabMode === 'coupled' && secVis.coupledMatrix !== false) ? 'block' : 'none';
+      if ($('prac-scorecard-rail')) $('prac-scorecard-rail').style.display = (!hideFull && secVis.scorecardGrid !== false) ? 'block' : 'none';
+      if ($('prac-fault-coach')) $('prac-fault-coach').style.display = (!hideFull && secVis.faultCoach !== false) ? 'block' : 'none';
+      if ($('prac-tape-rail')) $('prac-tape-rail').style.display = secVis.shotTape !== false ? '' : 'none';
+      return boxShow;
+    };
 
     if (!shot) {
       const isFlowNoShot = activeLabMode === 'flow';
@@ -1940,14 +2297,7 @@
         $('prac-flow-stage').style.display = (isFlowNoShot && !isAuxSubNoShot) ? 'block' : 'none';
         if (isFlowNoShot && !isAuxSubNoShot) renderFlowStage(snap, studio, studio.mindCheckin?.cue || 'Smooth clubhead sweep to target');
       }
-      if ($('prac-kpi-strip')) $('prac-kpi-strip').style.display = hideFullSwingNoShot ? 'none' : '';
-      if ($('box-shape')) $('box-shape').style.display = isAuxSubNoShot ? 'none' : '';
-      if ($('box-club')) $('box-club').style.display = hideFullSwingNoShot ? 'none' : '';
-      if ($('box-delivery')) $('box-delivery').style.display = hideFullSwingNoShot ? 'none' : '';
-      if ($('box-strike')) $('box-strike').style.display = hideFullSwingNoShot ? 'none' : '';
-      if ($('prac-coupled-rail')) $('prac-coupled-rail').style.display = (!isAuxSubNoShot && activeLabMode === 'coupled') ? 'block' : 'none';
-      if ($('prac-scorecard-rail')) $('prac-scorecard-rail').style.display = hideFullSwingNoShot ? 'none' : 'block';
-      if ($('prac-fault-coach')) $('prac-fault-coach').style.display = hideFullSwingNoShot ? 'none' : 'block';
+      applyLiveVisibility({ isFlowMode: isFlowNoShot, isAux: isAuxSubNoShot, batchHeld: false });
       if (hideFullSwingNoShot && $('fault-streak-banner')) $('fault-streak-banner').classList.add('hidden');
       lastTrajShot = null;
       hideHoverPopover();
@@ -2017,6 +2367,18 @@
       return;
     }
 
+    // Compute layout visibility BEFORE creating/updating 3D WebGL stages so hidden boxes allocate 0 WebGL contexts
+    const isFlow = activeLabMode === 'flow';
+    const isAuxSub = activePracticeSub === 'shortgame';
+    const hideFullSwing = isFlow || isAuxSub;
+    const flowCfg = studio.flowConfig || {};
+    const mindCue = studio.mindCheckin?.cue || missionState?.target || 'Smooth clubhead sweep to target';
+    const batchHold = isFlow && !isAuxSub && Boolean(flowCfg.batchEnabled) && !flowSession.batchRevealed;
+    $('mode-practice')?.classList.toggle('flow-mode-active', isFlow && !isAuxSub);
+    if ($('prac-flow-stage')) $('prac-flow-stage').style.display = (isFlow && !isAuxSub) ? 'block' : 'none';
+    if (hideFullSwing && $('fault-streak-banner')) $('fault-streak-banner').classList.add('hidden');
+    const boxShow = applyLiveVisibility({ isFlowMode: isFlow, isAux: isAuxSub, batchHeld: batchHold });
+
     // Box 1: Shot Shape & Trajectory
     const sh = shot.shotShape;
     const fl = shot.flight;
@@ -2040,7 +2402,11 @@
       handedness,
     });
     lastTrajShot = shot;
-    renderTrajectoryWithRefs();
+    if (boxShow['box-shape']) {
+      renderTrajectoryWithRefs();
+    } else {
+      disposeRange3dStage();
+    }
     $('stat-carry').textContent = `${Math.round(shot.metrics.effectiveCarry)} yds`;
     $('stat-total').textContent = `Total ${Math.round(shot.metrics.totalYds)} yds (+${Math.round(fl.rollYds)} roll)`;
     $('stat-curve').textContent = `${Math.abs(fl.curveYds).toFixed(0)}y ${fl.curveYds < -0.5 ? 'L' : fl.curveYds > 0.5 ? 'R' : ''}`;
@@ -2095,7 +2461,10 @@
     $('delivery-name').textContent = del.name;
     $('delivery-conf').textContent = (typeof delConf === 'number' && Number.isFinite(delConf) && delConf > 0) ? `${Math.round(delConf * 100)}%` : '—';
     $('delivery-conf').className = `tag tag-${del.severity}`;
-    if (can3d) {
+    if (!boxShow['box-delivery']) {
+      try { deliveryStage3d?.dispose?.(); } catch (_) {}
+      deliveryStage3d = null;
+    } else if (can3d) {
       if (!deliveryStage3d) {
         deliveryStage3d = window.ShotLabClubhead3D.createDeliveryStage($('dplane-wrap'));
       }
@@ -2122,7 +2491,10 @@
     $('strike-label').textContent = st.label;
     $('strike-conf').textContent = (typeof stConf === 'number' && Number.isFinite(stConf) && stConf > 0) ? `${Math.round(stConf * 100)}%` : '—';
     $('strike-conf').className = `tag tag-${st.severity}`;
-    if (can3d) {
+    if (!boxShow['box-strike']) {
+      try { clubfaceStage3d?.dispose?.(); } catch (_) {}
+      clubfaceStage3d = null;
+    } else if (can3d) {
       if (!clubfaceStage3d) {
         clubfaceStage3d = window.ShotLabClubhead3D.createClubfaceStage($('clubface-wrap'));
       }
@@ -2141,35 +2513,27 @@
     $('pot-reasons').innerHTML = (pot.reasons || []).map((r) => esc(r)).join(' · ');
     bindHover($('strike-why-trigger'), () => `<strong>${esc(st.label)}</strong><ul style="margin:6px 0 0 14px;padding:0;">${(st.rationale || []).map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`);
 
-    // Coupled Lab Matrix + Flow / Short Game / Play Box visibility guardrails
-    const isFlow = activeLabMode === 'flow';
-    const isAuxSub = activePracticeSub === 'shortgame';
-    const hideFullSwing = isFlow || isAuxSub;
-    $('mode-practice')?.classList.toggle('flow-mode-active', isFlow && !isAuxSub);
-    if ($('prac-flow-stage')) $('prac-flow-stage').style.display = (isFlow && !isAuxSub) ? 'block' : 'none';
-    if ($('prac-kpi-strip')) $('prac-kpi-strip').style.display = hideFullSwing ? 'none' : '';
-    if ($('box-club')) $('box-club').style.display = hideFullSwing ? 'none' : '';
-    if ($('box-delivery')) $('box-delivery').style.display = hideFullSwing ? 'none' : '';
-    if ($('box-strike')) $('box-strike').style.display = hideFullSwing ? 'none' : '';
-    if ($('prac-scorecard-rail')) $('prac-scorecard-rail').style.display = hideFullSwing ? 'none' : 'block';
-    if ($('prac-fault-coach')) $('prac-fault-coach').style.display = hideFullSwing ? 'none' : 'block';
-    if (hideFullSwing && $('fault-streak-banner')) $('fault-streak-banner').classList.add('hidden');
-
-    const flowCfg = studio.flowConfig || {};
-    const mindCue = studio.mindCheckin?.cue || missionState?.target || 'Smooth clubhead sweep to target';
-    const batchHold = isFlow && !isAuxSub && Boolean(flowCfg.batchEnabled) && !flowSession.batchRevealed;
-    if ($('box-shape')) $('box-shape').style.display = (batchHold || isAuxSub) ? 'none' : '';
-
     if (isFlow && !isAuxSub && $('prac-flow-stage')) {
       renderFlowStage(snap, studio, mindCue);
     }
 
-    $('prac-coupled-rail').style.display = (!isAuxSub && activeLabMode === 'coupled') ? 'block' : 'none';
-    if (!isAuxSub && activeLabMode === 'coupled' && window.ShotLabCharts) {
-      $('prac-coupled-wrap').innerHTML = window.ShotLabCharts.renderCoupledSignalsGrid(shot.coupledSignals);
+    if (!isAuxSub && activeLabMode === 'coupled' && secVis.coupledMatrix !== false && window.ShotLabCharts) {
+      const coupledWrap = $('prac-coupled-wrap');
+      coupledWrap.innerHTML = window.ShotLabCharts.renderCoupledSignalsGrid(shot.coupledSignals, {
+        order: layout.coupledOrder,
+        hidden: layout.hiddenCoupled,
+      });
+      wireSortableGrid(coupledWrap, {
+        itemSelector: '.coupled-card[data-coupled-id]',
+        getKey: (node) => node.dataset.coupledId,
+        onReorder: (fromKey, toKey, after) => {
+          const cur = getPracticeLayout();
+          savePracticeLayout({ ...cur, coupledOrder: reorderKeys(cur.coupledOrder, fromKey, toKey, after) }, { toast: 'Coupled Matrix order saved' });
+        },
+      });
     }
 
-    // 15-Metric R/Y/G Scorecard with upper-right +/- Goal deltas & ? buttons
+    // 15-Metric R/Y/G Scorecard with top-right Goal measurements, drag-and-drop & ? buttons
     const sc = shot.scorecard;
     $('scorecard-tier-label').textContent = `${sc.tierLabel} · ${shot.activeClubLabel}`;
     $('sum-green').textContent = `${sc.counts.green} Green`;
@@ -2188,21 +2552,48 @@
       dqEl.classList.add('hidden');
     }
 
-    $('metrics-grid').innerHTML = sc.cards.map((c) => {
-      const gd = c.goalDelta || c.delta || '';
-      return `
-      <div class="metric-tile grade-${esc(c.grade)}">
-        <div class="mt-top">
-          <div class="flex-row" style="gap:4px;min-width:0;flex-wrap:nowrap;">
-            <span class="mt-label" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.label)}</span>
-            <button type="button" class="q-btn" data-metric-help="${esc(c.helpKey || c.key)}" aria-label="Explain ${esc(c.label)}">?</button>
+    const hiddenMetricsSet = new Set(layout.hiddenMetrics || []);
+    const isAlmostMode = (shot.practiceMode || snap.settings?.practiceMode) === 'almost';
+    const rank = new Map((layout.metricOrder || DEFAULT_PRACTICE_LAYOUT.metricOrder).map((k, idx) => [k, idx]));
+    const byLayoutOrder = (a, b) => (rank.has(a.key) ? rank.get(a.key) : 99) - (rank.has(b.key) ? rank.get(b.key) : 99);
+    const visibleCards = (sc.cards || []).filter((c) => c && !hiddenMetricsSet.has(c.key));
+    const orderedCards = isAlmostMode
+      ? [
+          ...visibleCards.filter((c) => c.source !== 'foam_na').sort(byLayoutOrder),
+          ...visibleCards.filter((c) => c.source === 'foam_na').sort(byLayoutOrder),
+        ]
+      : visibleCards.slice().sort(byLayoutOrder);
+
+    const metricsGrid = $('metrics-grid');
+    if (!orderedCards.length) {
+      metricsGrid.innerHTML = '<div class="sub-well muted" style="grid-column:1 / -1;">All priority metric tiles are hidden — click <strong>⚙ Choose Tiles</strong> to enable the ones you want.</div>';
+    } else {
+      metricsGrid.innerHTML = orderedCards.map((c) => {
+        const goalPill = formatMetricGoalPill(c);
+        const footLeft = formatMetricFootLeft(c, goalPill);
+        return `
+        <div class="metric-tile grade-${esc(c.grade)}" draggable="true" data-metric-key="${esc(c.key)}">
+          <div class="mt-top">
+            <div class="flex-row" style="gap:4px;min-width:0;flex-wrap:nowrap;">
+              <span class="drag-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+              <span class="mt-label" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.label)}</span>
+              <button type="button" class="q-btn" data-metric-help="${esc(c.helpKey || c.key)}" aria-label="Explain ${esc(c.label)}">?</button>
+            </div>
+            ${goalPill ? `<span class="goal-delta sev-pill-${esc(c.grade)}" title="Target goal">${esc(goalPill)}</span>` : ''}
           </div>
-          ${gd ? `<span class="goal-delta sev-pill-${esc(c.grade)}">${esc(gd)}</span>` : ''}
-        </div>
-        <div class="mt-value">${esc(c.value)}<span class="mt-unit">${esc(c.unit)}</span></div>
-        <div class="mt-foot"><span>${esc(c.target)}</span><span>${esc(c.source)}</span></div>
-      </div>`;
-    }).join('');
+          <div class="mt-value">${esc(c.value)}<span class="mt-unit">${esc(c.unit)}</span></div>
+          <div class="mt-foot"><span>${esc(footLeft)}</span><span>${esc(c.source)}</span></div>
+        </div>`;
+      }).join('');
+    }
+    wireSortableGrid(metricsGrid, {
+      itemSelector: '.metric-tile[data-metric-key]',
+      getKey: (node) => node.dataset.metricKey,
+      onReorder: (fromKey, toKey, after) => {
+        const cur = getPracticeLayout();
+        savePracticeLayout({ ...cur, metricOrder: reorderKeys(cur.metricOrder, fromKey, toKey, after) }, { toast: 'Metric tile order saved' });
+      },
+    });
 
     // Fault Coach (Best Guesses -> Feels to Try -> Drills Hub Fixes)
     const fc = shot.faultCoach || {};
@@ -3504,6 +3895,203 @@
     });
   }
 
+  function setSettingsTab(tab = 'general') {
+    activeSettingsTab = tab === 'layout' ? 'layout' : 'general';
+    const genPane = $('settings-pane-general');
+    const layPane = $('settings-pane-layout');
+    if (genPane) genPane.classList.toggle('hidden', activeSettingsTab !== 'general');
+    if (layPane) layPane.classList.toggle('hidden', activeSettingsTab !== 'layout');
+    document.querySelectorAll('#settings-tab-seg button').forEach((b) => {
+      const isOn = b.dataset.stab === activeSettingsTab;
+      b.classList.toggle('active', isOn);
+      b.setAttribute('aria-selected', isOn ? 'true' : 'false');
+    });
+  }
+
+  function openSettingsAtTab(tab = 'general') {
+    setSettingsTab(tab);
+    openDialog('dlg-settings');
+  }
+
+  function renderSettingsLayoutEditor(focusSelector = null) {
+    const mount = $('settings-layout-mount');
+    if (!mount) return;
+    const dlg = $('dlg-settings');
+    const prevScroll = dlg ? dlg.scrollTop : 0;
+    if (!settingsLayoutDraft) settingsLayoutDraft = sanitizePracticeLayout(getPracticeLayout());
+    const d = settingsLayoutDraft;
+
+    const renderGroup = ({ id, title, kicker, defs, orderKey, hiddenKey, compact = false, quickBtns = [] }) => {
+      const labelByKey = new Map(defs.map((x) => [x.key, x.label]));
+      const hiddenSet = new Set(d[hiddenKey] || []);
+      const order = d[orderKey] || defs.map((x) => x.key);
+      const shownCount = order.filter((k) => !hiddenSet.has(k)).length;
+      return `
+        <div class="layout-group">
+          <div class="layout-group-head">
+            <div class="layout-group-title">
+              <div>
+                <span class="kicker" style="margin:0;">${esc(kicker)}</span>
+                <strong>${esc(title)}</strong>
+              </div>
+              <span class="badge badge-cyan">${shownCount} / ${defs.length} shown</span>
+            </div>
+            <div class="flex-row" style="gap:4px;">
+              ${quickBtns.map((qb) => `<button type="button" class="btn btn-xs" data-layout-quick="${esc(qb.id)}">${esc(qb.label)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="layout-chip-grid ${compact ? 'is-compact' : ''}" data-layout-sort="${esc(id)}" data-order-key="${esc(orderKey)}">
+            ${order.map((k, idx) => {
+              const on = !hiddenSet.has(k);
+              const lbl = labelByKey.get(k) || k;
+              return `
+                <div class="layout-chip ${on ? '' : 'is-off'}" draggable="true" data-chip-key="${esc(k)}">
+                  <span class="drag-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+                  <label class="layout-chip-toggle">
+                    <input type="checkbox" data-focus-id="tog:${esc(hiddenKey)}:${esc(k)}" data-layout-toggle="${esc(hiddenKey)}" data-tile-key="${esc(k)}" ${on ? 'checked' : ''} />
+                    <span class="layout-chip-lbl" title="${esc(lbl)}">${esc(lbl)}</span>
+                  </label>
+                  <span class="layout-chip-moves">
+                    <button type="button" class="layout-move-btn" data-focus-id="mv:${esc(orderKey)}:${esc(k)}:-1" data-layout-move="${esc(orderKey)}" data-move-key="${esc(k)}" data-move-dir="-1" aria-label="Move ${esc(lbl)} earlier" title="Move earlier" ${idx === 0 ? 'disabled' : ''}>‹</button>
+                    <button type="button" class="layout-move-btn" data-focus-id="mv:${esc(orderKey)}:${esc(k)}:1" data-layout-move="${esc(orderKey)}" data-move-key="${esc(k)}" data-move-dir="1" aria-label="Move ${esc(lbl)} later" title="Move later" ${idx === order.length - 1 ? 'disabled' : ''}>›</button>
+                  </span>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>`;
+    };
+
+    const secHtml = `
+      <div class="layout-group">
+        <div class="layout-group-head">
+          <div class="layout-group-title">
+            <div>
+              <span class="kicker" style="margin:0;">SHOW / HIDE PRACTICE SECTIONS</span>
+              <strong>Dashboard Sections</strong>
+            </div>
+            <span class="badge badge-cyan">${PRACTICE_SECTION_DEFS.filter((s) => d.sections[s.key] !== false).length} / ${PRACTICE_SECTION_DEFS.length} active</span>
+          </div>
+        </div>
+        <div class="layout-section-grid">
+          ${PRACTICE_SECTION_DEFS.map((s) => {
+            const on = d.sections[s.key] !== false;
+            return `
+              <label class="layout-section-pill ${on ? '' : 'is-off'}">
+                <input type="checkbox" data-focus-id="sec:${esc(s.key)}" data-layout-section="${esc(s.key)}" ${on ? 'checked' : ''} />
+                <span>${esc(s.label)}</span>
+              </label>`;
+          }).join('')}
+        </div>
+      </div>`;
+
+    mount.innerHTML = [
+      secHtml,
+      renderGroup({
+        id: 'live',
+        title: '4 Broadcast Telemetry Boxes',
+        kicker: 'DRAG OR USE ‹ › TO REORDER · CHECK TO SHOW',
+        defs: LIVE_BOX_DEFS,
+        orderKey: 'liveOrder',
+        hiddenKey: 'hiddenLive',
+        quickBtns: [{ id: 'live-all', label: 'All 4' }],
+      }),
+      renderGroup({
+        id: 'coupled',
+        title: 'Coupled Lab Matrix Cards',
+        kicker: 'DRAG OR USE ‹ › TO REORDER · CHECK TO SHOW',
+        defs: COUPLED_CARD_DEFS,
+        orderKey: 'coupledOrder',
+        hiddenKey: 'hiddenCoupled',
+        quickBtns: [{ id: 'coupled-all', label: 'All 4' }],
+      }),
+      renderGroup({
+        id: 'kpi',
+        title: 'Top Hero KPI Strip',
+        kicker: 'DRAG OR USE ‹ › TO REORDER · CHECK TO SHOW',
+        defs: KPI_CARD_DEFS,
+        orderKey: 'kpiOrder',
+        hiddenKey: 'hiddenKpis',
+        compact: true,
+        quickBtns: [{ id: 'kpi-all', label: 'All 5' }],
+      }),
+      renderGroup({
+        id: 'metrics',
+        title: 'Priority Metrics & Target Goals (15 Tiles)',
+        kicker: 'DRAG OR USE ‹ › TO REORDER · CHECK TO SHOW',
+        defs: METRIC_TILE_DEFS,
+        orderKey: 'metricOrder',
+        hiddenKey: 'hiddenMetrics',
+        compact: true,
+        quickBtns: [
+          { id: 'metrics-all', label: 'All 15' },
+          { id: 'metrics-core8', label: 'Core 8' },
+          { id: 'metrics-none', label: 'Clear' },
+        ],
+      }),
+    ].join('');
+
+    mount.querySelectorAll('[data-layout-section]').forEach((cb) => {
+      cb.onchange = () => {
+        settingsLayoutDraft.sections[cb.dataset.layoutSection] = Boolean(cb.checked);
+        renderSettingsLayoutEditor(`sec:${cb.dataset.layoutSection}`);
+      };
+    });
+    mount.querySelectorAll('[data-layout-toggle]').forEach((cb) => {
+      cb.onchange = () => {
+        const hiddenKey = cb.dataset.layoutToggle;
+        const tileKey = cb.dataset.tileKey;
+        const curHidden = new Set(settingsLayoutDraft[hiddenKey] || []);
+        if (cb.checked) curHidden.delete(tileKey);
+        else curHidden.add(tileKey);
+        settingsLayoutDraft[hiddenKey] = [...curHidden];
+        renderSettingsLayoutEditor(`tog:${hiddenKey}:${tileKey}`);
+      };
+    });
+    mount.querySelectorAll('[data-layout-move]').forEach((btn) => {
+      btn.onclick = () => {
+        const orderKey = btn.dataset.layoutMove;
+        const moveKey = btn.dataset.moveKey;
+        const dir = Number(btn.dataset.moveDir) || 0;
+        settingsLayoutDraft[orderKey] = moveKeyByStep(settingsLayoutDraft[orderKey], moveKey, dir);
+        renderSettingsLayoutEditor(`mv:${orderKey}:${moveKey}:${dir}`);
+      };
+    });
+    mount.querySelectorAll('[data-layout-quick]').forEach((btn) => {
+      btn.onclick = () => {
+        const action = btn.dataset.layoutQuick;
+        if (action === 'live-all') settingsLayoutDraft.hiddenLive = [];
+        else if (action === 'coupled-all') settingsLayoutDraft.hiddenCoupled = [];
+        else if (action === 'kpi-all') settingsLayoutDraft.hiddenKpis = [];
+        else if (action === 'metrics-all') settingsLayoutDraft.hiddenMetrics = [];
+        else if (action === 'metrics-none') settingsLayoutDraft.hiddenMetrics = METRIC_TILE_DEFS.map((m) => m.key);
+        else if (action === 'metrics-core8') {
+          const core = new Set(['carry', 'offline', 'smash', 'ballSpeed', 'aoa', 'path', 'faceToPath', 'backSpin']);
+          settingsLayoutDraft.hiddenMetrics = METRIC_TILE_DEFS.map((m) => m.key).filter((k) => !core.has(k));
+        }
+        renderSettingsLayoutEditor();
+      };
+    });
+    mount.querySelectorAll('[data-layout-sort]').forEach((grid) => {
+      const orderKey = grid.dataset.orderKey;
+      wireSortableGrid(grid, {
+        itemSelector: '.layout-chip[data-chip-key]',
+        getKey: (node) => node.dataset.chipKey,
+        onReorder: (fromKey, toKey, after) => {
+          settingsLayoutDraft[orderKey] = reorderKeys(settingsLayoutDraft[orderKey], fromKey, toKey, after);
+          renderSettingsLayoutEditor();
+        },
+      });
+    });
+
+    if (dlg) dlg.scrollTop = prevScroll;
+    if (focusSelector) {
+      const targetEl = Array.from(mount.querySelectorAll('[data-focus-id]')).find((n) => n.dataset.focusId === focusSelector);
+      if (targetEl && !targetEl.disabled) {
+        try { targetEl.focus({ preventScroll: true }); } catch (_) { targetEl.focus(); }
+      }
+    }
+  }
+
   function renderSettingsModal(snap) {
     $('set-driver-speed').value = snap.calibration?.driverSpeedMph || 98;
     $('set-handedness').value = snap.settings?.handedness || 'RH';
@@ -3520,6 +4108,9 @@
         <span class="kicker">${esc(c)}</span>
         <input type="number" data-loft-club="${esc(c)}" step="0.5" placeholder="${DEFAULT_LOFTS[c]}" value="${customLofts[c] ?? ''}" style="width:100%;" />
       </label>`).join('');
+    settingsLayoutDraft = sanitizePracticeLayout(getPracticeLayout(snap));
+    setSettingsTab(activeSettingsTab);
+    renderSettingsLayoutEditor();
   }
 
   function renderCalModal(snap) {
@@ -4099,7 +4690,26 @@
   $('btn-tempo-dlg').onclick = () => openDialog('dlg-tempo');
   $('bag-cal-btn').onclick = () => openDialog('dlg-cal');
   $('btn-csv').onclick = () => openDialog('dlg-csv');
-  $('btn-settings').onclick = () => openDialog('dlg-settings');
+  $('btn-settings').onclick = () => openSettingsAtTab('general');
+  document.querySelectorAll('[data-open-layout-settings]').forEach((b) => {
+    b.onclick = () => openSettingsAtTab('layout');
+  });
+  document.querySelectorAll('#settings-tab-seg button').forEach((b) => {
+    b.onclick = () => setSettingsTab(b.dataset.stab);
+  });
+  document.querySelectorAll('[data-layout-preset]').forEach((b) => {
+    b.onclick = () => {
+      const preset = PRACTICE_LAYOUT_PRESETS[b.dataset.layoutPreset] || DEFAULT_PRACTICE_LAYOUT;
+      settingsLayoutDraft = sanitizePracticeLayout(preset);
+      renderSettingsLayoutEditor();
+    };
+  });
+  if ($('btn-layout-reset')) {
+    $('btn-layout-reset').onclick = () => {
+      settingsLayoutDraft = sanitizePracticeLayout(DEFAULT_PRACTICE_LAYOUT);
+      renderSettingsLayoutEditor();
+    };
+  }
   $('plan-btn-checkin').onclick = () => openDialog('dlg-checkin');
   $('glob-park-btn').onclick = () => openDialog('dlg-park');
   $('plan-add-park').onclick = () => openDialog('dlg-park');
@@ -4561,9 +5171,14 @@
       autoSwitch: { minConfidence: Math.max(0.7, Math.min(0.99, (Number($('set-autoswitch-conf').value) || 90) / 100)) },
       customLofts,
     });
-    await api.updateStudioState({ matType: $('set-mat-type').value });
+    const studioPatch = { matType: $('set-mat-type').value };
+    if (settingsLayoutDraft) {
+      studioPatch.practiceLayout = sanitizePracticeLayout(settingsLayoutDraft);
+      if (!HAS_IPC) saveLocalPracticeLayout(studioPatch.practiceLayout);
+    }
+    await api.updateStudioState(studioPatch);
     closeDialog('dlg-settings');
-    showToast('Settings saved!');
+    showToast('Settings & tile layout saved!');
   };
   if ($('btn-clear-round-checkin')) {
     $('btn-clear-round-checkin').onclick = async () => {

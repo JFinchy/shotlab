@@ -1261,7 +1261,7 @@ function gradeMetrics(metrics, flight, dplane, delivery, clubSpec, tierId = 'low
     }
   }
 
-  // Attach upper-right +/- Goal deltas and helpKey onto every metric card
+  // Attach upper-right Goal measurements (`goal`), compact non-redundant `goalDelta`, and `helpKey` onto every metric card
   const idealGoalByKey = {
     carry: refCarry,
     offline: 0,
@@ -1279,36 +1279,64 @@ function gradeMetrics(metrics, flight, dplane, delivery, clubSpec, tierId = 'low
     shaftLean: clubSpec.shaftLean.ideal,
     descent: clubSpec.descent.ideal,
   };
+  const goalLabelByKey = {
+    carry: `Goal ${Math.round(refCarry)}y`,
+    offline: `Goal ±${offGreenMax}y`,
+    smash: `Goal ≥${smashG.toFixed(2)}`,
+    ballSpeed: `Goal ≥${bsGreenMin} mph`,
+    clubSpeed: `Goal ~${round1(expCS)} mph`,
+    aoa: `Goal ${fmtSigned(aoaGMin)} to ${fmtSigned(aoaGMax)}°`,
+    path: `Goal ±${tier.pathGreen}°`,
+    face: `Goal ±${tier.faceGreen}°`,
+    faceToPath: `Goal ±${tier.f2pGreen}°`,
+    vla: `Goal ${vlaGMin}–${vlaGMax}°`,
+    backSpin: `Goal ${(spGMin / 1000).toFixed(1)}–${(spGMax / 1000).toFixed(1)}k`,
+    spinAxis: `Goal ±${tier.spinAxisGreen}°`,
+    hla: `Goal ±${hlaGreen}°`,
+    shaftLean: `Goal ${fmtSigned(leanGMin)} to ${fmtSigned(leanGMax)}°`,
+    descent: `Goal ${clubSpec.descent.min}–${clubSpec.descent.max}°`,
+  };
   for (const c of cards) {
     c.helpKey = c.key;
     if (c.source === 'foam_na') {
+      c.goal = 'Foam N/A';
       c.goalDelta = 'Foam N/A';
     } else if (c.source === 'missing' || c.raw === null || c.raw === undefined || !Number.isFinite(Number(c.raw))) {
+      c.goal = c.source === 'missing' ? 'No Read' : (goalLabelByKey[c.key] || '—');
       c.goalDelta = c.source === 'missing' ? 'No Read' : '—';
     } else if (isPartialSwing && ['ballSpeed', 'clubSpeed', 'carry'].includes(c.key)) {
+      c.goal = 'Flighted';
       c.goalDelta = 'Flighted';
     } else {
+      c.goal = goalLabelByKey[c.key] || (c.target ? `Goal ${c.target}` : '');
       const rVal = Number(c.raw);
       const goalVal = idealGoalByKey[c.key];
       if (c.key === 'carry') {
         const diff = Math.round(rVal - goalVal);
         c.goalDelta = `${diff >= 0 ? '+' : ''}${diff}y vs ${Math.round(goalVal)}y`;
       } else if (c.key === 'offline') {
-        const dir = Math.abs(rVal) >= 0.1 ? (rVal < 0 ? ' L' : ' R') : '';
-        c.goalDelta = `${Math.abs(rVal).toFixed(1)}y${dir} / ±${offGreenMax}y`;
+        const over = Math.abs(rVal) - offGreenMax;
+        c.goalDelta = over <= 0 ? 'In Corridor' : `+${over.toFixed(1)}y past ±${offGreenMax}y`;
       } else if (c.key === 'smash') {
         const diff = rVal - smashG;
         c.goalDelta = `${diff >= 0 ? '+' : ''}${diff.toFixed(2)} vs ${smashG.toFixed(2)}`;
+      } else if (c.key === 'ballSpeed') {
+        const diff = rVal - bsGreenMin;
+        c.goalDelta = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)} mph vs target`;
+      } else if (c.key === 'clubSpeed') {
+        const diff = rVal - expCS;
+        c.goalDelta = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)} mph vs cruise`;
       } else if (c.key === 'backSpin') {
         const diff = Math.round(rVal - goalVal);
         c.goalDelta = `${diff >= 0 ? '+' : ''}${diff} rpm`;
       } else if (['path', 'face', 'faceToPath', 'hla', 'spinAxis'].includes(c.key)) {
         const tol = c.key === 'path' ? tier.pathGreen : c.key === 'face' ? tier.faceGreen : c.key === 'faceToPath' ? tier.f2pGreen : c.key === 'hla' ? hlaGreen : tier.spinAxisGreen;
-        c.goalDelta = Math.abs(rVal) <= tol ? `In ±${tol}°` : `${rVal >= 0 ? '+' : ''}${rVal.toFixed(1)}° / ±${tol}°`;
+        const over = Math.abs(rVal) - tol;
+        c.goalDelta = over <= 0 ? `In ±${tol}°` : `${over.toFixed(1)}° past ±${tol}°`;
       } else if (Number.isFinite(goalVal)) {
         const diff = rVal - goalVal;
-        const unit = (c.key === 'ballSpeed' || c.key === 'clubSpeed') ? '' : '°';
-        c.goalDelta = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}${unit} vs ${round1(goalVal)}${unit}`;
+        const unit = (c.key === 'ballSpeed' || c.key === 'clubSpeed') ? ' mph' : '°';
+        c.goalDelta = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}${unit} vs ideal`;
       } else {
         c.goalDelta = c.delta || '';
       }
@@ -1369,6 +1397,8 @@ function diagnoseCoupledSignals(
   const practiceMode = opts.practiceMode || 'real';
   const matType = opts.matType || 'fiberbuilt';
   const handedness = opts.handedness || 'RH';
+  const safeTierKey = typeof opts.tierId === 'string' && Object.hasOwn(BENCHMARK_TIERS, opts.tierId) ? opts.tierId : 'low_hcp';
+  const tier = BENCHMARK_TIERS[safeTierKey];
   const sign = handedness === 'LH' ? -1 : 1;
 
   const isAlmost = practiceMode === 'almost';
@@ -1570,9 +1600,28 @@ function diagnoseCoupledSignals(
   }
 
   const showTurfSmash = !isAlmost && smash !== null;
-  const turfDelta = isAlmost
-    ? (aoa !== null ? `AoA ${fmtSigned(aoa)}°` : 'Quiet mode')
-    : (turfRange ? `${turfRange.lo}–${turfRange.hi}y turf` : (smash !== null ? `Smash ${smash.toFixed(2)}` : (clubRead ? 'Slow Chip' : 'No Sticker')));
+  const smashGoal = round2(clamp(clubSpec.smash.greenMin + (tier.smashOffset || 0), 0.95, clubSpec.smash.maxPhys - 0.01));
+  const fmtInt = (v) => (Number.isInteger(v) ? String(v) : String(Math.round(v)));
+  const fmtSgnInt = (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}`;
+  const launchGoal = isAlmost
+    ? 'Quiet Mode'
+    : `Goal ${fmtInt(clubSpec.vla.min)}–${fmtInt(clubSpec.vla.max)}° · ${(clubSpec.spin.min / 1000).toFixed(1)}–${(clubSpec.spin.max / 1000).toFixed(1)}k`;
+  const turfGoal = isAlmost
+    ? `Goal AoA ${fmtSgnInt(clubSpec.aoa.min)} to ${fmtSgnInt(clubSpec.aoa.max)}°`
+    : (!clubRead
+        ? 'Need Sticker'
+        : (smash === null
+            ? `Goal AoA ${fmtSgnInt(clubSpec.aoa.min)} to ${fmtSgnInt(clubSpec.aoa.max)}°`
+            : `Goal ≥${smashGoal.toFixed(2)} · ${fmtSgnInt(clubSpec.aoa.min)} to ${fmtSgnInt(clubSpec.aoa.max)}°`));
+  const dplaneGoal = isAlmost
+    ? 'Goal HLA ±1.5°'
+    : `Goal HLA ±${tier.hlaGreen}° · F2P ±${tier.f2pGreen}°`;
+  const maxCarryGoal = Math.round(potential?.maxCarryAtSpeedYds || potential?.centerStrikeCarryYds || 0);
+  const speedGoal = isAlmost
+    ? 'Quiet Mode'
+    : missingFlightInputs
+      ? 'Partial Data'
+      : (maxCarryGoal > 0 ? `Goal ${maxCarryGoal}y (≤5y)` : 'Goal ≤5y leak');
 
   return {
     turfCarryRange: turfRange,
@@ -1583,7 +1632,8 @@ function diagnoseCoupledSignals(
         helpKey: 'vla',
         severity: launchSev,
         verdict: launchVerdict,
-        delta: isAlmost ? 'Quiet Mode' : (vla !== null ? `${vla.toFixed(1)}° / ${spin !== null ? `${Math.round(spin)}` : '—'}` : '—'),
+        goal: launchGoal,
+        delta: launchGoal,
         rows: [
           { label: 'Launch (VLA)', value: isAlmost ? '—' : (vla !== null ? `${vla.toFixed(1)}°` : '—') },
           { label: 'Backspin', value: isAlmost ? '—' : (spin !== null ? `${Math.round(spin).toLocaleString()} rpm` : '—') },
@@ -1597,7 +1647,8 @@ function diagnoseCoupledSignals(
         helpKey: 'smash',
         severity: turfSev,
         verdict: turfVerdict,
-        delta: turfDelta,
+        goal: turfGoal,
+        delta: turfGoal,
         rows: [
           { label: 'Smash Factor', value: showTurfSmash ? smash.toFixed(2) : '—' },
           { label: 'Angle of Attack', value: aoa !== null ? `${fmtSigned(aoa)}°` : '—' },
@@ -1611,7 +1662,8 @@ function diagnoseCoupledSignals(
         helpKey: 'faceToPath',
         severity: dpSev,
         verdict: dpVerdict,
-        delta: f2p !== null ? `F2P ${fmtSigned(f2p)}°` : (hla !== null ? `HLA ${fmtSigned(hla)}°` : '—'),
+        goal: dplaneGoal,
+        delta: dplaneGoal,
         rows: [
           { label: 'Start Line (HLA)', value: hla !== null ? `${fmtSigned(hla)}°` : '—' },
           { label: 'Club Path', value: path !== null ? `${fmtSigned(path)}°` : '—' },
@@ -1625,7 +1677,8 @@ function diagnoseCoupledSignals(
         helpKey: 'carry',
         severity: effSev,
         verdict: effVerdict,
-        delta: isAlmost ? 'Quiet Mode' : missingFlightInputs ? 'Partial Data' : `${carryNow}y vs ${Math.round(potential?.maxCarryAtSpeedYds || 0)}y`,
+        goal: speedGoal,
+        delta: speedGoal,
         rows: [
           { label: 'Actual Carry', value: isAlmost ? '—' : `${carryNow} yds` },
           { label: 'Center Potential', value: isAlmost ? '—' : (potential?.centerStrikeCarryYds ? `${Math.round(potential.centerStrikeCarryYds)} yds` : '—') },
