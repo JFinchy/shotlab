@@ -72,12 +72,24 @@ const SCHEMA_SQL = `
     is_goto INTEGER DEFAULT 0,
     deleted INTEGER DEFAULT 0,
     tags_json TEXT,
+    session_id TEXT,
     raw_json TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_shots_ts ON shots(ts DESC);
   CREATE INDEX IF NOT EXISTS idx_shots_club_ts ON shots(club, ts DESC);
   CREATE INDEX IF NOT EXISTS idx_shots_date ON shots(session_date DESC);
   CREATE INDEX IF NOT EXISTS idx_shots_feel ON shots(feel_id);
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    notes TEXT,
+    practice_mode TEXT DEFAULT 'real',
+    status TEXT DEFAULT 'open',
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at DESC);
 `;
 
 const VALID_CONTACT_TAGS = new Set(['crisp_nipper', 'mat_fat', 'thin_skull', 'stock']);
@@ -204,6 +216,7 @@ function rowFromAnalyzed(analyzed, extra = {}) {
     is_goto: extra.isGoTo ? 1 : 0,
     deleted: 0,
     tags_json: serializeShotTags(extra.tags !== undefined ? extra.tags : analyzed.tags),
+    session_id: extra.sessionId ?? analyzed.sessionId ?? null,
     raw_json: JSON.stringify(raw),
   };
 }
@@ -215,6 +228,8 @@ class SwingDatabase {
     this.db = null;
     this._fallbackRows = new Map();
     this._fallbackFile = null;
+    this._fallbackSessions = new Map();
+    this._fallbackSessionsFile = null;
     this._gameLabQuarantineIds = new Set();
 
     if (dbPath && dbPath !== ':memory:') {
@@ -239,12 +254,18 @@ class SwingDatabase {
       if (!cols.some((c) => c && c.name === 'tags_json')) {
         this.db.exec('ALTER TABLE shots ADD COLUMN tags_json TEXT;');
       }
+      if (!cols.some((c) => c && c.name === 'session_id')) {
+        this.db.exec('ALTER TABLE shots ADD COLUMN session_id TEXT;');
+      }
       this.db.exec('CREATE INDEX IF NOT EXISTS idx_shots_deleted ON shots(deleted);');
+      this.db.exec('CREATE INDEX IF NOT EXISTS idx_shots_session ON shots(session_id, ts DESC);');
     } else {
       this.backend = 'json-fallback';
       if (dbPath && dbPath !== ':memory:') {
         this._fallbackFile = dbPath.replace(/\.sqlite$/i, '.json');
+        this._fallbackSessionsFile = dbPath.replace(/\.sqlite$/i, '.sessions.json');
         this._loadFallback();
+        this._loadFallbackSessions();
       }
     }
   }
@@ -270,6 +291,32 @@ class SwingDatabase {
       const tmp = `${this._fallbackFile}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify([...this._fallbackRows.values()]), 'utf8');
       fs.renameSync(tmp, this._fallbackFile);
+    } catch {
+      // ignore write errors
+    }
+  }
+
+  _loadFallbackSessions() {
+    try {
+      if (this._fallbackSessionsFile && fs.existsSync(this._fallbackSessionsFile)) {
+        const arr = JSON.parse(fs.readFileSync(this._fallbackSessionsFile, 'utf8'));
+        if (Array.isArray(arr)) {
+          for (const s of arr) {
+            if (s && s.id) this._fallbackSessions.set(s.id, s);
+          }
+        }
+      }
+    } catch {
+      // ignore corrupted fallback sessions file
+    }
+  }
+
+  _saveFallbackSessions() {
+    if (!this._fallbackSessionsFile) return;
+    try {
+      const tmp = `${this._fallbackSessionsFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify([...this._fallbackSessions.values()]), 'utf8');
+      fs.renameSync(tmp, this._fallbackSessionsFile);
     } catch {
       // ignore write errors
     }
@@ -315,7 +362,7 @@ class SwingDatabase {
           aoa, path, face_to_target, face_to_path, est_dyn_loft, est_shaft_lean,
           carry_yds, total_yds, apex_ft, descent_deg, curve_yds, offline_yds,
           shot_shape, delivery_id, delivery_name, strike_location,
-          score, sg_shot, left_on_table_yds, clip_dtl, clip_fo, is_goto, tags_json, raw_json
+          score, sg_shot, left_on_table_yds, clip_dtl, clip_fo, is_goto, tags_json, session_id, raw_json
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
@@ -323,7 +370,7 @@ class SwingDatabase {
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
           club = CASE WHEN excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL THEN shots.club ELSE excluded.club END,
@@ -355,6 +402,7 @@ class SwingDatabase {
           is_goto = MAX(shots.is_goto, excluded.is_goto),
           deleted = COALESCE(shots.deleted, 0),
           tags_json = COALESCE(excluded.tags_json, shots.tags_json),
+          session_id = COALESCE(shots.session_id, excluded.session_id),
           raw_json = CASE WHEN excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL THEN shots.raw_json ELSE excluded.raw_json END
       `);
       stmt.run(
@@ -364,7 +412,7 @@ class SwingDatabase {
         row.aoa, row.path, row.face_to_target, row.face_to_path, row.est_dyn_loft, row.est_shaft_lean,
         row.carry_yds, row.total_yds, row.apex_ft, row.descent_deg, row.curve_yds, row.offline_yds,
         row.shot_shape, row.delivery_id, row.delivery_name, row.strike_location,
-        row.score, row.sg_shot, row.left_on_table_yds, row.clip_dtl, row.clip_fo, row.is_goto, row.tags_json, row.raw_json
+        row.score, row.sg_shot, row.left_on_table_yds, row.clip_dtl, row.clip_fo, row.is_goto, row.tags_json, row.session_id, row.raw_json
       );
     } else {
       const prev = this._fallbackRows.get(row.id);
@@ -372,6 +420,9 @@ class SwingDatabase {
       this._fallbackRows.set(row.id, prev ? {
         ...prev,
         ...row,
+        ts: prev.ts || row.ts,
+        session_date: prev.session_date || row.session_date,
+        source: prev.source || row.source,
         club: keepConfirmed ? prev.club : row.club,
         predicted_club: row.predicted_club,
         confirmed_club: row.confirmed_club || prev.confirmed_club,
@@ -395,6 +446,7 @@ class SwingDatabase {
         clip_fo: row.clip_fo || prev.clip_fo,
         is_goto: Math.max(prev.is_goto || 0, row.is_goto || 0),
         tags_json: row.tags_json || prev.tags_json || null,
+        session_id: prev.session_id || row.session_id || null,
         deleted: prev.deleted ? 1 : 0,
       } : row);
       if (!extra._deferSave) {
@@ -578,6 +630,264 @@ class SwingDatabase {
       if (r.deleted && (!club || club === 'ALL' || r.club === club)) cnt += 1;
     }
     return cnt;
+  }
+
+  restoreShotById(id) {
+    if (!id) return null;
+    if (this.db) {
+      const res = this.db.prepare('UPDATE shots SET deleted = 0 WHERE id = ? AND COALESCE(deleted, 0) = 1').run(id);
+      if (Number(res.changes || 0) <= 0) return null;
+      return this.getShotById(id, { includeDeleted: false });
+    }
+    const r = this._fallbackRows.get(id);
+    if (!r || !r.deleted) return null;
+    r.deleted = 0;
+    this._saveFallback();
+    return r;
+  }
+
+  defaultSessionName(date = new Date()) {
+    const dt = date instanceof Date ? date : new Date(date);
+    try {
+      const monDay = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const tm = dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      return `${monDay} · ${tm}`;
+    } catch {
+      return dt.toISOString().slice(0, 16).replace('T', ' · ');
+    }
+  }
+
+  _enrichSession(sesRow) {
+    if (!sesRow) return null;
+    let shots = [];
+    if (this.db) {
+      shots = this.db.prepare(
+        'SELECT club, carry_yds, score, sg_shot FROM shots WHERE session_id = ? AND COALESCE(deleted, 0) = 0'
+      ).all(sesRow.id);
+    } else {
+      shots = [...this._fallbackRows.values()].filter((r) => !r.deleted && r.session_id === sesRow.id);
+    }
+    const avgOf = (vals, d = 1) => {
+      const nums = vals.filter((v) => typeof v === 'number' && Number.isFinite(v));
+      if (!nums.length) return null;
+      const p = 10 ** d;
+      return Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * p) / p;
+    };
+    const maxOf = (vals, d = 0) => {
+      const nums = vals.filter((v) => typeof v === 'number' && Number.isFinite(v));
+      if (!nums.length) return null;
+      const p = 10 ** d;
+      return Math.round(Math.max(...nums) * p) / p;
+    };
+    const clubSet = [];
+    const seenClubs = new Set();
+    for (const r of shots) {
+      if (r.club && !seenClubs.has(r.club)) {
+        seenClubs.add(r.club);
+        clubSet.push(r.club);
+      }
+    }
+    return {
+      id: sesRow.id,
+      name: sesRow.name,
+      notes: sesRow.notes || null,
+      practiceMode: sesRow.practice_mode || 'real',
+      status: sesRow.status || 'open',
+      startedAt: sesRow.started_at,
+      endedAt: sesRow.ended_at || null,
+      shotCount: shots.length,
+      avgScore: avgOf(shots.map((r) => r.score), 0),
+      avgCarry: avgOf(shots.map((r) => r.carry_yds), 1),
+      avgSg: avgOf(shots.map((r) => r.sg_shot), 2),
+      bestScore: maxOf(shots.map((r) => r.score), 0),
+      bestCarry: maxOf(shots.map((r) => r.carry_yds), 1),
+      clubs: clubSet,
+    };
+  }
+
+  startSession({ name = null, notes = null, practiceMode = 'real' } = {}) {
+    const now = new Date();
+    const id = `ses_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const cleanName = (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 80) : this.defaultSessionName(now);
+    const cleanNotes = (typeof notes === 'string' && notes.trim()) ? notes.trim().slice(0, 400) : null;
+    const cleanMode = (typeof practiceMode === 'string' && practiceMode.trim()) ? practiceMode.trim().slice(0, 24) : 'real';
+    const startedAt = now.toISOString();
+
+    if (this.db) {
+      this.db.prepare(
+        'INSERT INTO sessions (id, name, notes, practice_mode, status, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, NULL)'
+      ).run(id, cleanName, cleanNotes, cleanMode, 'open', startedAt);
+      return this.getSessionById(id);
+    }
+
+    const ses = {
+      id,
+      name: cleanName,
+      notes: cleanNotes,
+      practice_mode: cleanMode,
+      status: 'open',
+      started_at: startedAt,
+      ended_at: null,
+    };
+    this._fallbackSessions.set(id, ses);
+    this._saveFallbackSessions();
+    return this._enrichSession(ses);
+  }
+
+  getSessionById(sessionId) {
+    if (!sessionId) return null;
+    if (this.db) {
+      const row = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
+      return this._enrichSession(row);
+    }
+    const ses = this._fallbackSessions.get(sessionId);
+    return this._enrichSession(ses);
+  }
+
+  getActiveSession() {
+    if (this.db) {
+      const row = this.db.prepare(
+        "SELECT * FROM sessions WHERE status = 'open' ORDER BY started_at DESC, rowid DESC LIMIT 1"
+      ).get();
+      return this._enrichSession(row);
+    }
+    const open = [...this._fallbackSessions.values()]
+      .reverse()
+      .filter((s) => s && s.status === 'open')
+      .sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))[0] || null;
+    return this._enrichSession(open);
+  }
+
+  updateSession(sessionId, { name = undefined, notes = undefined } = {}) {
+    if (!sessionId) return null;
+    const cur = this.getSessionById(sessionId);
+    if (!cur) return null;
+    const nextName = (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 80) : cur.name;
+    const nextNotes = notes === undefined
+      ? cur.notes
+      : ((typeof notes === 'string' && notes.trim()) ? notes.trim().slice(0, 400) : null);
+    if (this.db) {
+      this.db.prepare('UPDATE sessions SET name = ?, notes = ? WHERE id = ?').run(nextName, nextNotes, sessionId);
+      return this.getSessionById(sessionId);
+    }
+    const ses = this._fallbackSessions.get(sessionId);
+    if (!ses) return null;
+    ses.name = nextName;
+    ses.notes = nextNotes;
+    this._saveFallbackSessions();
+    return this._enrichSession(ses);
+  }
+
+  closeSession(sessionId, { status = 'saved', name = undefined, notes = undefined } = {}) {
+    if (!sessionId) return null;
+    const cur = this.getSessionById(sessionId);
+    if (!cur) return null;
+    const cleanStatus = status === 'closed' ? 'closed' : 'saved';
+    const nextName = (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 80) : cur.name;
+    const nextNotes = notes === undefined
+      ? cur.notes
+      : ((typeof notes === 'string' && notes.trim()) ? notes.trim().slice(0, 400) : null);
+    const endedAt = new Date().toISOString();
+
+    if (this.db) {
+      this.db.prepare(
+        'UPDATE sessions SET status = ?, name = ?, notes = ?, ended_at = ? WHERE id = ?'
+      ).run(cleanStatus, nextName, nextNotes, endedAt, sessionId);
+      return this.getSessionById(sessionId);
+    }
+    const ses = this._fallbackSessions.get(sessionId);
+    if (!ses) return null;
+    ses.status = cleanStatus;
+    ses.name = nextName;
+    ses.notes = nextNotes;
+    ses.ended_at = endedAt;
+    this._saveFallbackSessions();
+    return this._enrichSession(ses);
+  }
+
+  listSessions({ limit = 30 } = {}) {
+    const safeLimit = Math.max(1, Math.min(200, Number(limit) || 30));
+    if (this.db) {
+      const rows = this.db.prepare('SELECT * FROM sessions ORDER BY started_at DESC, rowid DESC LIMIT ?').all(safeLimit);
+      return rows.map((r) => this._enrichSession(r));
+    }
+    return [...this._fallbackSessions.values()]
+      .reverse()
+      .sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))
+      .slice(0, safeLimit)
+      .map((r) => this._enrichSession(r));
+  }
+
+  getSessionShots(sessionId, { club = 'ALL', includeDeleted = false, limit = 2000 } = {}) {
+    if (!sessionId) return [];
+    const safeLimit = Math.max(1, Math.min(10000, Number(limit) || 2000));
+    if (this.db) {
+      const where = ['session_id = ?'];
+      const params = [sessionId];
+      if (!includeDeleted) where.push('COALESCE(deleted, 0) = 0');
+      if (club && club !== 'ALL') {
+        where.push('club = ?');
+        params.push(club);
+      }
+      params.push(safeLimit);
+      return this.db.prepare(`SELECT * FROM shots WHERE ${where.join(' AND ')} ORDER BY ts DESC LIMIT ?`).all(...params);
+    }
+    return [...this._fallbackRows.values()]
+      .filter((r) => r.session_id === sessionId)
+      .filter((r) => includeDeleted || !r.deleted)
+      .filter((r) => !club || club === 'ALL' || r.club === club)
+      .sort((a, b) => String(b.ts).localeCompare(String(a.ts)))
+      .slice(0, safeLimit);
+  }
+
+  getRecentShotsPage({ sessionId = null, club = 'ALL', mode = 'all', page = 1, pageSize = 10, includeDeleted = false } = {}) {
+    const safePageSize = Math.max(1, Math.min(50, Math.round(Number(pageSize) || 10)));
+    const reqPage = Math.max(1, Math.round(Number(page) || 1));
+
+    if (this.db) {
+      const where = [];
+      const params = [];
+      if (!includeDeleted) where.push('COALESCE(deleted, 0) = 0');
+      if (sessionId) { where.push('session_id = ?'); params.push(sessionId); }
+      if (club && club !== 'ALL') { where.push('club = ?'); params.push(club); }
+      if (mode && mode !== 'all') { where.push('practice_mode = ?'); params.push(mode); }
+      const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const cntRow = this.db.prepare(`SELECT COUNT(*) AS cnt FROM shots ${clause}`).get(...params);
+      const total = Number(cntRow?.cnt || 0);
+      const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+      const safePage = Math.min(reqPage, totalPages);
+      const offset = (safePage - 1) * safePageSize;
+      const shots = this.db.prepare(
+        `SELECT * FROM shots ${clause} ORDER BY ts DESC LIMIT ? OFFSET ?`
+      ).all(...params, safePageSize, offset);
+      return {
+        shots,
+        total,
+        page: safePage,
+        pageSize: safePageSize,
+        totalPages,
+        deletedCount: this.getDeletedCount({ club: club && club !== 'ALL' ? club : null }),
+      };
+    }
+
+    const filtered = [...this._fallbackRows.values()]
+      .filter((r) => (includeDeleted || !r.deleted))
+      .filter((r) => (!sessionId || r.session_id === sessionId))
+      .filter((r) => (!club || club === 'ALL' || r.club === club))
+      .filter((r) => (!mode || mode === 'all' || r.practice_mode === mode))
+      .sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+    const safePage = Math.min(reqPage, totalPages);
+    const offset = (safePage - 1) * safePageSize;
+    return {
+      shots: filtered.slice(offset, offset + safePageSize),
+      total,
+      page: safePage,
+      pageSize: safePageSize,
+      totalPages,
+      deletedCount: this.getDeletedCount({ club: club && club !== 'ALL' ? club : null }),
+    };
   }
 
   getClubShots({ club = 'ALL', mode = 'real', days = 90, quality = 'all', limit = 200 } = {}) {

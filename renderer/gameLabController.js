@@ -114,6 +114,7 @@
     let roundsLoaded = false;
     let linksAnimRaf = null;
     let linksAnimFlightRef = null;
+    let flight3dActive = false;
     let links3d = null;
     let loadedHoleKey3d = null;
     let animatedFlightRef3d = null;
@@ -253,6 +254,7 @@
         clearTimeout(ctpAdvanceTimer);
         ctpAdvanceTimer = null;
       }
+      flight3dActive = false;
       flyoverActive = false;
       links3d?.cancelAnimations?.();
     }
@@ -278,6 +280,7 @@
     }
 
     function dispose3D() {
+      flight3dActive = false;
       flyoverActive = false;
       if (links3d) {
         try { links3d.dispose(); } catch {}
@@ -1055,10 +1058,12 @@
             animatedFlightRef3d = gs.lastFlight;
             const pendingFlight = gs.lastFlight;
             const hasCtpNext = gs.gameMode === 'ctp' && gs.ctpPendingNextHole !== null && gs.ctpPendingNextHole !== undefined;
-            const onDone = hasCtpNext
-              ? () => scheduleCtpAdvance(pendingFlight?.outcome === 'water')
-              : undefined;
-            links3d.animateFlight(pendingFlight, onDone);
+            flight3dActive = true;
+            const wrappedOnDone = () => {
+              flight3dActive = false;
+              if (hasCtpNext) scheduleCtpAdvance(pendingFlight?.outcome === 'water');
+            };
+            links3d.animateFlight(pendingFlight, wrappedOnDone);
             const curKey = getHoleKey3d(golfGameStore?.state, golfGameStore?.currentHole?.());
             if (golfGameStore?.state === gs && curKey === hKey) {
               links3d.syncState(gs);
@@ -2382,6 +2387,7 @@
         return false;
       }
       if (flyoverActive || links3d.isFlyoverActive?.()) {
+        flight3dActive = false;
         flyoverActive = false;
         links3d.cancelAnimations?.();
         syncGridAndFlyoverButtons(true);
@@ -2557,6 +2563,8 @@
           if (mgOv && mgOv.classList && !mgOv.classList.contains('hidden')) return;
           const kzOv = $('kids-zone-overlay');
           if (kzOv && kzOv.classList && !kzOv.classList.contains('hidden')) return;
+          const presOv = $('present-overlay');
+          if (presOv && presOv.classList && !presOv.classList.contains('hidden')) return;
           ev.preventDefault?.();
           ev.stopImmediatePropagation?.();
           ev.stopPropagation?.();
@@ -2818,7 +2826,8 @@
         const cvs3d = $('links-3d-canvas');
         const cvs2d = $('links-canvas');
         const modeEl = $('mode-gamelab');
-        if ((!cvs3d && !cvs2d) || (modeEl && !modeEl.classList.contains('active'))) return;
+        const inPresent = Boolean((cvs3d || cvs2d)?.closest?.('#present-overlay'));
+        if ((!cvs3d && !cvs2d) || (!inPresent && modeEl && !modeEl.classList.contains('active'))) return;
         if (resizeTimer) clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
           resizeTimer = null;
@@ -2855,6 +2864,19 @@
       handleIncomingShot,
       buildCourseDraftSnippet,
       buildNeighborhoodDraftSnippet: buildCourseDraftSnippet,
+      isFlightAnimating: () => Boolean(linksAnimRaf || (flight3dActive && links3d?.isMounted?.())),
+      ensureLinksTrack: () => {
+        if (activeTrack !== 'links') activeTrack = 'links';
+      },
+      forceResize: () => {
+        const cvs3d = $('links-3d-canvas');
+        const cvs2d = $('links-canvas');
+        if (links3d && links3d.isMounted() && cvs3d && cvs3d.clientWidth > 0 && cvs3d.clientHeight > 0) {
+          links3d.resize(cvs3d.clientWidth, cvs3d.clientHeight);
+        } else if (cvs2d && cvs2d.clientWidth > 0) {
+          getGolfGameApi()?.renderGolfHoleCanvas?.(cvs2d, golfGameStore?.state, 1.0);
+        }
+      },
       getActiveTrack: () => activeTrack,
       getSelectedCourseId: () => selectedCourseId,
       getRendererMode: () => rendererMode,

@@ -146,6 +146,7 @@ function defaultStudioState() {
     roundCheckin: null,
     wedgeMatrix: defaultWedgeMatrix(),
     challengeBests: {},
+    presentation: defaultPresentationConfig(),
     gameLab: {
       activeTrack: 'links',
       selectedCourseId: null,
@@ -181,6 +182,60 @@ const VALID_GAMELAB_RENDERERS = new Set(['3d', '2d']);
 const VALID_GAMELAB_MODES = new Set(['solo', 'ctp', 'scramble', 'match', 'skins']);
 const VALID_TEE_PRESETS = new Set(['black', 'copper', 'gold', 'blue', 'white', 'green', 'jade', 'red', 'back', 'middle', 'forward', 'kid']);
 const VALID_CAMERA_MODES = new Set(['tee', 'chase', 'pin', 'broadcast']);
+const VALID_PRESENTATION_SLIDES = new Set([
+  'game_3d', 'range_3d', 'challenge_arena', 'swing_video',
+  'hero_kpis', 'clubface_3d', 'delivery_3d', 'metric_tiles', 'coupled_matrix', 'fault_coach', 'dispersion',
+]);
+const VALID_PRESENTATION_LAYOUTS = new Set(['full', 'split']);
+const VALID_PRESENTATION_TRIGGERS = new Set(['storyboard', 'timer']);
+const VALID_PRESENTATION_TRANSITIONS = new Set(['fade', 'slide', 'instant']);
+
+function defaultPresentationConfig() {
+  return {
+    enabledSlides: ['range_3d', 'clubface_3d', 'delivery_3d', 'swing_video', 'hero_kpis'],
+    layoutMode: 'full',
+    anchorSlide: 'game_3d',
+    dwellSec: 8,
+    triggerMode: 'storyboard',
+    videoLoops: 2,
+    skipEmptyVideo: true,
+    pauseOnInteract: true,
+    transition: 'fade',
+  };
+}
+
+function sanitizePresentationConfig(patch = {}, prev = defaultPresentationConfig()) {
+  const def = defaultPresentationConfig();
+  const base = isPlainObj(prev) ? prev : def;
+  const p = isPlainObj(patch) ? patch : {};
+  const cleanList = (raw, fallback) => {
+    if (!Array.isArray(raw)) return [...fallback];
+    const out = [];
+    const seen = new Set();
+    for (const id of raw) {
+      if (typeof id === 'string' && VALID_PRESENTATION_SLIDES.has(id) && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out.length ? out : [...fallback];
+  };
+  const dwellRaw = toFiniteNumOrNull(p.dwellSec);
+  const prevDwell = toFiniteNumOrNull(base.dwellSec) ?? def.dwellSec;
+  const loopsRaw = toFiniteNumOrNull(p.videoLoops);
+  const prevLoops = toFiniteNumOrNull(base.videoLoops) ?? def.videoLoops;
+  return {
+    enabledSlides: 'enabledSlides' in p ? cleanList(p.enabledSlides, def.enabledSlides) : cleanList(base.enabledSlides, def.enabledSlides),
+    layoutMode: VALID_PRESENTATION_LAYOUTS.has(p.layoutMode) ? p.layoutMode : (VALID_PRESENTATION_LAYOUTS.has(base.layoutMode) ? base.layoutMode : def.layoutMode),
+    anchorSlide: VALID_PRESENTATION_SLIDES.has(p.anchorSlide) ? p.anchorSlide : (VALID_PRESENTATION_SLIDES.has(base.anchorSlide) ? base.anchorSlide : def.anchorSlide),
+    dwellSec: Math.max(4, Math.min(60, Math.round(dwellRaw ?? prevDwell))),
+    triggerMode: VALID_PRESENTATION_TRIGGERS.has(p.triggerMode) ? p.triggerMode : (VALID_PRESENTATION_TRIGGERS.has(base.triggerMode) ? base.triggerMode : def.triggerMode),
+    videoLoops: Math.max(1, Math.min(4, Math.round(loopsRaw ?? prevLoops))),
+    skipEmptyVideo: typeof p.skipEmptyVideo === 'boolean' ? p.skipEmptyVideo : (typeof base.skipEmptyVideo === 'boolean' ? base.skipEmptyVideo : def.skipEmptyVideo),
+    pauseOnInteract: typeof p.pauseOnInteract === 'boolean' ? p.pauseOnInteract : (typeof base.pauseOnInteract === 'boolean' ? base.pauseOnInteract : def.pauseOnInteract),
+    transition: VALID_PRESENTATION_TRANSITIONS.has(p.transition) ? p.transition : (VALID_PRESENTATION_TRANSITIONS.has(base.transition) ? base.transition : def.transition),
+  };
+}
 const BLOCKED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function toFiniteNumOrNull(v) {
@@ -443,6 +498,9 @@ function sanitizeStudioState(patch = {}, prev = defaultStudioState()) {
       ? sanitizePracticeLayout(p.practiceLayout, base.practiceLayout)
       : sanitizePracticeLayout(base.practiceLayout, defaults.practiceLayout);
   }
+  next.presentation = Object.hasOwn(p, 'presentation')
+    ? sanitizePresentationConfig(p.presentation, base.presentation)
+    : sanitizePresentationConfig(base.presentation, defaults.presentation);
   return next;
 }
 
@@ -485,6 +543,8 @@ const runtime = {
   calibration: engine.createEmptyCalibration(98),
   shots: [],          // newest first, max 200 analyzed shots
   selectedShotId: null,
+  activeSessionId: null,
+  undoStack: [],      // last 15 removed shots for 1-click Restore
   demoCounter: 0,
   watchedCsvPath: null,
   csvWatcher: null,
@@ -1160,6 +1220,128 @@ function savePersistedState() {
 
 // --------------------------------------------------------------------------- shot ingestion & fan-out
 
+function ensureActiveSession(practiceMode = runtime.settings.practiceMode) {
+  if (!swingDb || typeof swingDb.startSession !== 'function') return null;
+  if (runtime.activeSessionId && typeof swingDb.getSessionById === 'function') {
+    const existing = swingDb.getSessionById(runtime.activeSessionId);
+    if (existing && existing.status === 'open') return existing;
+    runtime.activeSessionId = null;
+  }
+  const openSes = typeof swingDb.getActiveSession === 'function' ? swingDb.getActiveSession() : null;
+  if (openSes && openSes.status === 'open') {
+    runtime.activeSessionId = openSes.id;
+    return openSes;
+  }
+  const created = swingDb.startSession({ practiceMode: practiceMode || 'real' });
+  if (created) runtime.activeSessionId = created.id;
+  return created;
+}
+
+function pushUndoEntry(entry) {
+  if (!entry || !entry.shot) return;
+  runtime.undoStack = [entry, ...runtime.undoStack.filter((x) => x && x.shot?.id !== entry.shot.id)].slice(0, 15);
+}
+
+function summarizeShotBrief(s) {
+  if (!s) return null;
+  const isAnalyzed = Boolean(s.metrics && s.activeClub);
+  return {
+    id: s.id,
+    ts: s.ts || null,
+    club: isAnalyzed ? s.activeClub : (s.club || '7I'),
+    carryYds: isAnalyzed ? (s.metrics?.effectiveCarry ?? s.flight?.carryYds ?? null) : (s.carry_yds ?? null),
+    offlineYds: isAnalyzed ? (s.flight?.offlineYds ?? null) : (s.offline_yds ?? null),
+    shotShape: isAnalyzed ? (s.shotShape?.name ?? null) : (s.shot_shape ?? null),
+    score: isAnalyzed ? (s.scorecard?.score ?? null) : (s.score ?? null),
+    isDemo: Boolean(s.isDemo),
+  };
+}
+
+function rawFromDbRow(row) {
+  if (!row || typeof row !== 'object') return null;
+  let raw = null;
+  if (row.raw_json) {
+    try { raw = JSON.parse(row.raw_json); } catch { raw = null; }
+  }
+  if (!raw || typeof raw !== 'object') {
+    raw = {
+      ts: row.ts,
+      club: row.club,
+      clip: row.clip_dtl || row.clip_fo || null,
+      feel_id: row.feel_id || null,
+      drill_id: row.drill_id || null,
+      source: row.source || 'live',
+      ball: {
+        speed: row.ball_speed,
+        vla: row.vla,
+        hla: row.hla,
+        spin: row.back_spin ?? row.total_spin,
+        spin_axis: row.spin_axis,
+        carry: row.carry_yds,
+        total: row.total_yds,
+      },
+      club_data: row.club_speed != null ? { speed: row.club_speed, aoa: row.aoa, path: row.path } : undefined,
+    };
+  }
+  return raw;
+}
+
+function formatRecentShotRow(item, inTapeSet = null) {
+  if (!item) return null;
+  const isAnalyzed = Boolean(item.metrics && item.activeClub);
+  const id = item.id;
+  return {
+    id,
+    ts: item.ts || null,
+    club: isAnalyzed ? item.activeClub : (item.club || '7I'),
+    predictedClub: isAnalyzed ? (item.clubDetection?.predictedClub || null) : (item.predicted_club || null),
+    confirmedClub: isAnalyzed ? (item.confirmedClub || null) : (item.confirmed_club || null),
+    carryYds: isAnalyzed ? (item.metrics?.effectiveCarry ?? item.flight?.carryYds ?? null) : (item.carry_yds ?? null),
+    offlineYds: isAnalyzed ? (item.flight?.offlineYds ?? null) : (item.offline_yds ?? null),
+    smash: isAnalyzed ? (item.metrics?.smash ?? null) : (item.smash ?? null),
+    ballSpeed: isAnalyzed ? (item.metrics?.ballSpeed ?? null) : (item.ball_speed ?? null),
+    shotShape: isAnalyzed ? (item.shotShape?.name ?? null) : (item.shot_shape ?? null),
+    score: isAnalyzed ? (item.scorecard?.score ?? null) : (item.score ?? null),
+    sgShot: isAnalyzed ? (item.strokesGained?.sg ?? null) : (item.sg_shot ?? null),
+    practiceMode: isAnalyzed ? (item.practiceMode || 'real') : (item.practice_mode || 'real'),
+    sessionId: isAnalyzed ? (item.sessionId || null) : (item.session_id || null),
+    isDemo: Boolean(item.isDemo),
+    inTape: inTapeSet instanceof Set ? inTapeSet.has(id) : isAnalyzed,
+  };
+}
+
+function reanalyzeDbRowWithClub(row, clubOverride) {
+  const raw = rawFromDbRow(row);
+  if (!raw) return null;
+  const nextRaw = clubOverride ? { ...raw, confirmed_club: clubOverride } : raw;
+  const analyzed = engine.analyzeShot(nextRaw, {
+    calibration: runtime.calibration,
+    tierId: runtime.settings.tierId,
+    handedness: runtime.settings.handedness,
+    altitudeFt: flightAltitudeFt(),
+    clubOverride: clubOverride || row.confirmed_club || null,
+    practiceMode: row.practice_mode || 'real',
+    feelId: row.feel_id || null,
+    drillId: row.drill_id || null,
+    drills: runtime.drillsHub?.drills || [],
+    matType: runtime.settings.studio?.matType || 'fiberbuilt',
+  });
+  if (!analyzed) return null;
+  if (row.id) analyzed.id = row.id;
+  const effConfirmed = clubOverride || row.confirmed_club || null;
+  if (effConfirmed && !analyzed.confirmedClub) analyzed.confirmedClub = effConfirmed;
+  analyzed.clipDtl = row.clip_dtl || analyzed.clipDtl || null;
+  analyzed.clipFo = row.clip_fo || analyzed.clipFo || null;
+  if (row.is_goto) analyzed.isGoTo = true;
+  if (row.tags_json) {
+    const parsedTags = parseShotTags(row.tags_json);
+    if (parsedTags) analyzed.tags = parsedTags;
+  }
+  analyzed.sessionId = row.session_id || null;
+  shotVideo.decorateShot(analyzed);
+  return analyzed;
+}
+
 function getSnapshot() {
   const current = runtime.shots.find((s) => s.id === runtime.selectedShotId) || runtime.shots[0] || null;
   const rawDrills = runtime.drillsHub?.drills || [];
@@ -1184,9 +1366,20 @@ function getSnapshot() {
     : null;
 
   let dbSummary = null;
+  let activeSession = null;
+  let deletedCount = 0;
   if (swingDb) {
     try {
       dbSummary = swingDb.getSummary();
+      deletedCount = typeof swingDb.getDeletedCount === 'function' ? swingDb.getDeletedCount() : 0;
+      if (runtime.activeSessionId && typeof swingDb.getSessionById === 'function') {
+        const ses = swingDb.getSessionById(runtime.activeSessionId);
+        if (ses && ses.status === 'open') {
+          activeSession = ses;
+        } else {
+          runtime.activeSessionId = null;
+        }
+      }
     } catch {
       dbSummary = null;
     }
@@ -1211,6 +1404,8 @@ function getSnapshot() {
     demoArchetypes: DEMO_SHOTS.map((d) => ({ id: d.id, label: d.label, actualClub: d.actualClub })),
     watchedCsvPath: runtime.watchedCsvPath,
     dbSummary,
+    activeSession,
+    deletedCount,
     drillsHub: {
       loaded: Boolean(runtime.drillsHub?.loaded),
       modes: runtime.drillsHub?.modes || [],
@@ -1530,6 +1725,7 @@ function ingestRawShot(
     matType: runtime.settings.studio?.matType || 'fiberbuilt',
   });
   if (!analyzed) return null;
+  let existedInDb = false;
   if (!isDemoFlag && !isPreviewSeed && swingDb) {
     try {
       const dbRow = typeof swingDb.getShotById === 'function'
@@ -1538,6 +1734,7 @@ function ingestRawShot(
       if (dbRow?.deleted || (typeof swingDb.isDeleted === 'function' && swingDb.isDeleted(analyzed.id))) {
         return null;
       }
+      if (dbRow) existedInDb = true;
       if (!prev && dbRow) {
         const dbConfirmed = dbRow.confirmed_club || null;
         const dbMode = rawShot.practice_mode || dbRow.practice_mode || effectivePracticeMode;
@@ -1566,6 +1763,7 @@ function ingestRawShot(
         if (!analyzed.clipDtl && dbRow.clip_dtl) analyzed.clipDtl = dbRow.clip_dtl;
         if (!analyzed.clipFo && dbRow.clip_fo) analyzed.clipFo = dbRow.clip_fo;
         if (dbRow.is_goto) analyzed.isGoTo = true;
+        if (!analyzed.sessionId && dbRow.session_id) analyzed.sessionId = dbRow.session_id;
         if (!analyzed.tags && dbRow.tags_json) {
           const parsedDbTags = parseShotTags(dbRow.tags_json);
           if (parsedDbTags) analyzed.tags = parsedDbTags;
@@ -1583,6 +1781,7 @@ function ingestRawShot(
     if (!analyzed.clipDtl && prev.clipDtl) analyzed.clipDtl = prev.clipDtl;
     if (!analyzed.clipFo && prev.clipFo) analyzed.clipFo = prev.clipFo;
     if (prev.isGoTo) analyzed.isGoTo = true;
+    if (!analyzed.sessionId && prev.sessionId) analyzed.sessionId = prev.sessionId;
     if (!analyzed.tags && prev.tags) analyzed.tags = sanitizeShotTags(prev.tags);
     if (prev.confirmedClub && !analyzed.confirmedClub) analyzed.confirmedClub = prev.confirmedClub;
     if (prev.practiceMode && !rawShot.practice_mode) analyzed.practiceMode = prev.practiceMode;
@@ -1597,6 +1796,10 @@ function ingestRawShot(
 
     if (swingDb && !analyzed.isPutt && analyzed.activeClub !== 'PT') {
       try {
+        if (!analyzed.sessionId && !existedInDb) {
+          const activeSes = ensureActiveSession(analyzed.practiceMode || runtime.settings.practiceMode);
+          analyzed.sessionId = activeSes ? activeSes.id : null;
+        }
         swingDb.upsertShot(analyzed, {
           source: rawShot.source || 'live',
           clip: rawShot.clip || analyzed.clipDtl || null,
@@ -1606,6 +1809,7 @@ function ingestRawShot(
           tags: analyzed.tags || undefined,
           feelId: analyzed.feelId,
           drillId: analyzed.drillId,
+          sessionId: analyzed.sessionId || null,
         });
       } catch (err) {
         console.warn('[ShotLab] Failed to upsert shot to SwingDatabase:', err.message);
@@ -1749,6 +1953,7 @@ function reanalyzeAllShots() {
     shotVideo.decorateShot(next, s);
     if (s.isGoTo) next.isGoTo = true;
     if (s.tags) next.tags = sanitizeShotTags(s.tags);
+    if (s.sessionId) next.sessionId = s.sessionId;
     nextChronological.push(next);
     if (!isDemo && !isPreviewSeed && next.activeClub) {
       recentRealClubs.unshift(next.activeClub);
@@ -2832,17 +3037,73 @@ function setupIpc() {
 
   ipcMain.handle('shotlab:confirm-club', (_e, payload = {}) => {
     const { shotId, actualClub } = payload || {};
-    const idx = runtime.shots.findIndex((s) => s.id === shotId);
-    if (idx < 0) return { ok: false, reason: 'shot_not_found' };
-    const shot = runtime.shots[idx];
     const normClub = engine.normalizeClubCode(actualClub);
     if (!normClub) return { ok: false, reason: 'invalid_club' };
+
+    const idx = runtime.shots.findIndex((s) => s.id === shotId);
+    if (idx < 0) {
+      const dbRow = (swingDb && typeof swingDb.getShotById === 'function' && typeof shotId === 'string')
+        ? swingDb.getShotById(shotId, { includeDeleted: false })
+        : null;
+      if (!dbRow) return { ok: false, reason: 'shot_not_found' };
+      if (dbRow.confirmed_club === normClub) {
+        return {
+          ok: true,
+          alreadyConfirmed: true,
+          fromDb: true,
+          club: normClub,
+          shotId,
+          calibrationStats: engine.getCalibrationStats(runtime.calibration),
+        };
+      }
+      const raw = rawFromDbRow(dbRow);
+      const reanalyzed = reanalyzeDbRowWithClub(dbRow, normClub);
+      if (!reanalyzed) {
+        return { ok: false, reason: 'reanalyze_failed', shotId };
+      }
+      if (!dbRow.confirmed_club && raw) {
+        runtime.calibration = engine.recordConfirmation(
+          runtime.calibration,
+          raw,
+          normClub,
+          { predictedClub: dbRow.predicted_club, confidencePct: dbRow.confidence }
+        );
+        savePersistedState();
+      }
+      if (swingDb) {
+        try {
+          swingDb.upsertShot(reanalyzed, {
+            clip: reanalyzed.clipDtl,
+            clipDtl: reanalyzed.clipDtl,
+            clipFo: reanalyzed.clipFo,
+            isGoTo: Boolean(reanalyzed.isGoTo),
+            tags: reanalyzed.tags || undefined,
+            feelId: reanalyzed.feelId,
+            drillId: reanalyzed.drillId,
+            sessionId: reanalyzed.sessionId || null,
+          });
+        } catch (err) {
+          console.warn('[ShotLab] Failed to update DB shot club:', err.message);
+        }
+      }
+      notifyAll('state');
+      return {
+        ok: true,
+        fromDb: true,
+        club: normClub,
+        shotId,
+        calibrationStats: engine.getCalibrationStats(runtime.calibration),
+      };
+    }
+    const shot = runtime.shots[idx];
 
     // Prevent double-counting if user clicks Confirm repeatedly on the same shot
     if (shot.confirmedClub === normClub) {
       return {
         ok: true,
         alreadyConfirmed: true,
+        club: normClub,
+        shotId,
         isDemoPreview: Boolean(shot.isDemo || shot.isPreviewSeed),
         calibrationStats: engine.getCalibrationStats(runtime.calibration),
       };
@@ -2890,6 +3151,7 @@ function setupIpc() {
       reanalyzed.calibrationRecorded = Boolean(shot.calibrationRecorded || recordedNow);
       reanalyzed.clipDtl = shot.clipDtl || reanalyzed.clipDtl || null;
       reanalyzed.clipFo = shot.clipFo || reanalyzed.clipFo || null;
+      reanalyzed.sessionId = shot.sessionId || null;
       if (shot.isGoTo) reanalyzed.isGoTo = true;
       if (shot.tags) reanalyzed.tags = sanitizeShotTags(shot.tags);
       shotVideo.decorateShot(reanalyzed, shot);
@@ -2906,6 +3168,7 @@ function setupIpc() {
             tags: reanalyzed.tags || undefined,
             feelId: reanalyzed.feelId,
             drillId: reanalyzed.drillId,
+            sessionId: reanalyzed.sessionId || null,
           });
         } catch (err) {
           console.warn('[ShotLab] Failed to update confirmed shot in SwingDatabase:', err.message);
@@ -2915,6 +3178,8 @@ function setupIpc() {
     notifyAll('state');
     return {
       ok: true,
+      club: normClub,
+      shotId,
       isDemoPreview: isDemoShot,
       updatedOnly: !isDemoShot && Boolean(shot.calibrationRecorded),
       calibrationStats: engine.getCalibrationStats(runtime.calibration),
@@ -3147,6 +3412,11 @@ function setupIpc() {
   ipcMain.handle('shotlab:delete-shot', (_e, shotId) => {
     if (typeof shotId !== 'string' || !shotId.trim()) return { ok: false, deletedCount: 0 };
     const cleanId = shotId.trim();
+    const removedMem = runtime.shots.find((s) => s.id === cleanId) || null;
+    const dbRow = (!removedMem && swingDb && typeof swingDb.getShotById === 'function')
+      ? swingDb.getShotById(cleanId, { includeDeleted: false })
+      : null;
+
     let dbDeleted = false;
     let deletedCount = 0;
     if (swingDb) {
@@ -3163,11 +3433,246 @@ function setupIpc() {
     if (runtime.selectedShotId === cleanId) {
       runtime.selectedShotId = runtime.shots[0] ? runtime.shots[0].id : null;
     }
+    if (removedMem) {
+      pushUndoEntry({ shot: removedMem, wasInTape: true, isReal: !removedMem.isDemo });
+    } else if (dbRow && dbDeleted) {
+      pushUndoEntry({ shot: dbRow, wasInTape: false, isReal: true });
+    }
     notifyAll('state');
     return {
       ok: dbDeleted || memRemoved,
+      shotId: cleanId,
+      shot: summarizeShotBrief(removedMem || dbRow),
       deletedCount,
     };
+  });
+
+  ipcMain.handle('shotlab:undo-last-shot', (_e, opts = {}) => {
+    const tapeTarget = runtime.shots.find((s) => !s.isPreviewSeed) || null;
+    let target = tapeTarget;
+    let wasInTape = Boolean(tapeTarget);
+    let isReal = Boolean(tapeTarget && !tapeTarget.isDemo);
+
+    if (!target && swingDb && typeof swingDb.getRecentShotsPage === 'function') {
+      const sesId = runtime.activeSessionId || null;
+      if (sesId) {
+        const res = swingDb.getRecentShotsPage({ sessionId: sesId, page: 1, pageSize: 1 });
+        target = res.shots[0] || null;
+        isReal = Boolean(target);
+      } else if (opts && opts.allowDbFallback) {
+        const res = swingDb.getRecentShotsPage({ sessionId: null, page: 1, pageSize: 1 });
+        target = res.shots[0] || null;
+        isReal = Boolean(target);
+      }
+    }
+
+    if (!target) {
+      return { ok: false, reason: 'no_shots', deletedCount: swingDb ? swingDb.getDeletedCount() : 0 };
+    }
+
+    let dbDeleted = false;
+    if (isReal && swingDb) {
+      try {
+        dbDeleted = swingDb.softDeleteShot(target.id);
+      } catch (err) {
+        console.warn('[ShotLab] undo-last-shot DB delete failed:', err.message);
+      }
+    }
+    if (wasInTape) {
+      runtime.shots = runtime.shots.filter((s) => s.id !== target.id);
+      if (runtime.selectedShotId === target.id) {
+        runtime.selectedShotId = runtime.shots[0] ? runtime.shots[0].id : null;
+      }
+    }
+    if (wasInTape || dbDeleted) {
+      pushUndoEntry({ shot: target, wasInTape, isReal });
+    }
+    const deletedCount = swingDb ? swingDb.getDeletedCount() : 0;
+    notifyAll('state');
+    return {
+      ok: wasInTape || dbDeleted,
+      shot: summarizeShotBrief(target),
+      deletedCount,
+    };
+  });
+
+  ipcMain.handle('shotlab:restore-shot', (_e, shotId) => {
+    if (typeof shotId !== 'string' || !shotId.trim()) return { ok: false, error: 'Missing shotId.' };
+    const cleanId = shotId.trim();
+    const stackIdx = runtime.undoStack.findIndex((u) => u && u.shot && u.shot.id === cleanId);
+    const undoItem = stackIdx >= 0 ? runtime.undoStack[stackIdx] : null;
+    if (stackIdx >= 0) runtime.undoStack.splice(stackIdx, 1);
+
+    let dbRestoredRow = null;
+    if (swingDb && typeof swingDb.restoreShotById === 'function') {
+      try {
+        dbRestoredRow = swingDb.restoreShotById(cleanId);
+      } catch (err) {
+        console.warn('[ShotLab] restore-shot failed:', err.message);
+      }
+    }
+
+    let restoredShot = null;
+    if (undoItem && undoItem.shot && undoItem.shot.metrics && undoItem.shot.activeClub) {
+      restoredShot = undoItem.shot;
+    } else if (dbRestoredRow) {
+      restoredShot = reanalyzeDbRowWithClub(dbRestoredRow, null);
+    }
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const shouldAddToTape = Boolean(
+      restoredShot &&
+      (
+        (undoItem && undoItem.wasInTape) ||
+        (runtime.activeSessionId && restoredShot.sessionId === runtime.activeSessionId) ||
+        String(restoredShot.ts || '').slice(0, 10) === todayStr
+      )
+    );
+    if (restoredShot && shouldAddToTape && !runtime.shots.some((s) => s.id === restoredShot.id)) {
+      runtime.shots = runtime.shots.filter((s) => !s.isPreviewSeed);
+      runtime.shots.unshift(restoredShot);
+      runtime.shots.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+      if (runtime.shots.length > 200) runtime.shots = runtime.shots.slice(0, 200);
+      runtime.selectedShotId = restoredShot.id;
+    }
+
+    const deletedCount = swingDb ? swingDb.getDeletedCount() : 0;
+    notifyAll('state');
+    return {
+      ok: Boolean(undoItem || dbRestoredRow),
+      shotId: cleanId,
+      shot: summarizeShotBrief(restoredShot || dbRestoredRow),
+      deletedCount,
+    };
+  });
+
+  ipcMain.handle('shotlab:get-recent-shots', (_e, opts = {}) => {
+    const p = isPlainObj(opts) ? opts : {};
+    const scope = p.scope === 'all' ? 'all' : 'session';
+    const sessionId = (typeof p.sessionId === 'string' && p.sessionId.trim()) ? p.sessionId.trim() : null;
+    const club = normalizeFilterClub(p.club);
+    const pageSize = Math.max(1, Math.min(50, Math.round(Number(p.pageSize) || 10)));
+    const reqPage = Math.max(1, Math.round(Number(p.page) || 1));
+    const inTapeIds = new Set(runtime.shots.filter((s) => !s.isPreviewSeed).map((s) => s.id));
+    const deletedCount = swingDb ? swingDb.getDeletedCount({ club: club === 'ALL' ? null : club }) : 0;
+
+    if (scope === 'all' || sessionId) {
+      if (!swingDb || typeof swingDb.getRecentShotsPage !== 'function') {
+        return { shots: [], total: 0, page: 1, pageSize, totalPages: 1, deletedCount: 0 };
+      }
+      const res = swingDb.getRecentShotsPage({ sessionId, club, mode: 'all', page: reqPage, pageSize });
+      return {
+        ...res,
+        shots: res.shots.map((r) => formatRecentShotRow(r, inTapeIds)).filter(Boolean),
+      };
+    }
+
+    // Current session: combine active session DB shots + current in-memory non-seed shots (handles demo + live seamlessly)
+    const combinedMap = new Map();
+    if (runtime.activeSessionId && swingDb) {
+      const dbRows = typeof swingDb.getSessionShots === 'function'
+        ? swingDb.getSessionShots(runtime.activeSessionId, { club: 'ALL', limit: 2000 })
+        : (typeof swingDb.getRecentShotsPage === 'function'
+            ? swingDb.getRecentShotsPage({ sessionId: runtime.activeSessionId, club: 'ALL', mode: 'all', page: 1, pageSize: 50 }).shots
+            : []);
+      for (const r of dbRows) {
+        const fmt = formatRecentShotRow(r, inTapeIds);
+        if (fmt) combinedMap.set(fmt.id, fmt);
+      }
+    }
+    for (const s of runtime.shots) {
+      if (!s || s.isPreviewSeed) continue;
+      if (runtime.activeSessionId && s.sessionId && s.sessionId !== runtime.activeSessionId) continue;
+      const fmt = formatRecentShotRow(s, inTapeIds);
+      if (fmt) combinedMap.set(fmt.id, fmt);
+    }
+    const list = [...combinedMap.values()]
+      .filter((r) => club === 'ALL' || r.club === club)
+      .sort((a, b) => String(b.ts || '').localeCompare(String(a.ts || '')));
+    const total = list.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(reqPage, totalPages);
+    const offset = (safePage - 1) * pageSize;
+    return {
+      shots: list.slice(offset, offset + pageSize),
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+      deletedCount,
+    };
+  });
+
+  ipcMain.handle('shotlab:start-session', (_e, opts = {}) => {
+    const p = isPlainObj(opts) ? opts : {};
+    let previousSession = null;
+    if (swingDb && runtime.activeSessionId && typeof swingDb.getSessionById === 'function') {
+      const prev = swingDb.getSessionById(runtime.activeSessionId);
+      if (prev && prev.status === 'open') {
+        const closeStatus = prev.shotCount > 0 ? 'saved' : 'closed';
+        previousSession = swingDb.closeSession(runtime.activeSessionId, {
+          status: closeStatus,
+          name: p.previousName,
+          notes: p.previousNotes,
+        });
+      }
+    }
+    const nextSession = (swingDb && typeof swingDb.startSession === 'function')
+      ? swingDb.startSession({
+          name: p.name || null,
+          notes: p.notes || null,
+          practiceMode: runtime.settings.practiceMode,
+        })
+      : null;
+    runtime.activeSessionId = nextSession ? nextSession.id : null;
+    runtime.shots = [];
+    runtime.selectedShotId = null;
+    runtime.undoStack = [];
+    notifyAll('state');
+    return { ok: true, session: nextSession, previousSession };
+  });
+
+  ipcMain.handle('shotlab:close-session', (_e, opts = {}) => {
+    const p = isPlainObj(opts) ? opts : {};
+    const targetId = (typeof p.sessionId === 'string' && p.sessionId.trim())
+      ? p.sessionId.trim()
+      : runtime.activeSessionId;
+    let closedSession = null;
+    if (swingDb && targetId && typeof swingDb.closeSession === 'function') {
+      closedSession = swingDb.closeSession(targetId, {
+        status: p.status === 'closed' ? 'closed' : 'saved',
+        name: p.name,
+        notes: p.notes,
+      });
+    }
+    if (!targetId || targetId === runtime.activeSessionId) {
+      runtime.activeSessionId = null;
+      runtime.shots = [];
+      runtime.selectedShotId = null;
+      runtime.undoStack = [];
+    }
+    notifyAll('state');
+    return { ok: true, session: closedSession };
+  });
+
+  ipcMain.handle('shotlab:update-session', (_e, opts = {}) => {
+    const p = isPlainObj(opts) ? opts : {};
+    const targetId = (typeof p.sessionId === 'string' && p.sessionId.trim())
+      ? p.sessionId.trim()
+      : runtime.activeSessionId;
+    if (!swingDb || !targetId || typeof swingDb.updateSession !== 'function') {
+      return { ok: false, error: 'No active session.' };
+    }
+    const updated = swingDb.updateSession(targetId, { name: p.name, notes: p.notes });
+    notifyAll('state');
+    return { ok: Boolean(updated), session: updated };
+  });
+
+  ipcMain.handle('shotlab:list-sessions', (_e, opts = {}) => {
+    const p = isPlainObj(opts) ? opts : {};
+    const limit = Math.max(1, Math.min(200, Number(p.limit) || 30));
+    const sessions = (swingDb && typeof swingDb.listSessions === 'function') ? swingDb.listSessions({ limit }) : [];
+    return { ok: true, activeSessionId: runtime.activeSessionId, sessions };
   });
 
   ipcMain.handle('shotlab:restore-shots', (_e, opts = {}) => {
@@ -3189,51 +3694,8 @@ function setupIpc() {
           let addedReal = false;
           for (const row of toRestoreToday) {
             if (!row || !row.id || runtime.shots.some((s) => s.id === row.id)) continue;
-            let raw = null;
-            if (row.raw_json) {
-              try { raw = JSON.parse(row.raw_json); } catch { raw = null; }
-            }
-            if (!raw || typeof raw !== 'object') {
-              raw = {
-                ts: row.ts,
-                club: row.club,
-                clip: row.clip_dtl || row.clip_fo || null,
-                feel_id: row.feel_id || null,
-                drill_id: row.drill_id || null,
-                source: row.source || 'live',
-                ball: {
-                  speed: row.ball_speed,
-                  vla: row.vla,
-                  hla: row.hla,
-                  spin: row.back_spin ?? row.total_spin,
-                  spin_axis: row.spin_axis,
-                  carry: row.carry_yds,
-                  total: row.total_yds,
-                },
-                club_data: row.club_speed != null ? { speed: row.club_speed, aoa: row.aoa, path: row.path } : undefined,
-              };
-            }
-            const restoredAnalyzed = engine.analyzeShot(raw, {
-              calibration: runtime.calibration,
-              tierId: runtime.settings.tierId,
-              handedness: runtime.settings.handedness,
-              altitudeFt: flightAltitudeFt(),
-              clubOverride: row.confirmed_club || null,
-              practiceMode: row.practice_mode || 'real',
-              feelId: row.feel_id || null,
-              drillId: row.drill_id || null,
-              drills: runtime.drillsHub?.drills || [],
-              matType: runtime.settings.studio?.matType || 'fiberbuilt',
-            });
+            const restoredAnalyzed = reanalyzeDbRowWithClub(row, null);
             if (!restoredAnalyzed) continue;
-            if (row.confirmed_club && !restoredAnalyzed.confirmedClub) restoredAnalyzed.confirmedClub = row.confirmed_club;
-            restoredAnalyzed.clipDtl = row.clip_dtl || restoredAnalyzed.clipDtl || null;
-            restoredAnalyzed.clipFo = row.clip_fo || restoredAnalyzed.clipFo || null;
-            if (row.is_goto) restoredAnalyzed.isGoTo = true;
-            if (row.tags_json) {
-              const parsedRestoredTags = parseShotTags(row.tags_json);
-              if (parsedRestoredTags) restoredAnalyzed.tags = parsedRestoredTags;
-            }
             runtime.shots.push(restoredAnalyzed);
             addedReal = true;
           }
@@ -4042,6 +4504,10 @@ if (!gotSingleInstanceLock) {
     try {
       swingDb = new engine.SwingDatabase(DB_PATH);
       syncHistoricalSessions();
+      const openSes = typeof swingDb.getActiveSession === 'function' ? swingDb.getActiveSession() : null;
+      if (openSes && openSes.status === 'open') {
+        runtime.activeSessionId = openSes.id;
+      }
     } catch (err) {
       console.warn('[ShotLab] Could not initialize SwingDatabase:', err.message);
       swingDb = null;

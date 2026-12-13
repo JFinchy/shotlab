@@ -146,6 +146,22 @@
   let lastPlanData = null;
   let planDurationMin = 20;
   let activePopoverKey = null;
+  const shotLogState = {
+    open: false,
+    scope: 'session',
+    sessionId: null,
+    sessionLabel: null,
+    club: 'ALL',
+    page: 1,
+    pageSize: 10,
+    total: 0,
+    totalPages: 1,
+    deletedCount: 0,
+    reqSeq: 0,
+  };
+  let sessionModalReqSeq = 0;
+  let sessionModalLoadedKey = null;
+  let lastShotLogSnapSig = null;
 
   const bagFilters = {
     mode: 'real',
@@ -179,7 +195,9 @@
   let lastShortGameShotId = null;
   const golfGameStore = window.ShotLabGolfGame ? window.ShotLabGolfGame.createGolfGameStore() : null;
   let lastGameLabShotId = null;
+  let lastPresentedShotId = null;
   let gameLabCtrl = null;
+  let presentationCtrl = null;
 
   // ==================== SAFE IPC / FALLBACK ADAPTER ====================
   const standaloneDb = (() => {
@@ -465,9 +483,56 @@
     }
 
     let shotsList = demoShots.map(toAnalyzed);
+    let allShotsList = shotsList.slice();
     let selectedId = shotsList[0].id;
     let demoSeq = 0;
+    let sesSeq = 0;
+    let sessionsList = [];
+    let activeSessionId = null;
+    let undoStack = [];
     let cal = { driverSpeedMph: 98, clubs: { DR: { n: 12 }, '7I': { n: 18 }, PW: { n: 9 } }, autoSwitch: { enabled: false, minConfidence: 0.9 }, customLofts: {} };
+
+    function ensureStandaloneSession() {
+      if (activeSessionId) {
+        const cur = sessionsList.find((s) => s.id === activeSessionId && s.status === 'open');
+        if (cur) return cur;
+      }
+      sesSeq += 1;
+      const now = new Date();
+      const ses = {
+        id: `ses_demo_${sesSeq}`,
+        name: `Session #${sesSeq} · ${now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`,
+        notes: null,
+        practiceMode: settings.practiceMode || 'real',
+        status: 'open',
+        startedAt: now.toISOString(),
+        endedAt: null,
+      };
+      if (sessionsList.length === 0) {
+        shotsList.forEach((s) => { if (!s.sessionId) s.sessionId = ses.id; });
+        allShotsList.forEach((s) => { if (!s.sessionId) s.sessionId = ses.id; });
+      }
+      sessionsList.unshift(ses);
+      activeSessionId = ses.id;
+      return ses;
+    }
+
+    function enrichStandaloneSession(s) {
+      if (!s) return null;
+      const matching = allShotsList.filter((x) => !deletedIds.has(x.id) && x.sessionId === s.id);
+      const scores = matching.map((x) => x.scorecard?.score).filter((v) => typeof v === 'number');
+      const carries = matching.map((x) => x.flight?.carryYds).filter((v) => typeof v === 'number');
+      const sgs = matching.map((x) => x.strokesGained?.sg).filter((v) => typeof v === 'number');
+      const avg = (arr, d = 1) => arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * (10 ** d)) / (10 ** d) : null;
+      return {
+        ...s,
+        shotCount: matching.length,
+        avgScore: avg(scores, 0),
+        avgCarry: avg(carries, 1),
+        avgSg: avg(sgs, 2),
+        clubs: [...new Set(matching.map((x) => x.activeClub))],
+      };
+    }
 
     function activeRaw({ club = 'ALL', quality = 'all' } = {}) {
       return demoShots.filter((d) => {
@@ -569,6 +634,8 @@
         shots: shotsList,
         demoArchetypes: demoShots.map((d) => ({ id: d.id, label: `${d.club} — ${d.shape}`, actualClub: d.club })),
         dbSummary: computeReview().summary,
+        activeSession: activeSessionId ? enrichStandaloneSession(sessionsList.find((s) => s.id === activeSessionId)) : null,
+        deletedCount: deletedIds.size,
         bridgePipeline: { rig_running: false, kinovea_backend: '2025', replay_state: 'idle' },
         drillsHub: {
           loaded: true,
@@ -615,15 +682,41 @@
         const base = (archetypeId && demoShots.find((d) => d.id === archetypeId))
           || demoShots[(demoSeq) % demoShots.length];
         demoSeq += 1;
+        const ses = ensureStandaloneSession();
         const shot = toAnalyzed({
           ...base,
           id: `${base.id}#${demoSeq}`,
           ts: new Date().toISOString(),
         });
+        shot.sessionId = ses.id;
         shotsList.unshift(shot);
         if (shotsList.length > 60) shotsList = shotsList.slice(0, 60);
+        allShotsList.unshift(shot);
+        if (allShotsList.length > 400) allShotsList = allShotsList.slice(0, 400);
         selectedId = shot.id;
         render({ ...snapshot(), eventType: 'shot' });
+      },
+      confirmClub: async (shotId, actualClub) => {
+        const updateItem = (cur) => {
+          const baseId = String(cur.id || '').split('#')[0];
+          const raw = demoShots.find((d) => d.id === baseId);
+          if (raw) {
+            const next = toAnalyzed({ ...raw, id: cur.id, ts: cur.ts, club: actualClub });
+            next.confirmedClub = actualClub;
+            next.sessionId = cur.sessionId || null;
+            return next;
+          }
+          return { ...cur, activeClub: actualClub, confirmedClub: actualClub };
+        };
+        const idx = shotsList.findIndex((s) => s.id === shotId);
+        const allIdx = allShotsList.findIndex((s) => s.id === shotId);
+        if (idx >= 0) shotsList[idx] = updateItem(shotsList[idx]);
+        if (allIdx >= 0) allShotsList[allIdx] = updateItem(allShotsList[allIdx]);
+        if (idx >= 0 || allIdx >= 0) {
+          render(snapshot());
+          return { ok: true, club: actualClub, shotId };
+        }
+        return { ok: false, reason: 'shot_not_found' };
       },
       clearSession: async () => { shotsList = []; selectedId = null; return snapshot(); },
       updateSettings: async (patch = {}) => {
@@ -634,21 +727,33 @@
         const sPatch = { ...p };
         delete sPatch.driverSpeedMph; delete sPatch.autoSwitch; delete sPatch.customLofts;
         settings = { ...settings, ...sPatch };
-        shotsList = shotsList.map((s) => {
+        const rebuildShot = (s) => {
           const baseId = String(s.id || '').split('#')[0];
           const raw = demoShots.find((d) => d.id === baseId);
-          return raw ? { ...toAnalyzed({ ...raw, id: s.id, ts: s.ts }) } : s;
-        });
+          if (!raw) return s;
+          const next = toAnalyzed({ ...raw, id: s.id, ts: s.ts, club: s.confirmedClub || raw.club });
+          if (s.confirmedClub) next.confirmedClub = s.confirmedClub;
+          if (s.sessionId) next.sessionId = s.sessionId;
+          return next;
+        };
+        shotsList = shotsList.map(rebuildShot);
+        allShotsList = allShotsList.map(rebuildShot);
         render(snapshot());
         return snapshot();
       },
       setPracticeContext: async (patch) => {
         settings = { ...settings, ...patch };
-        shotsList = shotsList.map((s) => {
+        const rebuildShot = (s) => {
           const baseId = String(s.id || '').split('#')[0];
           const raw = demoShots.find((d) => d.id === baseId);
-          return raw ? { ...toAnalyzed({ ...raw, id: s.id, ts: s.ts }) } : s;
-        });
+          if (!raw) return s;
+          const next = toAnalyzed({ ...raw, id: s.id, ts: s.ts, club: s.confirmedClub || raw.club });
+          if (s.confirmedClub) next.confirmedClub = s.confirmedClub;
+          if (s.sessionId) next.sessionId = s.sessionId;
+          return next;
+        };
+        shotsList = shotsList.map(rebuildShot);
+        allShotsList = allShotsList.map(rebuildShot);
         render(snapshot());
         return snapshot();
       },
@@ -716,8 +821,162 @@
         deletedCount: deletedIds.size,
         globalDeletedCount: deletedIds.size,
       }),
-      deleteShot: async (id) => { deletedIds.add(id); return { ok: true, deletedCount: deletedIds.size }; },
-      restoreDeletedShots: async () => { const n = deletedIds.size; deletedIds.clear(); return { ok: true, restored: n, deletedCount: 0 }; },
+      deleteShot: async (id) => {
+        const idx = shotsList.findIndex((s) => s.id === id);
+        let removed = null;
+        if (idx >= 0) {
+          removed = shotsList[idx];
+          shotsList.splice(idx, 1);
+          undoStack.unshift({ shot: removed, idx });
+          if (selectedId === id) selectedId = shotsList[0]?.id || null;
+        } else {
+          removed = allShotsList.find((s) => s.id === id) || null;
+        }
+        deletedIds.add(id);
+        render(snapshot());
+        return {
+          ok: true,
+          shotId: id,
+          shot: removed ? { id: removed.id, club: removed.activeClub, carryYds: removed.flight?.carryYds ?? null } : null,
+          deletedCount: deletedIds.size,
+        };
+      },
+      undoLastShot: async () => {
+        const target = shotsList.find((s) => !s.isPreviewSeed) || null;
+        if (!target) return { ok: false, reason: 'no_shots', deletedCount: deletedIds.size };
+        shotsList = shotsList.filter((s) => s.id !== target.id);
+        undoStack.unshift({ shot: target });
+        deletedIds.add(target.id);
+        if (selectedId === target.id) selectedId = shotsList[0]?.id || null;
+        render(snapshot());
+        return {
+          ok: true,
+          shot: { id: target.id, club: target.activeClub, carryYds: target.flight?.carryYds ?? null },
+          deletedCount: deletedIds.size,
+        };
+      },
+      restoreShot: async (id) => {
+        deletedIds.delete(id);
+        const uIdx = undoStack.findIndex((u) => u && u.shot && u.shot.id === id);
+        let restored = null;
+        if (uIdx >= 0) {
+          const [u] = undoStack.splice(uIdx, 1);
+          restored = u?.shot || null;
+        } else {
+          restored = allShotsList.find((s) => s.id === id) || null;
+        }
+        if (restored && (!activeSessionId || !restored.sessionId || restored.sessionId === activeSessionId)) {
+          if (!shotsList.some((s) => s.id === id)) {
+            shotsList.unshift(restored);
+            shotsList.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+          }
+          selectedId = restored.id;
+        }
+        render(snapshot());
+        return { ok: true, shotId: id, deletedCount: deletedIds.size };
+      },
+      getRecentShots: async ({ scope = 'session', sessionId = null, club = 'ALL', page = 1, pageSize = 10 } = {}) => {
+        const inTapeSet = new Set(shotsList.map((s) => s.id));
+        let basePool;
+        if (scope === 'all' || sessionId) {
+          basePool = allShotsList.filter((s) => !deletedIds.has(s.id) && !s.isPreviewSeed && (!sessionId || s.sessionId === sessionId));
+        } else {
+          const map = new Map();
+          for (const s of allShotsList) {
+            if (deletedIds.has(s.id) || s.isPreviewSeed) continue;
+            if (activeSessionId && s.sessionId === activeSessionId) map.set(s.id, s);
+          }
+          for (const s of shotsList) {
+            if (deletedIds.has(s.id) || s.isPreviewSeed) continue;
+            if (!activeSessionId || !s.sessionId || s.sessionId === activeSessionId) map.set(s.id, s);
+          }
+          basePool = [...map.values()].sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+        }
+        const pool = basePool.filter((s) => club === 'ALL' || s.activeClub === club);
+        const total = pool.length;
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        const safePage = Math.max(1, Math.min(page, totalPages));
+        const slice = pool.slice((safePage - 1) * pageSize, safePage * pageSize).map((s) => ({
+          id: s.id,
+          ts: s.ts,
+          club: s.activeClub,
+          carryYds: s.metrics?.effectiveCarry ?? s.flight?.carryYds ?? null,
+          offlineYds: s.flight?.offlineYds ?? null,
+          smash: s.metrics?.smash ?? null,
+          shotShape: s.shotShape?.name ?? null,
+          score: s.scorecard?.score ?? null,
+          inTape: inTapeSet.has(s.id),
+          sessionId: s.sessionId || null,
+        }));
+        return { shots: slice, total, page: safePage, pageSize, totalPages, deletedCount: deletedIds.size };
+      },
+      startSession: async (opts = {}) => {
+        if (activeSessionId) {
+          const prev = sessionsList.find((s) => s.id === activeSessionId);
+          if (prev) {
+            const prevCount = allShotsList.filter((s) => !deletedIds.has(s.id) && s.sessionId === prev.id).length;
+            prev.status = prevCount > 0 ? 'saved' : 'closed';
+            if (opts?.previousName) prev.name = String(opts.previousName).slice(0, 80);
+            if (opts?.previousNotes !== undefined) prev.notes = opts.previousNotes || null;
+            prev.endedAt = new Date().toISOString();
+          }
+        }
+        activeSessionId = null;
+        shotsList = [];
+        const nextSes = ensureStandaloneSession();
+        if (opts?.name) nextSes.name = String(opts.name).slice(0, 80);
+        if (opts?.notes) nextSes.notes = String(opts.notes).slice(0, 400);
+        selectedId = null;
+        undoStack = [];
+        render(snapshot());
+        return { ok: true, session: enrichStandaloneSession(nextSes) };
+      },
+      closeSession: async (opts = {}) => {
+        if (activeSessionId) {
+          const cur = sessionsList.find((s) => s.id === activeSessionId);
+          if (cur) {
+            cur.status = opts?.status === 'closed' ? 'closed' : 'saved';
+            if (opts?.name) cur.name = String(opts.name).slice(0, 80);
+            if (opts?.notes !== undefined) cur.notes = opts.notes || null;
+            cur.endedAt = new Date().toISOString();
+          }
+          activeSessionId = null;
+        }
+        shotsList = [];
+        selectedId = null;
+        undoStack = [];
+        render(snapshot());
+        return { ok: true };
+      },
+      updateSession: async (opts = {}) => {
+        const cur = sessionsList.find((s) => s.id === (opts?.sessionId || activeSessionId));
+        if (!cur) return { ok: false };
+        if (opts?.name) cur.name = String(opts.name).slice(0, 80);
+        if (opts?.notes !== undefined) cur.notes = opts.notes || null;
+        render(snapshot());
+        return { ok: true, session: enrichStandaloneSession(cur) };
+      },
+      listSessions: async () => ({
+        ok: true,
+        activeSessionId,
+        sessions: sessionsList.map(enrichStandaloneSession),
+      }),
+      restoreDeletedShots: async ({ club = null } = {}) => {
+        let n = 0;
+        for (const id of [...deletedIds]) {
+          const s = allShotsList.find((x) => x.id === id);
+          if (club && s && s.activeClub !== club) continue;
+          deletedIds.delete(id);
+          n += 1;
+          if (s && (!activeSessionId || !s.sessionId || s.sessionId === activeSessionId) && !shotsList.some((x) => x.id === id)) {
+            shotsList.unshift(s);
+          }
+        }
+        shotsList.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+        selectedId = shotsList[0]?.id || selectedId;
+        render(snapshot());
+        return { ok: true, restored: n, deletedCount: deletedIds.size };
+      },
       getVideoCompare: async () => ({ current: null, best: null, recentWithClips: [] }),
       updateShotTags: async (shotId, tags) => ({ ok: true, shotId, tags }),
       savePngDataUrl: async ({ dataUrl, defaultName } = {}) => {
@@ -778,10 +1037,29 @@
     if (btn) btn.disabled = !(rs && rs.enabled);
   }
 
-  function showToast(msg) {
+  function showToast(msg, opts = null) {
     const el = $('toast');
     if (!el) return;
-    el.textContent = msg;
+    el.textContent = '';
+    const txt = document.createElement('span');
+    txt.textContent = String(msg ?? '');
+    el.appendChild(txt);
+    if (opts && opts.actionLabel && typeof opts.onAction === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-xs btn-cyan toast-action';
+      btn.textContent = opts.actionLabel;
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
+        clearTimeout(toastTimer);
+        el.classList.remove('show');
+        if (typeof el.hidePopover === 'function') {
+          try { if (el.matches(':popover-open')) el.hidePopover(); } catch {}
+        }
+        await opts.onAction();
+      };
+      el.appendChild(btn);
+    }
     el.classList.add('show');
     if (typeof el.showPopover === 'function') {
       try {
@@ -790,12 +1068,13 @@
       } catch {}
     }
     clearTimeout(toastTimer);
+    const ms = opts && Number(opts.durationMs) > 0 ? Number(opts.durationMs) : (opts?.actionLabel ? 6000 : 3000);
     toastTimer = setTimeout(() => {
       el.classList.remove('show');
       if (typeof el.hidePopover === 'function') {
         try { if (el.matches(':popover-open')) el.hidePopover(); } catch {}
       }
-    }, 3000);
+    }, ms);
   }
 
   function fmtSg(val, { prefix = 'SG ' } = {}) {
@@ -838,6 +1117,7 @@
     }
     if (id === 'dlg-tempo') syncTempoModal();
     if (id === 'dlg-checkin') syncCheckinModal();
+    if (id === 'dlg-session') renderSessionModal({ forceInputs: true });
     if (typeof dlg.showModal === 'function') {
       if (!dlg.open) dlg.showModal();
     } else {
@@ -936,6 +1216,9 @@
     if ($('metric-popover')?.classList.contains('open') && !(ev.target.closest && ev.target.closest('#metric-popover'))) {
       hideMetricPopover();
     }
+    if (shotLogState.open && !(ev.target.closest && (ev.target.closest('#shot-log-popover') || ev.target.closest('#btn-shot-log') || ev.target.closest('#toast')))) {
+      closeShotLogPopover();
+    }
     if (hoverPop && !hoverPop.classList.contains('hidden') && !(ev.target.closest && ev.target.closest('.q-btn'))) {
       hideHoverPopover();
     }
@@ -984,6 +1267,7 @@
 
   function switchMode(mode) {
     activeMode = mode;
+    closeShotLogPopover();
     hideMetricPopover();
     hideHoverPopover();
     stopAllBreathPacers();
@@ -1091,6 +1375,36 @@
 
     const db = snap.dbSummary;
     $('pill-db').textContent = db ? `DB: ${db.totalShots} swings` : 'DB: Sync';
+
+    // Topbar Session, Undo & Recent Shots badge
+    const realTapeShots = (snap.shots || []).filter((s) => !s.isPreviewSeed);
+    const actSes = snap.activeSession;
+    const sesCount = Math.max(actSes?.shotCount || 0, realTapeShots.length);
+    const sesBtn = $('btn-session-ctrl');
+    const sesLbl = $('btn-session-label');
+    if (sesBtn && sesLbl) {
+      const isOpen = Boolean(actSes || realTapeShots.length > 0);
+      sesBtn.classList.toggle('is-open', isOpen);
+      sesBtn.title = actSes
+        ? `Active session: ${actSes.name} (${sesCount} shots) — click to manage`
+        : 'Manage active session: Start New, Save & Close, or view past sessions';
+      if (actSes || realTapeShots.length > 0) {
+        sesLbl.textContent = `Session (${sesCount})`;
+      } else {
+        sesLbl.textContent = 'New Session';
+      }
+    }
+    const undoBtn = $('btn-undo-shot');
+    const lastShot = realTapeShots[0] || null;
+    if (undoBtn) {
+      const canUndo = Boolean(lastShot || (actSes && actSes.shotCount > 0));
+      undoBtn.disabled = !canUndo;
+      undoBtn.title = lastShot
+        ? `Undo last shot: ${lastShot.activeClub} · ${Math.round(lastShot.flight?.carryYds ?? 0)}y [Z]`
+        : 'Undo & remove last shot from logs [Z]';
+    }
+    const slCount = $('shot-log-count');
+    if (slCount) slCount.textContent = String(sesCount);
 
     const csvInd = $('csv-watch-indicator');
     if (snap.watchedCsvPath) {
@@ -1547,7 +1861,7 @@
         const animateRange = rKey !== lastRangeShotKey;
         lastRangeShotKey = rKey;
         rangeStage3d.update(shot, {
-          animate: animateRange && activeMode === 'practice',
+          animate: animateRange && (activeMode === 'practice' || Boolean(presentationCtrl?.isOpen?.())),
           historyShots: state?.shots || [],
           references: refObjs,
           shownRefIds: shownWithGoal,
@@ -2261,15 +2575,26 @@
     renderChallengePanel(snap);
     renderShortGamePanel(snap);
 
+    const isInPresentOverlay = (id) => {
+      const node = $(id);
+      return Boolean(node && node.closest && node.closest('#present-overlay'));
+    };
+    const setCardSeverityClass = (el, sev) => {
+      if (!el) return;
+      el.classList.remove('sev-green', 'sev-yellow', 'sev-red', 'sev-neutral');
+      el.classList.add('card');
+      if (sev) el.classList.add(`sev-${sev}`);
+    };
+
     const applyLiveVisibility = ({ isFlowMode, isAux, batchHeld }) => {
       const hideFull = isFlowMode || isAux;
       const showLiveSection = !isAux && (isFlowMode ? !batchHeld : secVis.liveBoxes !== false);
       let visCount = 0;
       const boxShow = {
-        'box-shape': showLiveSection && (isFlowMode ? !batchHeld : !hiddenLiveSet.has('box-shape')),
+        'box-shape': (showLiveSection && (isFlowMode ? !batchHeld : !hiddenLiveSet.has('box-shape'))) || isInPresentOverlay('box-shape'),
         'box-club': showLiveSection && !hideFull && !hiddenLiveSet.has('box-club'),
-        'box-delivery': showLiveSection && !hideFull && !hiddenLiveSet.has('box-delivery'),
-        'box-strike': showLiveSection && !hideFull && !hiddenLiveSet.has('box-strike'),
+        'box-delivery': (showLiveSection && !hideFull && !hiddenLiveSet.has('box-delivery')) || isInPresentOverlay('box-delivery'),
+        'box-strike': (showLiveSection && !hideFull && !hiddenLiveSet.has('box-strike')) || isInPresentOverlay('box-strike'),
       };
       for (const [bid, show] of Object.entries(boxShow)) {
         if ($(bid)) $(bid).style.display = show ? '' : 'none';
@@ -2310,7 +2635,7 @@
           trigger.onclick = null;
         }
       });
-      $('box-shape').className = 'card';
+      setCardSeverityClass($('box-shape'), null);
       $('shape-name').textContent = 'Waiting for Shot';
       $('shape-height-tag').textContent = '—';
       $('shape-sg-pill').classList.add('hidden');
@@ -2333,7 +2658,7 @@
       $('btn-confirm-pred').onclick = null;
       $('btn-sync-gspro').disabled = true;
       $('btn-sync-gspro').onclick = null;
-      $('box-delivery').className = 'card';
+      setCardSeverityClass($('box-delivery'), null);
       $('delivery-name').textContent = '—';
       $('delivery-conf').textContent = '—';
       $('delivery-conf').className = 'tag';
@@ -2344,7 +2669,7 @@
       $('val-shaftlean').textContent = '—';
       $('val-spinloft').textContent = '—';
       $('delivery-cues').innerHTML = '';
-      $('box-strike').className = 'card';
+      setCardSeverityClass($('box-strike'), null);
       $('strike-label').textContent = '—';
       $('strike-conf').textContent = '—';
       $('strike-conf').className = 'tag';
@@ -2382,7 +2707,7 @@
     // Box 1: Shot Shape & Trajectory
     const sh = shot.shotShape;
     const fl = shot.flight;
-    $('box-shape').className = `card sev-${sh.severity}`;
+    setCardSeverityClass($('box-shape'), sh.severity);
     $('shape-name').textContent = sh.name;
     $('shape-height-tag').textContent = sh.heightTag;
     const sg = shot.strokesGained;
@@ -2457,7 +2782,7 @@
     last3dShotKey = shot3dKey;
     const can3d = Boolean(window.ShotLabClubhead3D && window.ShotLabClubhead3D.isWebGLAvailable());
 
-    $('box-delivery').className = `card sev-${del.severity}`;
+    setCardSeverityClass($('box-delivery'), del.severity);
     $('delivery-name').textContent = del.name;
     $('delivery-conf').textContent = (typeof delConf === 'number' && Number.isFinite(delConf) && delConf > 0) ? `${Math.round(delConf * 100)}%` : '—';
     $('delivery-conf').className = `tag tag-${del.severity}`;
@@ -2487,7 +2812,7 @@
     const st = shot.strike;
     const stConf = st.confidence;
     const pot = shot.potential;
-    $('box-strike').className = `card sev-${st.severity}`;
+    setCardSeverityClass($('box-strike'), st.severity);
     $('strike-label').textContent = st.label;
     $('strike-conf').textContent = (typeof stConf === 'number' && Number.isFinite(stConf) && stConf > 0) ? `${Math.round(stConf * 100)}%` : '—';
     $('strike-conf').className = `tag tag-${st.severity}`;
@@ -2517,7 +2842,7 @@
       renderFlowStage(snap, studio, mindCue);
     }
 
-    if (!isAuxSub && activeLabMode === 'coupled' && secVis.coupledMatrix !== false && window.ShotLabCharts) {
+    if (((!isAuxSub && activeLabMode === 'coupled' && secVis.coupledMatrix !== false) || isInPresentOverlay('prac-coupled-rail')) && window.ShotLabCharts) {
       const coupledWrap = $('prac-coupled-wrap');
       coupledWrap.innerHTML = window.ShotLabCharts.renderCoupledSignalsGrid(shot.coupledSignals, {
         order: layout.coupledOrder,
@@ -4141,8 +4466,339 @@
     }
   }
 
+  // ==================== RECENT SHOTS POPOVER, UNDO & SESSION MANAGER ====================
+  function fmtShortTime(iso) {
+    if (!iso) return '—';
+    try {
+      const dt = new Date(iso);
+      return dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    } catch {
+      return String(iso).slice(11, 19);
+    }
+  }
+
+  function positionShotLogPopover() {
+    const pop = $('shot-log-popover');
+    const anchor = $('btn-shot-log');
+    if (!pop) return;
+    const pw = Math.min(760, window.innerWidth - 24);
+    if (anchor) {
+      const r = anchor.getBoundingClientRect();
+      const left = Math.max(12, Math.min(window.innerWidth - pw - 12, r.left - 80));
+      const top = Math.min(window.innerHeight - 260, r.bottom + 8);
+      pop.style.left = `${left}px`;
+      pop.style.top = `${Math.max(12, top)}px`;
+    } else {
+      pop.style.left = '12px';
+      pop.style.top = '72px';
+    }
+  }
+
+  async function refreshShotLogPopover() {
+    const pop = $('shot-log-popover');
+    if (!pop || !shotLogState.open) return;
+    const seq = ++shotLogState.reqSeq;
+    let res = null;
+    try {
+      res = await api.getRecentShots({
+        scope: shotLogState.sessionId ? 'session' : shotLogState.scope,
+        sessionId: shotLogState.sessionId || null,
+        club: shotLogState.club || 'ALL',
+        page: shotLogState.page,
+        pageSize: shotLogState.pageSize,
+      });
+    } catch {
+      res = null;
+    }
+    if (seq !== shotLogState.reqSeq || !shotLogState.open || !res) return;
+
+    shotLogState.page = res.page || 1;
+    shotLogState.total = res.total || 0;
+    shotLogState.totalPages = res.totalPages || 1;
+    shotLogState.deletedCount = res.deletedCount || 0;
+
+    document.querySelectorAll('#shot-log-scope-seg button').forEach((b) => {
+      b.classList.toggle('active', !shotLogState.sessionId && b.dataset.slScope === shotLogState.scope);
+    });
+    const clubSel = $('shot-log-club-filter');
+    if (clubSel) clubSel.value = shotLogState.club || 'ALL';
+
+    const banner = $('shot-log-session-banner');
+    if (banner) {
+      banner.classList.toggle('hidden', !shotLogState.sessionId);
+      if (shotLogState.sessionId && $('shot-log-session-label')) {
+        $('shot-log-session-label').textContent = `Viewing session: ${shotLogState.sessionLabel || shotLogState.sessionId}`;
+      }
+    }
+
+    const kicker = $('shot-log-kicker');
+    if (kicker) {
+      const modeLbl = shotLogState.sessionId
+        ? 'ARCHIVED SESSION SHOTS'
+        : (shotLogState.scope === 'all' ? 'ALL LOGGED SHOTS (SQLITE)' : 'CURRENT SESSION SHOTS');
+      kicker.textContent = `${modeLbl} · 10 PER PAGE`;
+    }
+
+    const rows = Array.isArray(res.shots) ? res.shots : [];
+    const curSelId = state?.currentShot?.id || null;
+    const startIdx = (shotLogState.page - 1) * shotLogState.pageSize;
+    const tbody = $('shot-log-tbody');
+    const wrapEl = tbody?.closest?.('.sl-table-wrap');
+    const prevScrollTop = wrapEl ? wrapEl.scrollTop : 0;
+    if (tbody) {
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;">No shots in this view yet. Hit a ball or switch scope to All Logged.</td></tr>';
+      } else {
+        tbody.innerHTML = rows.map((r, i) => {
+          const num = shotLogState.total - (startIdx + i);
+          const off = typeof r.offlineYds === 'number'
+            ? `${Math.abs(r.offlineYds).toFixed(1)}y ${r.offlineYds < 0 ? 'L' : 'R'}`
+            : '—';
+          const carry = typeof r.carryYds === 'number' ? `${Math.round(r.carryYds)}y` : '—';
+          const smash = typeof r.smash === 'number' ? r.smash.toFixed(2) : '—';
+          const sc = r.score ?? '—';
+          const scCol = typeof r.score === 'number' ? (r.score >= 82 ? 'var(--green)' : r.score >= 65 ? 'var(--yellow)' : 'var(--red-hi)') : 'var(--text-dim)';
+          const extraOpt = (!CLUB_ORDER.includes(r.club) && r.club)
+            ? `<option value="${esc(r.club)}" selected>${esc(r.club)}</option>`
+            : '';
+          const opts = extraOpt + CLUB_ORDER.map((c) => `<option value="${c}"${c === r.club ? ' selected' : ''}>${c}</option>`).join('');
+          return `
+            <tr class="sl-row${r.id === curSelId ? ' is-selected' : ''}" data-sl-row="${esc(r.id)}" data-sl-intape="${r.inTape ? '1' : '0'}">
+              <td class="mono muted">#${num > 0 ? num : (i + 1)} · ${esc(fmtShortTime(r.ts))}</td>
+              <td><select class="sl-club-select" data-sl-club="${esc(r.id)}" aria-label="Change club for shot ${esc(r.id)}">${opts}</select></td>
+              <td class="num mono"><strong>${carry}</strong></td>
+              <td class="num mono">${off}</td>
+              <td class="num mono">${smash}</td>
+              <td>${esc(r.shotShape || '—')}</td>
+              <td class="num mono" style="color:${scCol};font-weight:800;">${sc}</td>
+              <td class="num"><button type="button" class="btn btn-xs sl-del-btn" data-sl-del="${esc(r.id)}" data-sl-club-lbl="${esc(r.club)}" data-sl-carry-lbl="${carry}" title="Remove shot from logs">🗑</button></td>
+            </tr>`;
+        }).join('');
+
+        tbody.querySelectorAll('[data-sl-club]').forEach((sel) => {
+          sel.onclick = (ev) => ev.stopPropagation();
+          sel.onchange = async (ev) => {
+            ev.stopPropagation();
+            const shotId = sel.dataset.slClub;
+            const nextClub = sel.value;
+            if (!api.confirmClub) return;
+            const upd = await api.confirmClub(shotId, nextClub);
+            if (upd?.ok) {
+              showToast(`Updated club → ${nextClub}`);
+              refreshShotLogPopover();
+              if (activeMode === 'bag') loadBagTab();
+              else if (activeMode === 'review') loadReviewTab();
+            } else {
+              showToast(`Could not update club (${upd?.reason || 'error'})`);
+            }
+          };
+        });
+
+        tbody.querySelectorAll('[data-sl-del]').forEach((btn) => {
+          btn.onclick = async (ev) => {
+            ev.stopPropagation();
+            const shotId = btn.dataset.slDel;
+            const clubLbl = btn.dataset.slClubLbl || '';
+            const carryLbl = btn.dataset.slCarryLbl || '';
+            const delRes = await api.deleteShot(shotId);
+            if (delRes?.ok) {
+              if (rows.length === 1 && shotLogState.page > 1) shotLogState.page -= 1;
+              refreshShotLogPopover();
+              if (activeMode === 'bag') loadBagTab();
+              else if (activeMode === 'review') loadReviewTab();
+              showToast(`Removed ${clubLbl} · ${carryLbl}`, {
+                actionLabel: 'Restore',
+                onAction: async () => {
+                  if (api.restoreShot) await api.restoreShot(shotId);
+                  else await api.restoreDeletedShots({});
+                  if (shotLogState.open) refreshShotLogPopover();
+                  if (activeMode === 'bag') loadBagTab();
+                  else if (activeMode === 'review') loadReviewTab();
+                  showToast('Restored shot');
+                },
+              });
+            }
+          };
+        });
+
+        tbody.querySelectorAll('[data-sl-row]').forEach((tr) => {
+          tr.onclick = async (ev) => {
+            if (ev.target.closest('select, button')) return;
+            const shotId = tr.dataset.slRow;
+            if (tr.dataset.slIntape === '1' && api.selectShot) {
+              await api.selectShot(shotId);
+              refreshShotLogPopover();
+            }
+          };
+        });
+      }
+      if (wrapEl) wrapEl.scrollTop = prevScrollTop;
+    }
+
+    const fromN = shotLogState.total ? (startIdx + 1) : 0;
+    const toN = Math.min(shotLogState.total, startIdx + rows.length);
+    if ($('shot-log-range')) {
+      $('shot-log-range').textContent = shotLogState.total
+        ? `Showing ${fromN}–${toN} of ${shotLogState.total} shot${shotLogState.total === 1 ? '' : 's'}`
+        : '0 shots';
+    }
+    if ($('shot-log-page-info')) {
+      $('shot-log-page-info').textContent = `Page ${shotLogState.page} / ${shotLogState.totalPages}`;
+    }
+    if ($('shot-log-prev')) $('shot-log-prev').disabled = shotLogState.page <= 1;
+    if ($('shot-log-next')) $('shot-log-next').disabled = shotLogState.page >= shotLogState.totalPages;
+    if ($('shot-log-restore-btn')) {
+      $('shot-log-restore-btn').classList.toggle('hidden', shotLogState.deletedCount <= 0);
+    }
+    if ($('shot-log-del-count')) {
+      $('shot-log-del-count').textContent = String(shotLogState.deletedCount);
+    }
+    if ($('shot-log-undo-btn')) {
+      $('shot-log-undo-btn').disabled = Boolean($('btn-undo-shot')?.disabled);
+    }
+  }
+
+  function openShotLogPopover(opts = {}) {
+    const pop = $('shot-log-popover');
+    if (!pop) return;
+    if (opts.scope) shotLogState.scope = opts.scope;
+    if ('sessionId' in opts) shotLogState.sessionId = opts.sessionId;
+    if ('sessionLabel' in opts) shotLogState.sessionLabel = opts.sessionLabel;
+    if (opts.page) shotLogState.page = opts.page;
+    shotLogState.open = true;
+    pop.classList.remove('hidden');
+    pop.setAttribute('aria-hidden', 'false');
+    positionShotLogPopover();
+    refreshShotLogPopover();
+  }
+
+  function closeShotLogPopover() {
+    const pop = $('shot-log-popover');
+    shotLogState.open = false;
+    if (pop) {
+      pop.classList.add('hidden');
+      pop.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  async function undoLastShot() {
+    if (!api.undoLastShot) return;
+    const res = await api.undoLastShot({ allowDbFallback: false });
+    if (!res?.ok) {
+      showToast('No shot in this session to undo.');
+      return;
+    }
+    const s = res.shot || {};
+    const carryTxt = typeof s.carryYds === 'number' ? `${Math.round(s.carryYds)}y` : '—';
+    if (shotLogState.open) refreshShotLogPopover();
+    if (activeMode === 'bag') loadBagTab();
+    else if (activeMode === 'review') loadReviewTab();
+    showToast(`Undid ${s.club || 'shot'} · ${carryTxt}`, {
+      actionLabel: 'Restore',
+      onAction: async () => {
+        if (api.restoreShot && s.id) await api.restoreShot(s.id);
+        if (shotLogState.open) refreshShotLogPopover();
+        if (activeMode === 'bag') loadBagTab();
+        else if (activeMode === 'review') loadReviewTab();
+        showToast('Restored shot');
+      },
+    });
+  }
+
+  async function renderSessionModal({ forceInputs = false } = {}) {
+    const seq = ++sessionModalReqSeq;
+    const ses = state?.activeSession || null;
+    const realTapeShots = (state?.shots || []).filter((s) => !s.isPreviewSeed);
+    const shotCount = ses ? ses.shotCount : realTapeShots.length;
+    const avgScore = ses ? ses.avgScore : (state?.sessionStats?.avgScore ?? null);
+    const avgCarry = ses ? ses.avgCarry : (state?.sessionStats?.avgCarry ?? null);
+    const avgSg = ses ? ses.avgSg : (state?.sessionStats?.avgSg ?? null);
+    const clubs = ses?.clubs?.length
+      ? ses.clubs
+      : [...new Set(realTapeShots.map((s) => s.activeClub).filter(Boolean))];
+
+    if ($('ses-status-pill')) {
+      $('ses-status-pill').textContent = ses ? '● OPEN SESSION' : (realTapeShots.length ? '● DEMO TAPE' : '○ READY');
+      $('ses-status-pill').className = `badge ${ses ? 'badge-green' : 'badge-cyan'}`;
+    }
+    if ($('ses-started-meta')) {
+      $('ses-started-meta').textContent = ses?.startedAt
+        ? `Started ${fmtShortTime(ses.startedAt)}`
+        : 'Auto-starts on first real ball, or start a named session below.';
+    }
+    if ($('ses-clubs-meta')) {
+      $('ses-clubs-meta').textContent = clubs.length ? `Clubs: ${clubs.join(', ')}` : 'No clubs hit yet';
+    }
+    if ($('ses-kpi-row')) {
+      $('ses-kpi-row').innerHTML = `
+        <div class="sub-well" style="padding:6px 8px;"><span class="kicker">Shots</span><strong class="mono">${shotCount}</strong></div>
+        <div class="sub-well" style="padding:6px 8px;"><span class="kicker">Avg Score</span><strong class="mono">${avgScore != null ? Math.round(avgScore) : '—'}</strong></div>
+        <div class="sub-well" style="padding:6px 8px;"><span class="kicker">Avg Carry</span><strong class="mono">${avgCarry != null ? `${Math.round(avgCarry)}y` : '—'}</strong></div>
+        <div class="sub-well" style="padding:6px 8px;"><span class="kicker">Avg SG</span><strong class="mono" style="color:${sgCol(avgSg)};">${fmtSg(avgSg, { prefix: '' })}</strong></div>`;
+    }
+    const nextSesKey = `${ses?.id || 'none'}|${ses?.name || ''}|${ses?.notes || ''}`;
+    const nameInp = $('ses-name-input');
+    const notesInp = $('ses-notes-input');
+    const typingInInputs = Boolean((nameInp && document.activeElement === nameInp) || (notesInp && document.activeElement === notesInp));
+    if (forceInputs || (!typingInInputs && sessionModalLoadedKey !== nextSesKey)) {
+      sessionModalLoadedKey = nextSesKey;
+      if (nameInp) nameInp.value = ses?.name || '';
+      if (notesInp) notesInp.value = ses?.notes || '';
+    }
+    const canCloseOrSave = Boolean(ses || realTapeShots.length > 0);
+    if ($('btn-ses-save-meta')) $('btn-ses-save-meta').disabled = !ses;
+    if ($('btn-ses-save-close')) $('btn-ses-save-close').disabled = !canCloseOrSave;
+    if ($('btn-ses-save-debrief')) $('btn-ses-save-debrief').disabled = !canCloseOrSave;
+    if ($('btn-ses-close-only')) $('btn-ses-close-only').disabled = !canCloseOrSave;
+
+    if (api.listSessions) {
+      const listRes = await api.listSessions({ limit: 25 });
+      if (seq !== sessionModalReqSeq) return;
+      const sessions = Array.isArray(listRes?.sessions) ? listRes.sessions : [];
+      if ($('ses-history-count')) $('ses-history-count').textContent = `${sessions.length} logged`;
+      if ($('ses-history-list')) {
+        $('ses-history-list').innerHTML = sessions.length
+          ? sessions.map((s) => `
+            <div class="ses-row${s.status === 'open' ? ' is-open' : ''}">
+              <div>
+                <div class="flex-row" style="gap:6px;">
+                  <strong style="color:#fff;">${esc(s.name)}</strong>
+                  <span class="badge ${s.status === 'open' ? 'badge-green' : s.status === 'saved' ? 'badge-cyan' : ''}">${esc(String(s.status || 'saved').toUpperCase())}</span>
+                </div>
+                <div class="muted mono" style="font-size:10.5px;margin-top:2px;">
+                  ${s.shotCount} shot${s.shotCount === 1 ? '' : 's'}
+                  ${s.avgCarry != null ? ` · Avg ${Math.round(s.avgCarry)}y` : ''}
+                  ${s.avgScore != null ? ` · Sc ${Math.round(s.avgScore)}` : ''}
+                  ${s.clubs?.length ? ` · ${esc(s.clubs.join(', '))}` : ''}
+                </div>
+                ${s.notes ? `<div class="muted" style="font-size:11px;margin-top:2px;">${esc(s.notes)}</div>` : ''}
+              </div>
+              <div class="flex-row" style="gap:6px;">
+                <button type="button" class="btn btn-xs btn-cyan" data-ses-view="${esc(s.id)}" data-ses-name="${esc(s.name)}">📋 View Shots</button>
+              </div>
+            </div>`).join('')
+          : '<div class="sub-well muted">No saved sessions yet. Hit balls or click Start New Session to organize your logs.</div>';
+
+        $('ses-history-list').querySelectorAll('[data-ses-view]').forEach((btn) => {
+          btn.onclick = () => {
+            closeDialog('dlg-session');
+            openShotLogPopover({
+              scope: 'session',
+              sessionId: btn.dataset.sesView,
+              sessionLabel: btn.dataset.sesName,
+              page: 1,
+            });
+          };
+        });
+      }
+    }
+  }
+
   function renderKeysModal() {
     const baseKeys = [
+      ['V', 'Toggle Hands-Free Presentation Mode (Space Pause, ←/→ Slide, S Playlist)'],
+      ['Z / Ctrl+Z', 'Undo & Remove Last Shot from Logs'],
+      ['L', 'Toggle Recent Shots Log Popover (10/pg)'],
       ['M', 'Toggle 10-Ft Mat Glance'],
       ['K', 'Toggle Kids Zone (Ages 4–5)'],
       ['D', 'Toggle Drills Hub Drawer'],
@@ -4210,6 +4866,8 @@
   async function openKidsZone() {
     stopAllBreathPacers();
     window.ShotLabAudio?.stopTempo?.();
+    if (presentationCtrl?.isOpen?.()) presentationCtrl.close();
+    closeShotLogPopover();
     if (matGlanceOpen) {
       matGlanceOpen = false;
       $('mat-glance-overlay')?.classList.add('hidden');
@@ -4611,18 +5269,42 @@
         });
       }
     }
+    const isNewShotEvt = Boolean(snap.eventType === 'shot' && snap.currentShot && snap.currentShot.id !== lastPresentedShotId);
+    if (isNewShotEvt) {
+      lastPresentedShotId = snap.currentShot.id;
+      if (presentationCtrl?.isOpen?.()) {
+        presentationCtrl.onShotArrived(snap.currentShot);
+      }
+    }
+
     let gameLabShotApplied = false;
+    const gameViewVisible = (activeMode === 'gamelab' && !kidsZoneOpen) || (Boolean(presentationCtrl?.hasGame3dInDeck?.()) && !kidsZoneOpen);
     if (snap.eventType === 'shot' && snap.currentShot && !snap.currentShot.isPreviewSeed && snap.currentShot.id !== lastGameLabShotId && golfGameStore) {
       lastGameLabShotId = snap.currentShot.id;
-      if (activeMode === 'gamelab' && !kidsZoneOpen) {
+      if (gameViewVisible) {
         gameLabShotApplied = Boolean(gameLabCtrl?.handleIncomingShot(snap.currentShot));
       }
     }
 
     renderPractice(snap);
     if (activeMode === 'plan') renderPlan();
-    if (activeMode === 'gamelab' && !kidsZoneOpen) gameLabCtrl?.render(snap, gameLabShotApplied);
+    if (gameViewVisible) gameLabCtrl?.render(snap, gameLabShotApplied);
     if (matGlanceOpen) renderMatGlance(snap);
+
+    const shotLogSig = `${snap.activeSession?.id || ''}|${snap.activeSession?.shotCount || 0}|${snap.deletedCount || 0}|${snap.currentShot?.id || ''}|${snap.currentShot?.activeClub || ''}|${(snap.shots || []).length}`;
+    if (shotLogState.open && shotLogSig !== lastShotLogSnapSig) {
+      lastShotLogSnapSig = shotLogSig;
+      if (!$('shot-log-tbody')?.contains(document.activeElement)) {
+        refreshShotLogPopover();
+      }
+    } else if (!shotLogState.open) {
+      lastShotLogSnapSig = shotLogSig;
+    }
+
+    if ($('dlg-session')?.open) renderSessionModal({ forceInputs: false });
+    if (presentationCtrl?.isOpen?.()) {
+      presentationCtrl.onStateUpdate(snap);
+    }
     if (kidsZoneOpen && $('kz-bridge-badge')) {
       $('kz-bridge-badge').textContent = snap.bridgeConnected ? 'Launch Pro Live' : 'Tap Mode Ready';
     }
@@ -4644,7 +5326,140 @@
   populateClubFilterSelect($('rev-club-filter'), true);
   populateClubFilterSelect($('vid-club'), true);
   populateClubFilterSelect($('bag-mgr-club'), true);
+  populateClubFilterSelect($('shot-log-club-filter'), true);
   $('bag-mgr-club').value = bagFilters.mgrClub;
+
+  if ($('btn-session-ctrl')) $('btn-session-ctrl').onclick = () => openDialog('dlg-session');
+  if ($('btn-undo-shot')) $('btn-undo-shot').onclick = undoLastShot;
+  if ($('btn-shot-log')) {
+    $('btn-shot-log').onclick = (ev) => {
+      ev.stopPropagation();
+      if (shotLogState.open) closeShotLogPopover();
+      else openShotLogPopover({ sessionId: null, sessionLabel: null, page: 1 });
+    };
+  }
+  if ($('shot-log-popover')) {
+    $('shot-log-popover').addEventListener('click', (ev) => ev.stopPropagation());
+  }
+  if ($('shot-log-close-btn')) $('shot-log-close-btn').onclick = closeShotLogPopover;
+  if ($('shot-log-undo-btn')) $('shot-log-undo-btn').onclick = undoLastShot;
+  document.querySelectorAll('#shot-log-scope-seg button').forEach((b) => {
+    b.onclick = () => {
+      shotLogState.sessionId = null;
+      shotLogState.sessionLabel = null;
+      shotLogState.scope = b.dataset.slScope === 'all' ? 'all' : 'session';
+      shotLogState.page = 1;
+      refreshShotLogPopover();
+    };
+  });
+  if ($('shot-log-club-filter')) {
+    $('shot-log-club-filter').onchange = (e) => {
+      shotLogState.club = e.target.value || 'ALL';
+      shotLogState.page = 1;
+      refreshShotLogPopover();
+    };
+  }
+  if ($('shot-log-clear-session-filter')) {
+    $('shot-log-clear-session-filter').onclick = () => {
+      shotLogState.sessionId = null;
+      shotLogState.sessionLabel = null;
+      shotLogState.scope = 'session';
+      shotLogState.page = 1;
+      refreshShotLogPopover();
+    };
+  }
+  if ($('shot-log-prev')) {
+    $('shot-log-prev').onclick = () => {
+      if (shotLogState.page > 1) { shotLogState.page -= 1; refreshShotLogPopover(); }
+    };
+  }
+  if ($('shot-log-next')) {
+    $('shot-log-next').onclick = () => {
+      if (shotLogState.page < shotLogState.totalPages) { shotLogState.page += 1; refreshShotLogPopover(); }
+    };
+  }
+  if ($('shot-log-restore-btn')) {
+    $('shot-log-restore-btn').onclick = async () => {
+      const r = await api.restoreDeletedShots({ club: shotLogState.club !== 'ALL' ? shotLogState.club : null });
+      showToast(`Restored ${r?.restored || 0} deleted shot(s).`);
+      refreshShotLogPopover();
+      if (activeMode === 'bag') loadBagTab();
+      else if (activeMode === 'review') loadReviewTab();
+    };
+  }
+  window.addEventListener('resize', () => {
+    if (shotLogState.open) positionShotLogPopover();
+  });
+
+  function resetFlowBatchState() {
+    flowSession.batchShots = [];
+    flowSession.lastBatchShotId = null;
+    flowSession.batchRevealed = false;
+    flowSession.feelCalls = {};
+    flowSession.processTotal = 0;
+    flowSession.processCommitted = 0;
+  }
+
+  if ($('btn-ses-new')) {
+    $('btn-ses-new').onclick = async () => {
+      const curSes = state?.activeSession || null;
+      const titleVal = ($('ses-name-input')?.value || '').trim();
+      const notesVal = ($('ses-notes-input')?.value || '').trim();
+      const isNewCustomTitle = Boolean(titleVal && (!curSes || titleVal !== curSes.name));
+      const opts = isNewCustomTitle
+        ? { name: titleVal, notes: notesVal || undefined }
+        : {};
+      const res = await api.startSession?.(opts);
+      if (res?.ok) {
+        resetFlowBatchState();
+        await renderSessionModal({ forceInputs: true });
+        showToast(`Started new session: ${res.session?.name || 'Ready'}`);
+      }
+    };
+  }
+  if ($('btn-ses-save-meta')) {
+    $('btn-ses-save-meta').onclick = async () => {
+      const titleVal = ($('ses-name-input')?.value || '').trim();
+      const notesVal = ($('ses-notes-input')?.value || '').trim();
+      const res = await api.updateSession?.({ name: titleVal || undefined, notes: notesVal });
+      if (res?.ok) {
+        await renderSessionModal({ forceInputs: true });
+        showToast('Updated session details');
+      }
+    };
+  }
+  if ($('btn-ses-save-close')) {
+    $('btn-ses-save-close').onclick = async () => {
+      const hadActive = Boolean(state?.activeSession);
+      const titleVal = ($('ses-name-input')?.value || '').trim();
+      const notesVal = ($('ses-notes-input')?.value || '').trim();
+      await api.closeSession?.({ status: 'saved', name: titleVal || undefined, notes: notesVal });
+      resetFlowBatchState();
+      await renderSessionModal({ forceInputs: true });
+      showToast(hadActive ? 'Session saved & closed' : 'Cleared live tape');
+    };
+  }
+  if ($('btn-ses-save-debrief')) {
+    $('btn-ses-save-debrief').onclick = async () => {
+      const hadActive = Boolean(state?.activeSession);
+      const titleVal = ($('ses-name-input')?.value || '').trim();
+      const notesVal = ($('ses-notes-input')?.value || '').trim();
+      const exp = await api.exportDebrief?.({ club: 'ALL', days: 1 });
+      await api.closeSession?.({ status: 'saved', name: titleVal || undefined, notes: notesVal });
+      resetFlowBatchState();
+      await renderSessionModal({ forceInputs: true });
+      if (exp?.ok) showToast(`Session saved & debrief exported: ${String(exp.filePath || '').split(/[/\\]/).pop()}`);
+      else showToast(hadActive ? 'Session saved & closed' : 'Cleared live tape');
+    };
+  }
+  if ($('btn-ses-close-only')) {
+    $('btn-ses-close-only').onclick = async () => {
+      await api.closeSession?.({ status: 'closed' });
+      resetFlowBatchState();
+      await renderSessionModal({ forceInputs: true });
+      showToast('Session closed');
+    };
+  }
 
   document.querySelectorAll('#lifecycle-nav .mode-btn').forEach((b) => { b.onclick = () => switchMode(b.dataset.mode); });
   document.querySelectorAll('#glob-mode-seg button').forEach((b) => {
@@ -4663,16 +5478,12 @@
   };
   $('btn-fire-demo').onclick = () => api.fireDemo($('demo-select').value || null);
   $('btn-clear-session').onclick = async () => {
-    flowSession.batchShots = [];
-    flowSession.lastBatchShotId = null;
-    flowSession.batchRevealed = false;
-    flowSession.feelCalls = {};
-    flowSession.processTotal = 0;
-    flowSession.processCommitted = 0;
+    resetFlowBatchState();
     render(await api.clearSession());
   };
   $('btn-audio-caddie').onclick = () => api.updateSettings({ audioCaddie: !state?.settings?.audioCaddie });
   $('btn-mat-glance').onclick = () => {
+    closeShotLogPopover();
     matGlanceOpen = !matGlanceOpen;
     $('mat-glance-overlay').classList.toggle('hidden', !matGlanceOpen);
     if (matGlanceOpen) renderMatGlance(state);
@@ -5290,20 +6101,86 @@
     : null;
   gameLabCtrl?.init();
 
+  presentationCtrl = window.ShotLabPresentation
+    ? window.ShotLabPresentation.createPresentationController({
+        getState: () => state,
+        getReviewData: () => lastReviewData,
+        getChallengeSummary: () => challengeStore?.getObsPayload?.() || null,
+        onMountGame3d: (snap) => {
+          gameLabCtrl?.ensureLinksTrack?.();
+          gameLabCtrl?.render?.(snap || state, false);
+        },
+        onUnmountGame3d: () => {
+          if (activeMode !== 'gamelab') gameLabCtrl?.onLeaveMode?.();
+        },
+        isGameFlightAnimating: () => Boolean(gameLabCtrl?.isFlightAnimating?.()),
+        onResizeGame3d: () => { gameLabCtrl?.forceResize?.(); },
+        onAfterClose: () => {
+          if (activeMode !== 'gamelab') {
+            gameLabCtrl?.onLeaveMode?.();
+          } else {
+            gameLabCtrl?.render?.(state, false);
+            gameLabCtrl?.forceResize?.();
+          }
+          renderPractice(state);
+        },
+        saveConfig: (presentation) => {
+          if (state?.settings?.studio) state.settings.studio.presentation = presentation;
+          return api.updateStudioState({ presentation });
+        },
+        showToast,
+        esc,
+        fmtSg,
+        sgCol,
+      })
+    : null;
+
+  if ($('btn-present-mode')) {
+    $('btn-present-mode').onclick = () => {
+      if (kidsZoneOpen) closeKidsZone();
+      if (matGlanceOpen) { matGlanceOpen = false; $('mat-glance-overlay')?.classList.add('hidden'); }
+      closeShotLogPopover();
+      closeDrawer();
+      hideMetricPopover();
+      hideHoverPopover();
+      presentationCtrl?.toggle?.();
+    };
+  }
+
   window.addEventListener('keydown', (ev) => {
     if (document.querySelector('dialog[open]')) return;
     const tag = (ev.target?.tagName || '').toUpperCase();
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (presentationCtrl?.isOpen?.()) {
+      if (ev.key === 'Escape') { ev.preventDefault(); presentationCtrl.close(); return; }
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      const pk = ev.key.toLowerCase();
+      if (pk === 'v') { ev.preventDefault(); presentationCtrl.close(); return; }
+      if (ev.key === ' ') { ev.preventDefault(); presentationCtrl.togglePause(); return; }
+      if (ev.key === 'ArrowRight') { ev.preventDefault(); presentationCtrl.nextSlide(); return; }
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); presentationCtrl.prevSlide(); return; }
+      if (pk === 's') { ev.preventDefault(); presentationCtrl.toggleSetupDrawer(); return; }
+      if (/^[1-9]$/.test(ev.key)) { ev.preventDefault(); presentationCtrl.jumpToSlide(Number(ev.key) - 1); return; }
+      return;
+    }
     if (ev.key === 'Escape') {
       if (kidsZoneOpen) { closeKidsZone(); return; }
       if (matGlanceOpen) { matGlanceOpen = false; $('mat-glance-overlay').classList.add('hidden'); }
+      closeShotLogPopover();
       hideMetricPopover();
       hideHoverPopover();
       closeDrawer();
       return;
     }
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     const k = ev.key.toLowerCase();
+    if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && k === 'z') {
+      if (!ev.repeat && !kidsZoneOpen && !matGlanceOpen && state?.shotRoutingMode !== 'gamelab_arcade') {
+        ev.preventDefault();
+        undoLastShot();
+      }
+      return;
+    }
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     if (kidsZoneOpen) {
       if (k === 'k') closeKidsZone();
       return;
@@ -5313,6 +6190,9 @@
       return;
     }
     if (k === 'm') { $('btn-mat-glance').click(); }
+    else if (k === 'v') { $('btn-present-mode')?.click(); }
+    else if (k === 'z') { if (!ev.repeat && state?.shotRoutingMode !== 'gamelab_arcade') undoLastShot(); }
+    else if (k === 'l') { $('btn-shot-log')?.click(); }
     else if (k === 'k') { openKidsZone(); }
     else if (k === 'd') { $('btn-drills').click(); }
     else if (k === 'p') {
@@ -5332,8 +6212,9 @@
     api.onState(render);
     api.onKidsShot?.(handleIncomingKidsShot);
     api.onGameLabShot?.((shot) => {
-      if (shot && shot.id !== lastGameLabShotId && activeMode === 'gamelab' && !kidsZoneOpen) {
+      if (shot && shot.id !== lastGameLabShotId && ((activeMode === 'gamelab' && !kidsZoneOpen) || (Boolean(presentationCtrl?.hasGame3dInDeck?.()) && !kidsZoneOpen))) {
         lastGameLabShotId = shot.id;
+        if (presentationCtrl?.isOpen?.()) presentationCtrl.onShotArrived(shot);
         const applied = Boolean(gameLabCtrl?.handleIncomingShot(shot));
         gameLabCtrl?.render(state, applied);
       }

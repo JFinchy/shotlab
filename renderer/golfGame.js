@@ -3135,7 +3135,7 @@
       if (startLie === 'green') {
         const tgtFt = Math.max(0.2, round1(rawRem * 3));
         const speedMph = round1(Math.sqrt(tgtFt / 0.29));
-        const isMiss = quality !== 'good';
+        const isMiss = quality !== 'good' && quality !== 'putt_make';
         return applyShot({
           isPutt: true,
           club: 'PT',

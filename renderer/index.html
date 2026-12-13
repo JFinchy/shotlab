@@ -63,6 +63,9 @@
             <option value="">No Feel Tagged</option>
           </select>
           <button type="button" class="btn btn-sm btn-amber" id="glob-park-btn">Park It [P]</button>
+          <button type="button" class="btn btn-sm btn-session" id="btn-session-ctrl" title="Manage active session: Start New, Save &amp; Close, or view past sessions"><span class="session-dot"></span><span id="btn-session-label">Session</span></button>
+          <button type="button" class="btn btn-sm" id="btn-undo-shot" title="Undo &amp; remove last shot from logs [Z]">↩ Undo</button>
+          <button type="button" class="btn btn-sm btn-cyan" id="btn-shot-log" title="Recent shots log: paginate, swap club, or delete [L]">📋 Shots <span id="shot-log-count" class="shot-log-badge">0</span></button>
         </div>
 
         <div class="flex-row">
@@ -75,7 +78,8 @@
           </div>
           <button type="button" class="btn btn-sm" id="btn-audio-caddie">Voice</button>
           <button type="button" class="btn btn-sm" id="btn-tempo-dlg">Tempo</button>
-          <button type="button" class="btn btn-sm btn-cyan" id="btn-mat-glance">Mat Glance [M]</button>
+          <button type="button" class="btn btn-sm btn-emerald" id="btn-present-mode" title="Hands-free Broadcast Presentation Mode: cycle checked tiles, videos &amp; 3D games [V]">📺 Present [V]</button>
+          <button type="button" class="btn btn-sm btn-cyan" id="btn-mat-glance" title="10-Ft Mat Glance Overlay [M]">Glance [M]</button>
           <button type="button" class="pill pill-db" id="pill-db">DB: 0 swings</button>
         </div>
       </div>
@@ -1225,6 +1229,9 @@
   <!-- FULLSCREEN PROJECTOR-READY KIDS ZONE OVERLAY (Ages 4-5) -->
   <div id="kids-zone-overlay" class="kids-overlay hidden" role="dialog" aria-modal="true" aria-label="Kids Zone Arcade"></div>
 
+  <!-- FULLSCREEN HANDS-FREE PRESENTATION MODE OVERLAY -->
+  <div id="present-overlay" class="present-overlay hidden" role="dialog" aria-modal="true" aria-label="Presentation Mode"></div>
+
   <!-- SLIDE-OVER DRILLS HUB DRAWER -->
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
   <aside class="drawer" id="drawer-drills" aria-label="Drills Hub Library">
@@ -1482,6 +1489,99 @@
     <div id="keys-dlg-body"></div>
   </dialog>
 
+  <dialog class="studio-dlg studio-dlg-wide" id="dlg-session" closedby="any">
+    <div class="head-row">
+      <div><span class="kicker">Logged Session Manager · Start, Save &amp; Close</span><h3>Session Controls</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-session">✕</button>
+    </div>
+    <div id="ses-active-card" class="sub-well" style="border-color:var(--cyan-bd);">
+      <div class="head-row" style="margin-bottom:8px;">
+        <div class="flex-row">
+          <span class="badge badge-green" id="ses-status-pill">○ Ready</span>
+          <span class="muted mono" id="ses-started-meta" style="font-size:11px;">Starts automatically on next shot or click Start New</span>
+        </div>
+        <span class="mono muted" id="ses-clubs-meta" style="font-size:11px;">—</span>
+      </div>
+      <div class="grid-4" id="ses-kpi-row" style="gap:6px;margin-bottom:10px;"></div>
+      <div class="grid-2" style="gap:8px;margin-bottom:10px;">
+        <label style="font-size:11px;">Session Title
+          <input type="text" id="ses-name-input" maxlength="80" placeholder="e.g., Morning 7I Compression Block" style="width:100%;margin-top:4px;" />
+        </label>
+        <label style="font-size:11px;">Session Notes (optional)
+          <input type="text" id="ses-notes-input" maxlength="200" placeholder="Key feel, focus, or takeaway..." style="width:100%;margin-top:4px;" />
+        </label>
+      </div>
+      <div class="flex-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <div class="flex-row" style="gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-cyan" id="btn-ses-new">▶ Start New Session</button>
+          <button type="button" class="btn btn-sm btn-emerald" id="btn-ses-save-close">💾 Save &amp; Close</button>
+          <button type="button" class="btn btn-sm" id="btn-ses-save-debrief">⬇ Save + Debrief (.md)</button>
+        </div>
+        <div class="flex-row" style="gap:6px;">
+          <button type="button" class="btn btn-xs" id="btn-ses-save-meta">✓ Update Title</button>
+          <button type="button" class="btn btn-xs btn-crimson" id="btn-ses-close-only">✕ Close Session</button>
+        </div>
+      </div>
+    </div>
+    <div class="mt-12">
+      <div class="head-row" style="margin-bottom:6px;">
+        <span class="kicker" style="margin:0;">RECENT SESSIONS</span>
+        <span class="muted" style="font-size:11px;" id="ses-history-count">0 logged</span>
+      </div>
+      <div id="ses-history-list" class="ses-history-list"></div>
+    </div>
+  </dialog>
+
+  <!-- PAGINATED RECENT SHOTS POPOVER -->
+  <div id="shot-log-popover" class="shot-log-popover hidden" role="dialog" aria-label="Recent Shots Log" aria-hidden="true">
+    <div class="sl-head">
+      <div>
+        <span class="kicker" id="shot-log-kicker" style="margin:0;">RECENT SHOTS LOG · 10 PER PAGE</span>
+      </div>
+      <div class="flex-row" style="gap:6px;flex-wrap:wrap;">
+        <div class="seg" id="shot-log-scope-seg" role="group" aria-label="Shot log scope">
+          <button type="button" class="active" data-sl-scope="session">Current Session</button>
+          <button type="button" data-sl-scope="all">All Logged</button>
+        </div>
+        <select id="shot-log-club-filter" aria-label="Filter recent shots by club"></select>
+        <button type="button" class="btn btn-xs" id="shot-log-undo-btn" title="Undo &amp; remove last shot">↩ Undo Last</button>
+        <button type="button" class="btn btn-xs" id="shot-log-close-btn" aria-label="Close recent shots log">✕</button>
+      </div>
+    </div>
+    <div id="shot-log-session-banner" class="sl-session-banner hidden">
+      <span id="shot-log-session-label">—</span>
+      <button type="button" class="btn btn-xs" id="shot-log-clear-session-filter">✕ Back to Live</button>
+    </div>
+    <div class="table-wrap sl-table-wrap">
+      <table class="data-table sl-table">
+        <thead>
+          <tr>
+            <th># / Time</th>
+            <th>Club</th>
+            <th class="num">Carry</th>
+            <th class="num">Offline</th>
+            <th class="num">Smash</th>
+            <th>Shape</th>
+            <th class="num">Score</th>
+            <th class="num">Del</th>
+          </tr>
+        </thead>
+        <tbody id="shot-log-tbody"></tbody>
+      </table>
+    </div>
+    <div class="sl-foot">
+      <div class="flex-row" style="gap:8px;">
+        <span class="muted mono" id="shot-log-range" style="font-size:11px;">0 shots</span>
+        <button type="button" class="btn btn-xs btn-amber hidden" id="shot-log-restore-btn">↺ Restore Deleted (<span id="shot-log-del-count">0</span>)</button>
+      </div>
+      <div class="flex-row" style="gap:6px;">
+        <button type="button" class="btn btn-xs" id="shot-log-prev">‹ Prev 10</button>
+        <span class="mono muted" id="shot-log-page-info" style="font-size:11px;">Page 1 / 1</span>
+        <button type="button" class="btn btn-xs" id="shot-log-next">Next 10 ›</button>
+      </div>
+    </div>
+  </div>
+
   <!-- POPOVERS & TOAST -->
   <div id="metric-popover" class="metric-popover" role="dialog" aria-hidden="true"></div>
   <div id="hover-popover" class="hover-popover hidden" role="tooltip"></div>
@@ -1510,6 +1610,7 @@
   <script src="courses/stadiumArena.js"></script>
   <script src="golfGame.js"></script>
   <script src="gameLabController.js"></script>
+  <script src="presentationMode.js"></script>
   <script src="app.js"></script>
   <script src="shotVideo.js"></script>
 </body>
