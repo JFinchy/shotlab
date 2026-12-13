@@ -1012,6 +1012,28 @@
         return false;
       },
       openExternal: async () => false,
+      getUpdateStatus: async () => ({
+        ok: true,
+        gitAvailable: true,
+        checkedAt: new Date().toISOString(),
+        error: null,
+        targets: [
+          { id: 'shotlab', label: 'ShotLab', dir: 'shotlab', installed: true, sharedWithShotlab: false, status: 'up_to_date', branch: 'main', upstreamRef: 'origin/main', shortSha: 'preview', ahead: 0, behind: 0, dirtyFiles: [], commits: [], canAutoUpdate: false },
+          { id: 'simwatch', label: 'SimWatch', dir: null, installed: false, sharedWithShotlab: false, status: 'not_found', ahead: 0, behind: 0, dirtyFiles: [], commits: [], canAutoUpdate: false, reason: 'Standalone browser preview' },
+        ],
+        totalBehind: 0,
+        anyUpdateAvailable: false,
+      }),
+      checkUpdates: async () => standaloneDb.getUpdateStatus(),
+      applyUpdate: async () => ({
+        ok: false,
+        updatedTargets: [],
+        needsRestart: false,
+        simwatchUpdated: false,
+        results: [],
+        error: 'One-click Git updates run in the ShotLab Electron desktop app.',
+      }),
+      relaunchApp: async () => false,
     };
   })();
 
@@ -1118,6 +1140,15 @@
     if (id === 'dlg-tempo') syncTempoModal();
     if (id === 'dlg-checkin') syncCheckinModal();
     if (id === 'dlg-session') renderSessionModal({ forceInputs: true });
+    if (id === 'dlg-updates') {
+      renderUpdatesDialog();
+      const stale = !updateUiState.status?.fetched
+        || !updateUiState.status?.checkedAt
+        || (Date.now() - Date.parse(updateUiState.status.checkedAt)) > 60000;
+      if (stale && !updateUiState.checking && !updateUiState.applying) {
+        runUpdateCheck({ silent: true });
+      }
+    }
     if (typeof dlg.showModal === 'function') {
       if (!dlg.open) dlg.showModal();
     } else {
@@ -4466,6 +4497,324 @@
     }
   }
 
+  // ==================== ONE-CLICK RIG UPDATER ====================
+  const updateUiState = {
+    status: null,
+    checking: false,
+    applying: false,
+    applyingTarget: null,
+    lastApplyResult: null,
+    pendingRestart: false,
+    relaunchTimer: null,
+  };
+
+  function renderUpdateButton(status = updateUiState.status) {
+    const btn = $('btn-updates');
+    const settingsBtn = $('btn-settings-open-updates');
+    const hasUpd = Boolean(status && status.anyUpdateAvailable);
+    const count = Number(status?.totalBehind) || 0;
+    if (btn) {
+      btn.classList.remove('has-update', 'is-busy');
+      btn.disabled = Boolean(updateUiState.applying);
+      if (updateUiState.applying) {
+        btn.classList.add('is-busy');
+        btn.textContent = '⏳ Updating...';
+      } else if (updateUiState.checking) {
+        btn.classList.add('is-busy');
+        btn.textContent = '↻ Checking...';
+      } else if (updateUiState.pendingRestart) {
+        btn.classList.add('has-update');
+        btn.textContent = '↻ Restart Now';
+      } else if (hasUpd) {
+        btn.classList.add('has-update');
+        btn.textContent = count > 0 ? `⬆ Update (${count})` : '⬆ Update';
+      } else {
+        btn.textContent = '↻ Update';
+      }
+      btn.title = hasUpd
+        ? `${count || 'New'} update(s) ready on GitHub main — click to inspect & install`
+        : 'Check & install latest ShotLab / SimWatch updates from GitHub main';
+    }
+    if (settingsBtn) {
+      settingsBtn.textContent = hasUpd && count > 0
+        ? `⬆ Install ${count} Update${count === 1 ? '' : 's'}`
+        : '↻ Open Rig Updater';
+      settingsBtn.className = hasUpd ? 'btn btn-sm btn-emerald' : 'btn btn-sm btn-cyan';
+    }
+  }
+
+  function formatUpdTargetStatus(t) {
+    if (!t) return { cls: 'badge', text: 'Unknown' };
+    if (t.sharedWithShotlab) return { cls: 'badge badge-cyan', text: 'Shared Repo' };
+    switch (t.status) {
+      case 'update_available':
+        return { cls: 'badge badge-green', text: `⬆ ${t.behind} commit${t.behind === 1 ? '' : 's'} behind` };
+      case 'up_to_date':
+        return { cls: 'badge badge-cyan', text: '✓ Up to date' };
+      case 'dirty':
+        return { cls: 'badge badge-yellow', text: '⚠ Local edits' };
+      case 'diverged':
+        return { cls: 'badge badge-red', text: '⚠ Diverged' };
+      case 'ahead':
+        return { cls: 'badge badge-yellow', text: `↑ ${t.ahead} unpushed` };
+      case 'offline':
+        return { cls: 'badge badge-yellow', text: 'Offline / Fetch failed' };
+      case 'detached':
+        return { cls: 'badge badge-yellow', text: 'Detached HEAD' };
+      case 'no_upstream':
+        return { cls: 'badge badge-yellow', text: 'No upstream' };
+      case 'not_git':
+        return { cls: 'badge badge-yellow', text: 'Not a git repo' };
+      case 'error':
+        return { cls: 'badge badge-red', text: 'Git error' };
+      case 'not_found':
+      default:
+        return { cls: 'badge', text: 'Not detected' };
+    }
+  }
+
+  function renderUpdatesDialog() {
+    const st = updateUiState.status;
+    const banner = $('upd-summary-banner');
+    const sumText = $('upd-summary-text');
+    const sumSub = $('upd-summary-sub');
+    const btnAll = $('btn-upd-all');
+    const btnRestart = $('btn-upd-restart-now');
+    const btnCheck = $('btn-upd-check');
+    const listEl = $('upd-targets-list');
+    const checkedAtEl = $('upd-checked-at');
+
+    if (btnCheck) btnCheck.disabled = Boolean(updateUiState.checking || updateUiState.applying);
+    if (btnAll) btnAll.disabled = Boolean(updateUiState.applying);
+
+    if (checkedAtEl) {
+      checkedAtEl.textContent = st?.checkedAt
+        ? `Last checked ${fmtShortTime(st.checkedAt)}`
+        : '';
+    }
+
+    if (banner) {
+      banner.classList.remove('has-update', 'is-warn', 'is-error');
+      if (st && st.gitAvailable === false) banner.classList.add('is-error');
+      else if (updateUiState.pendingRestart || st?.anyUpdateAvailable) banner.classList.add('has-update');
+      else if (st?.targets?.some((t) => !t.sharedWithShotlab && ['dirty', 'diverged', 'offline'].includes(t.status))) banner.classList.add('is-warn');
+    }
+
+    const applyRes = updateUiState.lastApplyResult;
+    const resultById = new Map();
+    if (applyRes && Array.isArray(applyRes.results)) {
+      for (const r of applyRes.results) {
+        if (r && r.id) resultById.set(r.id, r);
+      }
+    }
+
+    if (sumText && sumSub) {
+      if (updateUiState.applying) {
+        sumText.textContent = 'Installing updates from GitHub...';
+        sumSub.textContent = 'Running fast-forward git pull and checking dependencies.';
+      } else if (updateUiState.checking) {
+        sumText.textContent = 'Checking GitHub main for updates...';
+        sumSub.textContent = 'Fetching latest commits for ShotLab and SimWatch.';
+      } else if (updateUiState.pendingRestart) {
+        const simWarn = (applyRes?.results || []).find((r) => r.depsWarning || (!r.ok && r.error));
+        sumText.textContent = 'ShotLab updated — restart required to load the new version';
+        sumSub.textContent = simWarn
+          ? `Note: ${simWarn.depsWarning || simWarn.error}. Click Restart ShotLab Now when ready.`
+          : 'Click Restart ShotLab Now to relaunch onto the updated build.';
+      } else if (st && st.gitAvailable === false) {
+        sumText.textContent = 'Git not found on this PC';
+        sumSub.textContent = st.error || 'Install Git for Windows and clone from GitHub to enable one-click updates.';
+      } else if (applyRes && (applyRes.ok === false || applyRes.error)) {
+        const firstFail = Array.isArray(applyRes.results) ? applyRes.results.find((r) => !r.ok && r.error) : null;
+        sumText.textContent = 'Update did not complete';
+        sumSub.textContent = applyRes.error || firstFail?.error || 'Check target details below.';
+      } else if (st?.anyUpdateAvailable) {
+        const behindN = st.totalBehind || 0;
+        const shotlabUpd = st.targets?.some((t) => t.id === 'shotlab' && t.canAutoUpdate && t.behind > 0);
+        sumText.textContent = `${behindN} update${behindN === 1 ? '' : 's'} ready from GitHub`;
+        sumSub.textContent = shotlabUpd
+          ? 'ShotLab will cleanly fast-forward pull and relaunch automatically.'
+          : 'SimWatch companion updates are ready to pull.';
+      } else if (st?.targets?.some((t) => !t.sharedWithShotlab && ['dirty', 'diverged', 'offline', 'error'].includes(t.status))) {
+        sumText.textContent = 'Attention needed on one or more checkouts';
+        sumSub.textContent = 'Check target details below before pulling updates.';
+      } else if (st && st.fetched === false) {
+        sumText.textContent = 'Local checkout inspected (not yet fetched from GitHub)';
+        sumSub.textContent = 'Click Check Now to fetch the latest commits for ShotLab & SimWatch.';
+      } else if (st) {
+        sumText.textContent = 'Everything is up to date';
+        sumSub.textContent = applyRes?.simwatchUpdated
+          ? 'SimWatch pulled the latest commits. Restart SimWatch if it is running to reload Python.'
+          : 'Your rig is running the latest commits pushed to GitHub.';
+      } else {
+        sumText.textContent = 'Ready to check GitHub main';
+        sumSub.textContent = 'Click Check Now to fetch the latest commits for ShotLab & SimWatch.';
+      }
+    }
+
+    const canUpdateAll = Boolean(st?.anyUpdateAvailable && !updateUiState.pendingRestart && !updateUiState.applying);
+    const shotlabNeedsPull = Boolean(st?.targets?.some((t) => t.id === 'shotlab' && t.canAutoUpdate && t.behind > 0));
+    if (btnAll) {
+      btnAll.classList.toggle('hidden', !(canUpdateAll || updateUiState.applying));
+      btnAll.textContent = updateUiState.applying
+        ? '⏳ Updating...'
+        : (shotlabNeedsPull ? '⬆ Update & Restart' : '⬆ Update Now');
+    }
+    if (btnRestart) {
+      btnRestart.classList.toggle('hidden', !updateUiState.pendingRestart);
+    }
+
+    if (!listEl) return;
+    const targets = Array.isArray(st?.targets) ? st.targets : [];
+    if (!targets.length) {
+      listEl.innerHTML = st && st.gitAvailable === false
+        ? `<div class="sub-well muted" style="font-size:12px;">${esc(st.error || 'Git unavailable.')}</div>`
+        : '<div class="sub-well muted" style="font-size:12px;">Checking repositories...</div>';
+      return;
+    }
+
+    listEl.innerHTML = targets.map((t) => {
+      const badge = formatUpdTargetStatus(t);
+      const r = resultById.get(t.id);
+      const cardCls = t.canAutoUpdate && t.behind > 0
+        ? 'upd-card has-update'
+        : (!t.sharedWithShotlab && ['dirty', 'diverged', 'offline', 'error'].includes(t.status) ? 'upd-card is-warn' : 'upd-card');
+      const curMeta = t.lastCommit?.subject
+        ? `<div class="muted" style="font-size:11px;margin-top:4px;">Current: <strong style="color:#e2e8f0;">${esc(t.lastCommit.subject)}</strong>${t.lastCommit.relDate ? ` · ${esc(t.lastCommit.relDate)}` : ''}</div>`
+        : '';
+      const commitListHtml = (!t.sharedWithShotlab && Array.isArray(t.commits) && t.commits.length)
+        ? `<div class="upd-commit-list">${t.commits.map((c) => `
+            <div class="upd-commit-row">
+              <span class="upd-commit-sha">${esc(c.sha)}</span>
+              <span class="upd-commit-subj" title="${esc(c.subject)}">${esc(c.subject)}</span>
+              <span class="upd-commit-meta">${esc(c.relDate || '')}</span>
+            </div>`).join('')}</div>`
+        : '';
+      const dirtyHtml = (!t.sharedWithShotlab && Array.isArray(t.dirtyFiles) && t.dirtyFiles.length)
+        ? `<div class="sub-well mt-8" style="border-color:var(--yellow-bd);font-size:11px;">
+            <strong style="color:var(--yellow);">Modified tracked files blocking pull:</strong>
+            <div class="mono muted" style="margin-top:3px;">${t.dirtyFiles.map((f) => esc(f)).join('<br>')}</div>
+          </div>`
+        : '';
+      const reasonHtml = (t.reason && !dirtyHtml)
+        ? `<div class="muted" style="font-size:11px;margin-top:4px;">${esc(t.reason)}</div>`
+        : '';
+      const resultHtml = r
+        ? `<div class="mt-8" style="font-size:11.5px;color:${r.ok && !r.depsWarning ? 'var(--green)' : (r.ok ? 'var(--yellow)' : 'var(--red-hi)')};">
+            ${r.ok
+              ? (r.updated
+                ? `✓ Updated ${r.commitsPulled || ''} commit(s)${r.depsUpdated ? ' + refreshed dependencies' : ''}${r.depsWarning ? ` — ⚠ ${esc(r.depsWarning)}` : ''}`
+                : esc(r.message || 'Already up to date'))
+              : `✕ ${esc(r.error || 'Update failed')}`}
+          </div>`
+        : '';
+      const actionBtn = (!t.sharedWithShotlab && t.canAutoUpdate && t.behind > 0 && !updateUiState.pendingRestart)
+        ? `<button type="button" class="btn btn-xs btn-emerald" data-upd-target="${esc(t.id)}" ${updateUiState.applying ? 'disabled' : ''}>⬆ ${t.id === 'shotlab' ? 'Update & Restart' : `Update ${esc(t.label)}`}</button>`
+        : '';
+
+      return `
+        <div class="${cardCls}">
+          <div class="head-row" style="margin-bottom:0;">
+            <div class="flex-row">
+              <strong style="color:#fff;font-size:13px;">${esc(t.label)}</strong>
+              <span class="${badge.cls}">${esc(badge.text)}</span>
+              ${t.branch ? `<span class="badge mono">${esc(t.branch)} @ ${esc(t.shortSha || '—')}</span>` : ''}
+            </div>
+            <div class="flex-row">${actionBtn}</div>
+          </div>
+          ${t.dir ? `<div class="upd-path">${esc(t.dir)}</div>` : ''}
+          ${curMeta}
+          ${reasonHtml}
+          ${dirtyHtml}
+          ${resultHtml}
+          ${commitListHtml}
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function runUpdateCheck({ silent = false } = {}) {
+    if (updateUiState.checking || updateUiState.applying) return updateUiState.status;
+    updateUiState.checking = true;
+    updateUiState.lastApplyResult = null;
+    renderUpdateButton();
+    if ($('dlg-updates')?.open) renderUpdatesDialog();
+    try {
+      const res = await api.checkUpdates?.({ fetch: true });
+      if (res && !res.busy) {
+        updateUiState.status = res;
+      }
+      if (!silent) {
+        if (res?.busy) showToast('Update check already in progress.');
+        else if (res && res.gitAvailable === false) showToast(res.error || 'Git not found in PATH.');
+        else if (res?.anyUpdateAvailable) showToast(`⬆ ${res.totalBehind || ''} update(s) ready from GitHub main.`);
+        else showToast('Everything is up to date.');
+      }
+      return res;
+    } catch (err) {
+      if (!silent) showToast(`Update check failed: ${err?.message || err}`);
+      return null;
+    } finally {
+      updateUiState.checking = false;
+      renderUpdateButton();
+      if ($('dlg-updates')?.open) renderUpdatesDialog();
+    }
+  }
+
+  async function runApplyUpdate(target = 'all') {
+    if (updateUiState.applying) return null;
+    if (updateUiState.relaunchTimer) {
+      clearTimeout(updateUiState.relaunchTimer);
+      updateUiState.relaunchTimer = null;
+    }
+    updateUiState.applying = true;
+    updateUiState.applyingTarget = target;
+    updateUiState.lastApplyResult = null;
+    renderUpdateButton();
+    if ($('dlg-updates')?.open) renderUpdatesDialog();
+    try {
+      const res = await api.applyUpdate?.({ target });
+      updateUiState.lastApplyResult = res || null;
+      if (res?.status && !res.status.busy) {
+        updateUiState.status = res.status;
+      }
+      if (res?.needsRestart) {
+        updateUiState.pendingRestart = true;
+      }
+      const hasIssue = !res?.ok || (res?.results || []).some((r) => !r.ok || r.depsWarning);
+      if (res?.needsRestart && !hasIssue) {
+        showToast('Updated ShotLab! Restarting...', {
+          durationMs: 4000,
+          actionLabel: 'Restart Now',
+          onAction: () => { api.relaunchApp?.(); },
+        });
+        updateUiState.relaunchTimer = setTimeout(() => {
+          updateUiState.relaunchTimer = null;
+          api.relaunchApp?.();
+        }, 900);
+      } else if (res?.needsRestart && hasIssue) {
+        if (!$('dlg-updates')?.open) openDialog('dlg-updates');
+        showToast('ShotLab updated with a notice — review & click Restart ShotLab Now.', { durationMs: 6000 });
+      } else if (res?.simwatchUpdated) {
+        showToast('SimWatch updated! Restart SimWatch when convenient to reload Python.', { durationMs: 5500 });
+      } else if (res && !res.ok) {
+        showToast(res.error || 'Update could not complete — check details.');
+      } else {
+        showToast('Already up to date.');
+      }
+      return res;
+    } catch (err) {
+      updateUiState.lastApplyResult = { ok: false, error: err?.message || String(err), results: [] };
+      showToast(`Update failed: ${err?.message || err}`);
+      return null;
+    } finally {
+      updateUiState.applying = false;
+      updateUiState.applyingTarget = null;
+      renderUpdateButton();
+      if ($('dlg-updates')?.open) renderUpdatesDialog();
+    }
+  }
+
   // ==================== RECENT SHOTS POPOVER, UNDO & SESSION MANAGER ====================
   function fmtShortTime(iso) {
     if (!iso) return '—';
@@ -5502,6 +5851,24 @@
   $('bag-cal-btn').onclick = () => openDialog('dlg-cal');
   $('btn-csv').onclick = () => openDialog('dlg-csv');
   $('btn-settings').onclick = () => openSettingsAtTab('general');
+  if ($('btn-updates')) $('btn-updates').onclick = () => openDialog('dlg-updates');
+  if ($('btn-settings-open-updates')) {
+    $('btn-settings-open-updates').onclick = () => {
+      closeDialog('dlg-settings');
+      openDialog('dlg-updates');
+    };
+  }
+  if ($('btn-upd-check')) $('btn-upd-check').onclick = () => runUpdateCheck({ silent: false });
+  if ($('btn-upd-all')) $('btn-upd-all').onclick = () => runApplyUpdate('all');
+  if ($('btn-upd-restart-now')) $('btn-upd-restart-now').onclick = () => { api.relaunchApp?.(); };
+  if ($('upd-targets-list')) {
+    $('upd-targets-list').addEventListener('click', (ev) => {
+      const btn = ev.target?.closest ? ev.target.closest('[data-upd-target]') : null;
+      if (!btn) return;
+      const target = btn.getAttribute('data-upd-target');
+      if (target) runApplyUpdate(target);
+    });
+  }
   document.querySelectorAll('[data-open-layout-settings]').forEach((b) => {
     b.onclick = () => openSettingsAtTab('layout');
   });
@@ -6222,6 +6589,19 @@
     api.onAutoSwitch?.((info) => {
       if (info?.result?.ok) showToast(`Auto-Switched GSPro → ${info.target} (${Math.round(info.confidence)}%)`);
     });
+    api.onUpdateStatus?.((st) => {
+      if (st && typeof st === 'object' && !st.busy) {
+        updateUiState.status = st;
+        renderUpdateButton(st);
+        if ($('dlg-updates')?.open) renderUpdatesDialog();
+      }
+    });
   }
+  api.getUpdateStatus?.().then((st) => {
+    if (st && typeof st === 'object' && !st.busy) {
+      updateUiState.status = st;
+      renderUpdateButton(st);
+    }
+  }).catch(() => {});
   api.getState().then(render);
 })();

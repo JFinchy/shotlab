@@ -37,6 +37,7 @@ const { createReplayOverlay } = require('./replayOverlay');
 const { createShotVideoService } = require('./shotVideoService');
 const { DEFAULT_REPLAY_SETTINGS, sanitizeReplaySettings, shouldFocusOnSecondInstance } = require('./replay');
 const { checkIngestHeaders, parseIngestBody, ingestBallSpeed, MAX_INGEST_BYTES } = require('./ingest');
+const { createRigUpdater } = require('./engine/rigUpdater');
 
 const SIMWATCH_HOST = '127.0.0.1';
 const ENV_SIMWATCH_PORT = process.env.SIMWATCH_PORT ? Number(process.env.SIMWATCH_PORT) : null;
@@ -100,7 +101,61 @@ let mainWindow = null;
 let obsServer = null;
 let swingDb = null;
 let shuttingDown = false;
+let lastUpdateStatus = null;
+let updateCheckTimer = null;
 const sseClients = new Set();
+
+const rigUpdater = createRigUpdater({
+  shotlabDir: __dirname,
+  companionRoot: REPO_ROOT,
+});
+
+function broadcastUpdateStatus(status) {
+  if (status && typeof status === 'object') {
+    lastUpdateStatus = status;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.send('shotlab:update-status', status);
+    } catch {
+      // ignore if window closing
+    }
+  }
+}
+
+function cleanupResourcesOnExit() {
+  shuttingDown = true;
+  if (updateCheckTimer) {
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = null;
+  }
+  stopCsvWatcher();
+  shotVideo.dispose();
+  if (replayOverlay) {
+    replayOverlay.destroy();
+    replayOverlay = null;
+  }
+  if (bridgeRetryTimer) {
+    clearTimeout(bridgeRetryTimer);
+    bridgeRetryTimer = null;
+  }
+  if (bridgeReq) {
+    try { bridgeReq.destroy(); } catch {}
+    bridgeReq = null;
+  }
+  for (const res of [...sseClients]) {
+    try { res.end(); } catch {}
+    sseClients.delete(res);
+  }
+  if (obsServer) {
+    try { obsServer.close(); } catch {}
+    obsServer = null;
+  }
+  if (swingDb) {
+    try { swingDb.close(); } catch {}
+    swingDb = null;
+  }
+}
 
 const VALID_MAT_TYPES = new Set(['fiberbuilt', 'divot', 'firm']);
 const VALID_INTENDED_SHAPES = new Set(['stock', 'draw', 'fade', 'stinger', 'high']);
@@ -4401,6 +4456,59 @@ function setupIpc() {
     }
     return false;
   });
+
+  ipcMain.handle('shotlab:get-update-status', async () => {
+    if (lastUpdateStatus) return lastUpdateStatus;
+    return rigUpdater.checkUpdates({ fetch: false });
+  });
+
+  ipcMain.handle('shotlab:check-updates', async (_e, opts = {}) => {
+    const fetchRemote = !opts || opts.fetch !== false;
+    const status = await rigUpdater.checkUpdates({ fetch: fetchRemote });
+    if (status && !status.busy && status.fetched) broadcastUpdateStatus(status);
+    return status;
+  });
+
+  ipcMain.handle('shotlab:apply-update', async (_e, opts = {}) => {
+    const rawTarget = opts && typeof opts.target === 'string' ? opts.target : 'all';
+    const target = rawTarget === 'shotlab' || rawTarget === 'simwatch' ? rawTarget : 'all';
+    const res = await rigUpdater.applyUpdate({ target });
+    if (res && res.status && !res.status.busy) {
+      broadcastUpdateStatus(res.status);
+    }
+    return res;
+  });
+
+  ipcMain.handle('shotlab:relaunch-app', async () => {
+    delete process.env.SHOTLAB_LAUNCHED_BY;
+    if (runtime.kidsMode || runtime.shotRoutingMode === 'gamelab_arcade') {
+      runtime.kidsMode = false;
+      runtime.shotRoutingMode = 'practice';
+      runtime.preKidsRoutingMode = 'practice';
+      try {
+        await Promise.race([
+          pushContextToSimWatch({
+            sessionId: null,
+            drillId: runtime.settings.activeDrillId || null,
+            feelId: runtime.settings.activeFeelId || null,
+          }),
+          new Promise((resolve) => setTimeout(resolve, 400)),
+        ]);
+      } catch {
+        // ignore bridge cleanup errors on relaunch
+      }
+    }
+    cleanupResourcesOnExit();
+    if (typeof app.releaseSingleInstanceLock === 'function') {
+      try { app.releaseSingleInstanceLock(); } catch {}
+    }
+    const relaunchArgs = process.defaultApp
+      ? [__dirname, ...process.argv.slice(2)]
+      : process.argv.slice(1);
+    app.relaunch({ args: relaunchArgs });
+    app.exit(0);
+    return true;
+  });
 }
 
 // --------------------------------------------------------------------------- Electron Window lifecycle
@@ -4532,6 +4640,19 @@ if (!gotSingleInstanceLock) {
     });
     replayOverlay.prewarm();
 
+    if (process.env.SHOTLAB_DISABLE_AUTO_UPDATE_CHECK !== '1') {
+      updateCheckTimer = setTimeout(() => {
+        updateCheckTimer = null;
+        if (shuttingDown) return;
+        rigUpdater.checkUpdates({ fetch: true }).then((status) => {
+          if (!shuttingDown && status && !status.busy) {
+            broadcastUpdateStatus(status);
+          }
+        }).catch(() => {});
+      }, 4000);
+      if (typeof updateCheckTimer.unref === 'function') updateCheckTimer.unref();
+    }
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
@@ -4563,33 +4684,7 @@ if (!gotSingleInstanceLock) {
       });
       return;
     }
-    shuttingDown = true;
-    stopCsvWatcher();
-    shotVideo.dispose();
-    if (replayOverlay) {
-      replayOverlay.destroy();
-      replayOverlay = null;
-    }
-    if (bridgeRetryTimer) {
-      clearTimeout(bridgeRetryTimer);
-      bridgeRetryTimer = null;
-    }
-    if (bridgeReq) {
-      try { bridgeReq.destroy(); } catch {}
-      bridgeReq = null;
-    }
-    for (const res of [...sseClients]) {
-      try { res.end(); } catch {}
-      sseClients.delete(res);
-    }
-    if (obsServer) {
-      try { obsServer.close(); } catch {}
-      obsServer = null;
-    }
-    if (swingDb) {
-      try { swingDb.close(); } catch {}
-      swingDb = null;
-    }
+    cleanupResourcesOnExit();
   });
 
   app.on('window-all-closed', () => {

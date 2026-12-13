@@ -87,6 +87,21 @@ ShotLab reads the Drills Hub (`drills/drills_data.js`) and swing video (`Swings/
 `SHOTLAB_COMPANION_ROOT` points at, else the parent folder when ShotLab sits inside a SimWatch checkout, else the
 bundled `companion/`. It never reads unrelated folders next to it.
 
+### Windows Sim Rig Setup & One-Click Updates
+
+On a dedicated sim rig where you never edit code, install once and update straight from inside the app:
+
+```bat
+git clone https://github.com/JFinchy/shotlab.git
+cd shotlab
+install_rig_shortcut.bat
+```
+
+- **Desktop & Start Menu launcher:** `install_rig_shortcut.bat` installs Electron once and creates a **ShotLab** shortcut (runs `launch_shotlab.bat` cleanly without leaving a black CMD window open; auto-detects a sibling `sim-watch` / `SimWatch` folder if present).
+- **In-app 1-click updates:** On startup, ShotLab checks `origin/main` in the background. When new commits are available, click **`⬆ Update`** in the top bar (or open **Settings → Rig Updater**) to inspect incoming commits, run `git pull --ff-only`, refresh dependencies if needed, and restart ShotLab automatically. If a standalone SimWatch checkout sits beside ShotLab, the same modal updates both.
+- **Data safety:** Your swing database (`data/swings.sqlite`) and settings (`data/state.json`) are git-ignored and untouched by updates, and tracked-file dirtiness guards prevent accidental overwrites.
+- **Command-line option:** `launch_shotlab.bat --update` pulls `origin/main` before launch; `launch_shotlab.bat --console` keeps terminal output visible for troubleshooting.
+
 ### Tests
 
 ```bash

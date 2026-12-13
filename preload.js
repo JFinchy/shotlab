@@ -87,4 +87,15 @@ contextBridge.exposeInMainWorld('shotlabAPI', {
     ipcRenderer.on('shotlab:autoswitch', handler);
     return () => ipcRenderer.removeListener('shotlab:autoswitch', handler);
   },
+
+  // One-click Rig Updater (ShotLab + SimWatch)
+  getUpdateStatus: () => ipcRenderer.invoke('shotlab:get-update-status'),
+  checkUpdates: (opts) => ipcRenderer.invoke('shotlab:check-updates', opts),
+  applyUpdate: (opts) => ipcRenderer.invoke('shotlab:apply-update', opts),
+  relaunchApp: () => ipcRenderer.invoke('shotlab:relaunch-app'),
+  onUpdateStatus: (cb) => {
+    const handler = (_e, status) => cb(status);
+    ipcRenderer.on('shotlab:update-status', handler);
+    return () => ipcRenderer.removeListener('shotlab:update-status', handler);
+  },
 });
