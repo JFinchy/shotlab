@@ -367,7 +367,7 @@ test('rigUpdater handles detached HEAD, no_upstream, non-main branches, npm EBUS
     shotlabDir: nestedShotlab,
     companionRoot: shared.rigDir,
     execFileAsync: async (cmd, args, opts) => {
-      if (cmd === 'npm' || cmd === venvPy) {
+      if (cmd === 'npm' || cmd === venvPy || cmd === 'node') {
         depCalls.push({ cmd, args, cwd: opts.cwd });
         return { stdout: 'ok', stderr: '' };
       }
@@ -381,6 +381,8 @@ test('rigUpdater handles detached HEAD, no_upstream, non-main branches, npm EBUS
   assert.equal(sharedApply.results[0].depsUpdated, true);
   assert.equal(depCalls.some((c) => c.cmd === 'npm' && c.cwd === nestedShotlab), true);
   assert.equal(depCalls.some((c) => c.cmd === venvPy && c.args.includes('requirements.txt') && c.cwd === shared.rigDir), true);
+  // npm 11+ skips Electron's download script: the updater then runs tools/ensure_electron.js on the checkout.
+  assert.equal(depCalls.some((c) => c.cmd === 'node' && /ensure_electron\.js$/.test(c.args[0]) && c.args[1] === nestedShotlab), true);
 });
 
 test('Rig updater IPC wiring, CSP-clean modal HTML, and Windows launcher scripts are present', () => {
