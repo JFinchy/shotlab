@@ -18,6 +18,8 @@ const execFileNode = promisify(execFile);
 
 const GIT_REF_RE = /^[A-Za-z0-9._/@-]+$/;
 const VALID_APPLY_TARGETS = new Set(['all', 'shotlab', 'simwatch']);
+const ENSURE_ELECTRON_JS = path.resolve(__dirname, '..', 'tools', 'ensure_electron.js');
+const ELECTRON_BIN = { win32: 'electron.exe', darwin: 'Electron.app/Contents/MacOS/Electron' };
 
 function isValidGitRef(ref) {
   if (typeof ref !== 'string') return false;
@@ -446,6 +448,24 @@ function createRigUpdater(opts = {}) {
     };
   }
 
+  /**
+   * After npm install: npm 11+ skips Electron's download script, so fetch/unpack the runtime with
+   * tools/ensure_electron.js (also used by the .bat launchers). Returns a warning string, or null when fine.
+   * Run with `node`, not process.execPath: inside ShotLab that is electron.exe.
+   */
+  async function ensureElectronBinary(dir) {
+    if (fs.existsSync(path.join(dir, 'node_modules', 'electron', 'dist', ELECTRON_BIN[platform] || 'electron'))) {
+      return null;
+    }
+    try {
+      // node.exe is a real executable (unlike npm.cmd), so no cmd.exe wrapper and no quoting of paths.
+      await runCmd('node', [ENSURE_ELECTRON_JS, dir], dir, { timeout: 300000, shell: false });
+      return null;
+    } catch (err) {
+      return `Updated code, but the Electron runtime did not install: ${trimErr(err)}`;
+    }
+  }
+
   async function maybeInstallTargetDeps(target, changedFiles) {
     if (target.id === 'shotlab') {
       const manifestChanged = changedFiles.some((f) => f === 'package.json' || f === 'package-lock.json');
@@ -465,7 +485,7 @@ function createRigUpdater(opts = {}) {
             shell: false,
           });
         }
-        return { depsUpdated: true, depsWarning: null };
+        return { depsUpdated: true, depsWarning: await ensureElectronBinary(target.dir) };
       } catch (err) {
         return {
           depsUpdated: false,

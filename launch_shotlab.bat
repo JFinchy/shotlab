@@ -70,7 +70,8 @@ if not exist "node_modules\electron\dist\electron.exe" (
 
 if not exist "node_modules\electron\dist\electron.exe" (
     echo [ShotLab] Downloading the Electron runtime...
-    node "node_modules\electron\install.js"
+    rem npm 11+ skips install scripts, and on Node 26 electron's own unzip stops early; this falls back to the cached zip.
+    node "tools\ensure_electron.js"
 )
 
 if not exist "node_modules\electron\dist\electron.exe" (
