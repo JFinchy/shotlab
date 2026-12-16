@@ -15,7 +15,7 @@ public static class ShotLabAumid {
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     struct PROPERTYKEY { public Guid fmtid; public uint pid; }
 
-    [StructLayout(LayoutKind.Explicit)]
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
     struct PROPVARIANT {
         [FieldOffset(0)] public ushort vt;
         [FieldOffset(8)] public IntPtr pwszVal;
@@ -23,11 +23,11 @@ public static class ShotLabAumid {
 
     [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IPropertyStore {
-        uint GetCount(out uint cProps);
-        uint GetAt(uint iProp, out PROPERTYKEY pkey);
-        uint GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
-        uint SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
-        uint Commit();
+        [PreserveSig] uint GetCount(out uint cProps);
+        [PreserveSig] uint GetAt(uint iProp, out PROPERTYKEY pkey);
+        [PreserveSig] uint GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        [PreserveSig] uint SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+        [PreserveSig] uint Commit();
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
@@ -49,7 +49,7 @@ public static class ShotLabAumid {
         pv.pwszVal = Marshal.StringToCoTaskMemUni(appId);
         try {
             uint hr = store.SetValue(ref key, ref pv);
-            if (hr != 0) Marshal.ThrowExceptionForHR((int)hr);
+            if ((int)hr < 0) Marshal.ThrowExceptionForHR((int)hr);
             hr = store.Commit();
             if ((int)hr < 0) Marshal.ThrowExceptionForHR((int)hr);
         } finally {
