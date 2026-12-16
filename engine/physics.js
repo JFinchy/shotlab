@@ -639,6 +639,14 @@
    *   2. Optimal launch + spin window (at the actual ball speed, straight spin axis)
    *   3. Both combined ("Max Carry at your current club speed")
    *   4. Speed ceiling (+5 mph club speed with optimal strike)
+   *
+   * Every figure is anchored to the actual shot: the launch monitor's carry plus the physics DIFFERENCE of the
+   * counterfactual, never a raw generic-model carry. So Actual <= Center Strike <= Max @ Speed < +5 mph Ceiling.
+   * The ceiling scales Max @ Speed by model(v+5)/model(v), the same flight model at both club speeds. (It used
+   * to fly a generic ideal-window shot at (v+5) x ideal smash, which reads BELOW actual carry whenever the real
+   * shot beat the generic window, e.g. a flush 8I at 1.42 smash: "160 actual, 156 ceiling".)
+   * With no club read, club speed for the ceiling is estimated from ball speed at the club's ideal smash and
+   * flagged clubSpeedEstimated (shown as "est."); Center Strike stays null because strike loss is unmeasurable.
    */
   function computeDistancePotential(shotMetrics, clubSpec, actualFlight) {
     const { ballSpeed, clubSpeed, vla, totalSpin, spinAxis, smash } = shotMetrics;
@@ -662,11 +670,11 @@
     // 2. Center-face strike potential (if clubSpeed is known)
     let centerStrikeFlight = null;
     let maxAtSpeedFlight = null;
-    let speedUpsideFlight = null;
+    let centerBallSpeed = null;
     let strikeLossYds = 0;
 
     if (clubSpeed && clubSpeed > 30) {
-      const centerBallSpeed = Math.max(ballSpeed, clubSpeed * idealSmash);
+      centerBallSpeed = Math.max(ballSpeed, clubSpeed * idealSmash);
       const smashDeficit = Math.max(0, idealSmash - (smash ?? idealSmash));
       const gearAtten = Math.min(0.65, smashDeficit * 6.0);
       const cleanSpinAxis = spinAxis * (1 - gearAtten);
@@ -688,15 +696,6 @@
         spinAxisDeg: 0,
         altitudeFt,
         includePoints: true,
-      });
-      speedUpsideFlight = simulateBallFlight({
-        ballSpeedMph: (clubSpeed + 5) * idealSmash,
-        vlaDeg: clubSpec.vla.ideal,
-        hlaDeg: 0,
-        totalSpinRpm: clubSpec.spin.ideal,
-        spinAxisDeg: 0,
-        altitudeFt,
-        includePoints: false,
       });
       strikeLossYds = Math.max(0, Math.round((centerStrikeFlight.carryYds - physicsCarry) * 10) / 10);
     }
@@ -725,6 +724,29 @@
     const maxTotalAtSpeed = maxAtSpeedFlight
       ? Math.round(Math.max(actualFlight.totalYds, maxAtSpeedFlight.totalYds + carryShift) * 10) / 10
       : Math.round(Math.max(actualFlight.totalYds, optWindowFlight.totalYds + carryShift) * 10) / 10;
+
+    // 4. +5 mph ceiling, anchored: Max @ Speed x model(v+5)/model(v). model(v) is the exact flight behind Max @ Speed
+    // (ideal window at this strike's ball speed); model(v+5) is the same window with ball speed scaled by (v+5)/v,
+    // i.e. the same smash. With no club read, v is estimated as ball speed / ideal smash and flagged.
+    // clubRead === true with no usable club speed is a real slow chip (< 20 mph): no ceiling, nothing to estimate.
+    const clubSpeedEstimated = !(clubSpeed > 0) && shotMetrics.clubRead !== true && ballSpeed > 0 && clubSpec.code !== 'PT';
+    const ceilingClubSpeed = maxAtSpeedFlight ? clubSpeed : (clubSpeedEstimated ? ballSpeed / idealSmash : null);
+    let speedUpsideCarryYds = null;
+    if (ceilingClubSpeed) {
+      const baseFlight = maxAtSpeedFlight || optWindowFlight;
+      const baseBallSpeed = maxAtSpeedFlight ? centerBallSpeed : ballSpeed;
+      const plusFlight = simulateBallFlight({
+        ballSpeedMph: baseBallSpeed * ((ceilingClubSpeed + 5) / ceilingClubSpeed),
+        vlaDeg: clubSpec.vla.ideal,
+        hlaDeg: 0,
+        totalSpinRpm: clubSpec.spin.ideal,
+        spinAxisDeg: 0,
+        altitudeFt,
+        includePoints: false,
+      });
+      const ratio = baseFlight.carryYds > 0 ? plusFlight.carryYds / baseFlight.carryYds : 1;
+      speedUpsideCarryYds = Math.round(Math.max(maxCarryAtSpeed * ratio, maxCarryAtSpeed) * 10) / 10;
+    }
 
     // Build plain-English rationale
     const reasons = [];
@@ -756,12 +778,14 @@
 
     return {
       actualCarryYds: displayCarry,
-      centerStrikeCarryYds: centerStrikeFlight ? Math.round((centerStrikeFlight.carryYds + carryShift) * 10) / 10 : null,
+      // actual carry + the strike-loss difference (floored at 0), so Center Strike never reads below actual
+      centerStrikeCarryYds: centerStrikeFlight ? Math.round((displayCarry + strikeLossYds) * 10) / 10 : null,
       optimalWindowCarryYds: Math.round((optWindowFlight.carryYds + carryShift) * 10) / 10,
       maxCarryAtSpeedYds: maxCarryAtSpeed,
       maxTotalAtSpeedYds: maxTotalAtSpeed,
-      speedUpsideCarryYds: speedUpsideFlight ? Math.round((speedUpsideFlight.carryYds + carryShift) * 10) / 10 : null,
-      speedUpsideMph: clubSpeed ? Math.round((clubSpeed + 5) * 10) / 10 : null,
+      speedUpsideCarryYds,
+      speedUpsideMph: ceilingClubSpeed ? Math.round((ceilingClubSpeed + 5) * 10) / 10 : null,
+      clubSpeedEstimated: Boolean(ceilingClubSpeed) && clubSpeedEstimated,
       strikeLossYds,
       launchSpinLossYds,
       curveLossYds,
@@ -772,9 +796,22 @@
     };
   }
 
+  const SPEED_CEILING_TOOLTIP = '+5 mph Ceiling = estimated carry of this same strike with 5 mph more club speed. '
+    + 'It scales your Max @ Speed carry (this shot with the strike and launch losses above removed) by the extra speed, '
+    + 'so it is never below Max @ Speed. "est." means the club sticker was not read and club speed was estimated '
+    + 'from ball speed.';
+
+  /** "+5 mph Ceiling" tile text, e.g. "170 yds (@86.9)" or "170 yds (@91.6 est.)" when club speed is estimated. */
+  function formatSpeedCeiling(pot) {
+    if (!pot || !pot.speedUpsideCarryYds) return '—';
+    return `${Math.round(pot.speedUpsideCarryYds)} yds (@${pot.speedUpsideMph}${pot.clubSpeedEstimated ? ' est.' : ''})`;
+  }
+
   const api = {
     simulateBallFlight,
     computeDistancePotential,
+    formatSpeedCeiling,
+    SPEED_CEILING_TOOLTIP,
     aeroCoeffs,
     DEFAULT_AERO,
     AERO_CALIBRATION,

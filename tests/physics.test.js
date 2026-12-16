@@ -53,6 +53,10 @@ test('Distance potential quantifies off-center strike loss and +5 mph speed ceil
   assert.ok(pot.centerStrikeCarryYds > actual.carryYds + 12, `center strike (${pot.centerStrikeCarryYds}) should exceed actual (${actual.carryYds}) by >12 yds`);
   assert.ok(pot.maxCarryAtSpeedYds >= pot.centerStrikeCarryYds, 'max carry >= center strike carry');
   assert.ok(pot.speedUpsideCarryYds > pot.maxCarryAtSpeedYds + 8, '+5 mph upside should add meaningful carry');
+  // Anchored to the actual shot (see tests/speed_ceiling.test.js): measured speed, never below actual carry
+  assert.equal(pot.speedUpsideMph, 104);
+  assert.equal(pot.clubSpeedEstimated, false);
+  assert.ok(pot.centerStrikeCarryYds >= pot.actualCarryYds);
   assert.ok(pot.totalLeftOnTableYds >= 15, `expected >=15 yds left on table, got ${pot.totalLeftOnTableYds}`);
   assert.ok(pot.reasons.length >= 1);
 });

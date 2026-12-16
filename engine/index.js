@@ -454,6 +454,7 @@ function analyzeShot(rawShot, options = {}) {
       totalSpin: norm.metrics.totalSpin ?? clubSpec.spin.ideal,
       spinAxis: norm.metrics.spinAxis ?? 0,
       smash: norm.metrics.smash,
+      clubRead: norm.metrics.clubRead,
       altitudeFt,
     },
     clubSpec,
