@@ -1398,6 +1398,115 @@ function reanalyzeDbRowWithClub(row, clubOverride) {
   return analyzed;
 }
 
+// --------------------------------------------------------------------------- Session club inference
+// engine/clubSequence.js smooths each session's club labels (hidden-Markov, forward-backward). Unconfirmed
+// shots near a confirmed club get relabelled "inferred <club>" (re-analyzed with that club, never recorded as
+// confirmed, never fed to recordConfirmation). Labels are recomputed from the confirmations on every call, so
+// unconfirming or deleting a confirmed shot reverts what was inferred from it.
+function persistShotToDb(shot) {
+  if (!swingDb || !shot || shot.isDemo || shot.isPreviewSeed) return;
+  try {
+    swingDb.upsertShot(shot, {
+      clip: shot.clipDtl,
+      clipDtl: shot.clipDtl,
+      clipFo: shot.clipFo,
+      isGoTo: Boolean(shot.isGoTo),
+      tags: shot.tags || undefined,
+      feelId: shot.feelId,
+      drillId: shot.drillId,
+      sessionId: shot.sessionId || null,
+    });
+  } catch (err) {
+    console.warn('[ShotLab] Failed to persist shot club label:', err.message);
+  }
+}
+
+function recentClubsBefore(idx) {
+  const shot = runtime.shots[idx];
+  if (!shot || shot.isDemo || shot.isPreviewSeed) return [];
+  return runtime.shots
+    .slice(idx + 1)
+    .filter((s) => !s.isDemo && !s.isPreviewSeed && s.activeClub && s.activeClub !== 'PT')
+    .slice(0, 6)
+    .map((s) => s.activeClub);
+}
+
+/** Re-analyze runtime.shots[idx] in place with the given confirmed/inferred club (or neither). */
+function reanalyzeRuntimeShot(idx, { confirmedClub = null, inferredClub = null } = {}) {
+  const shot = runtime.shots[idx];
+  if (!shot) return null;
+  const { confirmed_club: _dropConfirmed, ...rawBase } = shot.raw || {};
+  const nextRaw = confirmedClub ? { ...rawBase, confirmed_club: confirmedClub } : rawBase;
+  const next = engine.analyzeShot(nextRaw, {
+    calibration: runtime.calibration,
+    tierId: runtime.settings.tierId,
+    handedness: runtime.settings.handedness,
+    altitudeFt: flightAltitudeFt(),
+    clubOverride: confirmedClub,
+    inferredClub: confirmedClub ? null : inferredClub,
+    recentClubs: recentClubsBefore(idx),
+    practiceMode: shot.practiceMode || 'real',
+    feelId: shot.feelId,
+    drillId: shot.drillId,
+    drills: runtime.drillsHub?.drills || [],
+    matType: runtime.settings.studio?.matType || 'fiberbuilt',
+  });
+  if (!next) return null;
+  next.isDemo = Boolean(shot.isDemo);
+  next.isPreviewSeed = Boolean(shot.isPreviewSeed);
+  next.calibrationRecorded = Boolean(shot.calibrationRecorded);
+  next.clipDtl = shot.clipDtl || next.clipDtl || null;
+  next.clipFo = shot.clipFo || next.clipFo || null;
+  next.sessionId = shot.sessionId || null;
+  if (shot.isGoTo) next.isGoTo = true;
+  if (shot.tags) next.tags = sanitizeShotTags(shot.tags);
+  shotVideo.decorateShot(next, shot);
+  runtime.shots[idx] = next;
+  return next;
+}
+
+/**
+ * Re-run the session sequence model over runtime.shots and apply it: relabel shots whose inferred club changed,
+ * and attach `clubInference` ({ source, club, confidence, smoothedClub, inferredFrom }) to every eligible shot.
+ * @returns {number} how many shots were relabelled
+ */
+function applyClubSequence() {
+  let results;
+  try {
+    results = engine.inferSessionClubs(runtime.shots, { bag: runtime.calibration?.bagClubs });
+  } catch (err) {
+    console.warn('[ShotLab] Club sequence inference failed:', err.message);
+    return 0;
+  }
+  let relabelled = 0;
+  for (let i = 0; i < runtime.shots.length; i += 1) {
+    let shot = runtime.shots[i];
+    const r = results.get(shot.id);
+    if (!r) continue;
+    const nextInferred = !shot.confirmedClub && r.source === 'inferred' ? r.club : null;
+    if (!shot.confirmedClub && (shot.inferredClub || null) !== nextInferred) {
+      const next = reanalyzeRuntimeShot(i, { inferredClub: nextInferred });
+      if (next) {
+        shot = next;
+        relabelled += 1;
+        persistShotToDb(next);
+      }
+    }
+    shot.clubInference = {
+      source: r.source,
+      club: r.club,
+      confidence: Math.round(r.confidence * 1000) / 1000,
+      smoothedClub: r.smoothedClub,
+      inferredFrom: r.inferredFrom,
+    };
+  }
+  return relabelled;
+}
+
+function countInferredFrom(shotId) {
+  return runtime.shots.filter((s) => s.clubInference && s.clubInference.source === 'inferred' && s.clubInference.inferredFrom === shotId).length;
+}
+
 function getSnapshot() {
   const current = runtime.shots.find((s) => s.id === runtime.selectedShotId) || runtime.shots[0] || null;
   const rawDrills = runtime.drillsHub?.drills || [];
@@ -1883,6 +1992,8 @@ function ingestRawShot(
   }
   runtime.shots.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
   if (runtime.shots.length > 200) runtime.shots = runtime.shots.slice(0, 200);
+  applyClubSequence();
+  analyzed = runtime.shots.find((s) => s.id === analyzed.id) || analyzed;
   if (select) {
     runtime.selectedShotId = analyzed.id;
   }
@@ -1893,7 +2004,11 @@ function ingestRawShot(
 
   // `prev` = this shot was already ingested (a source may re-send a shot when its club data lands after the
   // ball data): GSPro's club was already switched for it, never switch twice.
-  if (allowAutoSwitch && !prev && !analyzed.isDemo && analyzed.shouldAutoSwitch) {
+  // The session sequence outranks a single-shot guess: don't switch GSPro away from a club inferred from a
+  // nearby confirmation.
+  const inferredHolds = analyzed.clubSource === 'inferred'
+    && analyzed.inferredClub !== analyzed.clubDetection?.predictedClub;
+  if (allowAutoSwitch && !prev && !analyzed.isDemo && analyzed.shouldAutoSwitch && !inferredHolds) {
     triggerGsproClubSwitch(analyzed.clubDetection.predictedClub).then((res) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('shotlab:autoswitch', {
@@ -1993,6 +2108,7 @@ function reanalyzeAllShots() {
       handedness: runtime.settings.handedness,
       altitudeFt: flightAltitudeFt(),
       clubOverride: s.confirmedClub,
+      inferredClub: s.confirmedClub ? null : (s.inferredClub || null),
       recentClubs,
       practiceMode: s.practiceMode || 'real',
       feelId: s.feelId,
@@ -2018,6 +2134,7 @@ function reanalyzeAllShots() {
   }
 
   runtime.shots = nextChronological.reverse();
+  applyClubSequence();
   if (prevSelectedId && runtime.shots.some((s) => s.id === prevSelectedId)) {
     runtime.selectedShotId = prevSelectedId;
   } else {
@@ -3213,6 +3330,7 @@ function setupIpc() {
       shotVideo.decorateShot(reanalyzed, shot);
       runtime.shots[idx] = reanalyzed;
       runtime.selectedShotId = reanalyzed.id;
+      applyClubSequence();
 
       if (!isDemoShot && swingDb) {
         try {
@@ -3238,6 +3356,58 @@ function setupIpc() {
       shotId,
       isDemoPreview: isDemoShot,
       updatedOnly: !isDemoShot && Boolean(shot.calibrationRecorded),
+      inferredCount: countInferredFrom(shotId),
+      calibrationStats: engine.getCalibrationStats(runtime.calibration),
+    };
+  });
+
+  // Undo a club confirmation: the shot goes back to a guess, its calibration sample is removed, and every
+  // label inferred from it reverts (the session sequence is recomputed).
+  ipcMain.handle('shotlab:unconfirm-club', (_e, payload = {}) => {
+    const { shotId } = payload || {};
+    const idx = runtime.shots.findIndex((s) => s.id === shotId);
+    if (idx < 0) {
+      const dbRow = (swingDb && typeof swingDb.getShotById === 'function' && typeof shotId === 'string')
+        ? swingDb.getShotById(shotId, { includeDeleted: false })
+        : null;
+      if (!dbRow) return { ok: false, reason: 'shot_not_found' };
+      if (!dbRow.confirmed_club) return { ok: true, alreadyUnconfirmed: true, fromDb: true, shotId };
+      const raw = rawFromDbRow(dbRow);
+      if (raw) {
+        runtime.calibration = engine.removeConfirmation(runtime.calibration, raw, dbRow.confirmed_club);
+        savePersistedState();
+      }
+      const { confirmed_club: _dropConfirmed, ...rawBase } = raw || {};
+      try { swingDb.clearConfirmedClub(shotId); } catch (err) { console.warn('[ShotLab] unconfirm DB clear failed:', err.message); }
+      const reanalyzed = reanalyzeDbRowWithClub({ ...dbRow, confirmed_club: null, raw_json: raw ? JSON.stringify(rawBase) : dbRow.raw_json }, null);
+      if (reanalyzed) persistShotToDb(reanalyzed);
+      notifyAll('state');
+      return { ok: true, fromDb: true, shotId, club: dbRow.confirmed_club, calibrationStats: engine.getCalibrationStats(runtime.calibration) };
+    }
+    const shot = runtime.shots[idx];
+    const prevClub = shot.confirmedClub;
+    if (!prevClub) return { ok: true, alreadyUnconfirmed: true, shotId };
+    const isDemoShot = Boolean(shot.isDemo || shot.isPreviewSeed);
+    const revertedCount = countInferredFrom(shotId);
+    if (!isDemoShot && shot.calibrationRecorded) {
+      runtime.calibration = engine.removeConfirmation(runtime.calibration, shot.raw, prevClub);
+      savePersistedState();
+    }
+    const reanalyzed = reanalyzeRuntimeShot(idx, {});
+    if (reanalyzed) {
+      reanalyzed.calibrationRecorded = false;
+      if (!isDemoShot && swingDb) {
+        try { swingDb.clearConfirmedClub(shotId); } catch (err) { console.warn('[ShotLab] unconfirm DB clear failed:', err.message); }
+        persistShotToDb(reanalyzed);
+      }
+    }
+    applyClubSequence();
+    notifyAll('state');
+    return {
+      ok: true,
+      shotId,
+      club: prevClub,
+      revertedCount,
       calibrationStats: engine.getCalibrationStats(runtime.calibration),
     };
   });
@@ -3489,6 +3659,7 @@ function setupIpc() {
     if (runtime.selectedShotId === cleanId) {
       runtime.selectedShotId = runtime.shots[0] ? runtime.shots[0].id : null;
     }
+    if (memRemoved) applyClubSequence();
     if (removedMem) {
       pushUndoEntry({ shot: removedMem, wasInTape: true, isReal: !removedMem.isDemo });
     } else if (dbRow && dbDeleted) {
@@ -3539,6 +3710,7 @@ function setupIpc() {
       if (runtime.selectedShotId === target.id) {
         runtime.selectedShotId = runtime.shots[0] ? runtime.shots[0].id : null;
       }
+      applyClubSequence();
     }
     if (wasInTape || dbDeleted) {
       pushUndoEntry({ shot: target, wasInTape, isReal });
@@ -3590,6 +3762,7 @@ function setupIpc() {
       runtime.shots.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
       if (runtime.shots.length > 200) runtime.shots = runtime.shots.slice(0, 200);
       runtime.selectedShotId = restoredShot.id;
+      applyClubSequence();
     }
 
     const deletedCount = swingDb ? swingDb.getDeletedCount() : 0;

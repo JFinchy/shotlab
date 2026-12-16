@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('shotlabAPI', {
   clearSession: () => ipcRenderer.invoke('shotlab:clear-session'),
   fireDemo: (archetypeId) => ipcRenderer.invoke('shotlab:fire-demo', archetypeId),
   confirmClub: (shotId, actualClub) => ipcRenderer.invoke('shotlab:confirm-club', { shotId, actualClub }),
+  unconfirmClub: (shotId) => ipcRenderer.invoke('shotlab:unconfirm-club', { shotId }),
   updateSettings: (patch) => ipcRenderer.invoke('shotlab:update-settings', patch),
   resetCalibration: () => ipcRenderer.invoke('shotlab:reset-calibration'),
   switchGsproClub: (targetClub) => ipcRenderer.invoke('shotlab:switch-gspro-club', targetClub),

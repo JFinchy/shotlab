@@ -214,6 +214,7 @@ function classifyClub(shot, calibration = null, options = {}) {
       markovBoostClub: null,
       shotCategory: 'putt',
       top3: [],
+      clubProbabilities: null,
       featuresUsed: [],
       factorBreakdown: [],
       summary: 'Putt / ground roll detected — full-swing club detection skipped.',
@@ -238,6 +239,7 @@ function classifyClub(shot, calibration = null, options = {}) {
       markovBoostClub: null,
       shotCategory: 'unknown',
       top3: [],
+      clubProbabilities: null,
       featuresUsed: [],
       factorBreakdown: [],
       summary: 'Insufficient launch data to classify club.',
@@ -318,6 +320,14 @@ function classifyClub(shot, calibration = null, options = {}) {
       factors,
     });
   }
+
+  // Evidence-only per-club probabilities (no session stickiness bonus): the emission for the session
+  // sequence model in clubSequence.js, which applies its own transition prior.
+  const evidenceMax = Math.max(...scored.map((s) => s.score - s.appliedMarkov));
+  const evidenceExp = scored.map((s) => Math.exp(Math.max(-40, s.score - s.appliedMarkov - evidenceMax)));
+  const evidenceSum = evidenceExp.reduce((a, b) => a + b, 0) || 1;
+  const clubProbabilities = {};
+  scored.forEach((s, i) => { clubProbabilities[s.club] = evidenceExp[i] / evidenceSum; });
 
   // Softmax to probabilities
   const maxScore = Math.max(...scored.map((s) => s.score));
@@ -407,6 +417,7 @@ function classifyClub(shot, calibration = null, options = {}) {
     calibrated: top.calibrated,
     clubSamples: top.samples,
     top3,
+    clubProbabilities,
     featuresUsed: activeFeatures.map((f) => f.key),
     factorBreakdown: top.factors,
     summary,
@@ -416,8 +427,12 @@ function classifyClub(shot, calibration = null, options = {}) {
 /**
  * Record user ground-truth confirmation ("Confirm" or "Actually hit X") and update
  * the player's Empirical Bayes personal club model using Welford's online algorithm.
+ * Only a user confirmation is training data: pass options.source 'inferred' or 'guess' and nothing changes.
  */
-function recordConfirmation(calibration, shot, actualClubRaw, prediction = null) {
+function recordConfirmation(calibration, shot, actualClubRaw, prediction = null, options = {}) {
+  if (options && options.source && options.source !== 'confirmed') {
+    return calibration || createEmptyCalibration();
+  }
   const cal = calibration ? JSON.parse(JSON.stringify(calibration)) : createEmptyCalibration();
   const actualClub = normalizeClubCode(actualClubRaw);
   if (!actualClub || !CLUB_SPECS[actualClub]) return cal;
@@ -487,6 +502,52 @@ function recordConfirmation(calibration, shot, actualClubRaw, prediction = null)
 }
 
 /**
+ * Undo recordConfirmation for one shot (the user unconfirmed it): drop its history entry and, if it was
+ * added to the club model, reverse the Welford update. The driver-speed baseline nudge is not reversed
+ * (it is a slow moving average, and one sample moves it by at most a few tenths of a mph).
+ */
+function removeConfirmation(calibration, shot, actualClubRaw) {
+  const cal = calibration ? JSON.parse(JSON.stringify(calibration)) : createEmptyCalibration();
+  const actualClub = normalizeClubCode(actualClubRaw);
+  if (!actualClub || !Array.isArray(cal.history)) return cal;
+  // Match this shot's entry by timestamp, preferring the given club. A shot re-confirmed as another club keeps
+  // its first recorded sample (main.js records once per shot), so reverse whatever club that entry recorded.
+  const ts = shot && shot.ts;
+  let idx = -1;
+  for (let i = cal.history.length - 1; i >= 0; i -= 1) {
+    if (cal.history[i].ts !== ts) continue;
+    if (cal.history[i].actual === actualClub) { idx = i; break; }
+    if (idx < 0) idx = i;
+  }
+  if (idx < 0) return cal;
+  const [entry] = cal.history.splice(idx, 1);
+  const recordedClub = entry.actual;
+  const c = cal.clubs && cal.clubs[recordedClub];
+  if (entry.partial || !c || !c.n) return cal;
+
+  const feats = extractFeatures(shot);
+  c.n -= 1;
+  if (c.n <= 0) {
+    delete cal.clubs[recordedClub];
+    return cal;
+  }
+  for (const f of FEATURES) {
+    const val = feats[f.key];
+    const st = c.features[f.key];
+    if (val === null || !Number.isFinite(val) || !st || !st.n) continue;
+    if (st.n <= 1) {
+      delete c.features[f.key];
+      continue;
+    }
+    const meanPrev = (st.n * st.mean - val) / (st.n - 1);
+    st.m2 = Math.max(0, st.m2 - (val - meanPrev) * (val - st.mean));
+    st.mean = meanPrev;
+    st.n -= 1;
+  }
+  return cal;
+}
+
+/**
  * Compute live accuracy statistics & 90% auto-switch readiness.
  */
 function getCalibrationStats(calibration) {
@@ -534,5 +595,6 @@ module.exports = {
   posteriorForClub,
   classifyClub,
   recordConfirmation,
+  removeConfirmation,
   getCalibrationStats,
 };

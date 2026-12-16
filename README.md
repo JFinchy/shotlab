@@ -159,6 +159,7 @@ Click a heading to expand it.
 <summary><b>How club detection works</b></summary>
 
 - Combines your personal **Empirical Bayes Gaussian bag profile** (`data/state.json`) with **Markov session stickiness** (recognizing block practice on one club) and a **Partial-Swing / Knockdown Guard** so intentional 75% wedge shots or punch outs don't falsely misclassify as a different club or trigger erroneous GSPro club switches.
+- **Confirm once, label the run:** confirming a club relabels nearby unconfirmed shots in the same session as *inferred* (earlier shots and the ones that follow). A hidden-Markov sequence model (`engine/clubSequence.js`) treats the same club as likely next and a one-club change as rare, since most golfers jump 2+ clubs. Inferred labels get a small *inferred* badge, **↶ Undo** on a confirmation reverts them, and they never train your profile: only clubs you confirm do.
 
 </details>
 

@@ -23,9 +23,11 @@ const {
   createEmptyCalibration,
   classifyClub,
   recordConfirmation,
+  removeConfirmation,
   getCalibrationStats,
   posteriorForClub,
 } = require('./classifier');
+const { CLUB_SEQUENCE_CONFIG, smoothClubSequence, inferSessionClubs } = require('./clubSequence');
 const {
   analyzeDPlane,
   classifyShotShape,
@@ -358,6 +360,8 @@ function applyDataQuality({ metrics, clubSpec, delivery, strike, scorecard, prac
  * @param {string} [options.tierId='low_hcp']  'tour_pro' | 'scratch' | 'low_hcp' | 'mid_hcp' | 'personal'
  * @param {string} [options.handedness='RH']   'RH' | 'LH'
  * @param {string} [options.clubOverride]      Explicit club code (e.g. after user confirms club)
+ * @param {string} [options.inferredClub]      Club inferred from the session sequence (clubSequence.js): drives
+ *                                            the analysis like an override but is NOT a confirmation
  * @param {number} [options.altitudeFt=0]
  */
 function analyzeShot(rawShot, options = {}) {
@@ -395,6 +399,7 @@ function analyzeShot(rawShot, options = {}) {
   // topped full-swing iron/driver shots with clubOverride or full-swing spin/speed keep their club.
   // Full-swing clubs follow: explicit override > confirmed club > detected club (when confident) > GSPro reported > 7I
   const overrideClub = normalizeClubCode(options.clubOverride) || norm.confirmedClub;
+  const inferredClub = overrideClub ? null : (normalizeClubCode(options.inferredClub) || null);
   const reportedFullClub = normalizeClubCode(norm.reportedClub);
   const rawClubTag = String(norm.reportedClub || norm.raw?.club || '').trim().toUpperCase();
   const reportedIsPutter = rawClubTag === 'PT' || rawClubTag === 'PUTTER';
@@ -414,6 +419,7 @@ function analyzeShot(rawShot, options = {}) {
   // a floaty 7-iron simply "looks like" a normal PW. Trust the club selected in GSPro in that case.
   const trustReportedClub = practiceMode === 'almost' || !norm.metrics.clubRead;
   const specClub = overrideClub
+    || inferredClub
     || (trustReportedClub && reportedFullClub ? reportedFullClub : null)
     || (clubDetection.predictedClub && clubDetection.confidence >= 0.45 ? clubDetection.predictedClub : null)
     || reportedFullClub
@@ -425,7 +431,12 @@ function analyzeShot(rawShot, options = {}) {
     ? (norm.reportedClub === 'PT' ? 'gspro' : 'detected')
     : (overrideClub
         ? 'confirmed'
-        : (activeClub === clubDetection.predictedClub ? 'detected' : 'gspro'));
+        : inferredClub
+          ? 'inferred'
+          : (activeClub === clubDetection.predictedClub ? 'detected' : 'gspro'));
+  // Where the club label came from: the user ('confirmed'), the session sequence ('inferred'), or the
+  // per-shot classifier / GSPro ('guess'). Only 'confirmed' ever trains the classifier.
+  const clubSource = isPutt ? 'guess' : (overrideClub ? 'confirmed' : (inferredClub ? 'inferred' : 'guess'));
 
   const clubSpec = getClubSpec(specClub, cal.customLofts);
 
@@ -560,6 +571,8 @@ function analyzeShot(rawShot, options = {}) {
     activeClub,
     activeClubLabel: isPutt ? 'Putter' : clubSpec.label,
     activeClubSource,
+    clubSource,
+    inferredClub: isPutt ? null : inferredClub,
     reportedClub: norm.reportedClub,
     confirmedClub: overrideClub || null,
     demoLabel: norm.demoLabel,
@@ -777,8 +790,12 @@ module.exports = {
   createEmptyCalibration,
   classifyClub,
   recordConfirmation,
+  removeConfirmation,
   getCalibrationStats,
   posteriorForClub,
+  CLUB_SEQUENCE_CONFIG,
+  smoothClubSequence,
+  inferSessionClubs,
   analyzeShot,
   diagnoseCoupledSignals,
   buildFaultCoach,
