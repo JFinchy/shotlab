@@ -28,4 +28,9 @@ function insideSimWatchCheckout() {
   return fs.existsSync(path.join(SHOTLAB_DIR, '..', 'simwatch.py'));
 }
 
-module.exports = { resolveCompanionRoot, insideSimWatchCheckout };
+/** True when the resolved companion folder is a SimWatch checkout (contains simwatch.py). */
+function companionIsSimWatch(env = process.env) {
+  try { return fs.existsSync(path.join(resolveCompanionRoot(env), 'simwatch.py')); } catch { return false; }
+}
+
+module.exports = { resolveCompanionRoot, insideSimWatchCheckout, companionIsSimWatch };

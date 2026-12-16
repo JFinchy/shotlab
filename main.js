@@ -9,6 +9,7 @@ const http = require('node:http');
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, screen } = require('electron');
 
 const engine = require('./engine');
+const rigActionsLib = require('./engine/rigActions');
 const { densityAltitudeFt, AERO_CALIBRATION } = require('./engine/physics');
 
 // Altitude may be negative: it is a pressure altitude, and on a high-pressure day the Launch Pro's barometer
@@ -41,6 +42,16 @@ const { checkIngestHeaders, parseIngestBody, ingestBallSpeed, MAX_INGEST_BYTES }
 const { createRigUpdater } = require('./engine/rigUpdater');
 
 const SIMWATCH_HOST = '127.0.0.1';
+// Optional host action token for the generic "Rig controls" panel (docs/RIG_ACTIONS.md). The host publishes it in a
+// file whose path arrives in SIMWATCH_ACTION_TOKEN_FILE and rewrites it whenever it restarts; we cache it and
+// re-read once on a 401. Read here only: never placed in a snapshot, sent to the renderer or logged.
+// When the env var is absent (ShotLab opened from a desktop shortcut, not launched by SimWatch) and a SimWatch
+// companion is detected, fall back to the default file SimWatch writes, if it exists.
+const rigTokenSource = rigActionsLib.createTokenSource(rigActionsLib.resolveTokenFile({
+  env: process.env,
+  companionDetected: require('./companionRoot').companionIsSimWatch(process.env),
+}));
+const RIG_ACTIONS_MIN_INTERVAL_MS = 2000;
 const ENV_SIMWATCH_PORT = process.env.SIMWATCH_PORT ? Number(process.env.SIMWATCH_PORT) : null;
 const ENV_OBS_PORT = process.env.SHOTLAB_OBS_PORT ? Number(process.env.SHOTLAB_OBS_PORT) : null;
 const SIMWATCH_PORT = Number.isFinite(ENV_SIMWATCH_PORT) && ENV_SIMWATCH_PORT > 0 ? ENV_SIMWATCH_PORT : 8765;
@@ -126,6 +137,7 @@ function broadcastUpdateStatus(status) {
 
 function cleanupResourcesOnExit() {
   shuttingDown = true;
+  clearRigActionsTimer();
   if (updateCheckTimer) {
     clearTimeout(updateCheckTimer);
     updateCheckTimer = null;
@@ -565,6 +577,7 @@ const runtime = {
   bridgeSource: null, // companion bridge's shot-source status (see sanitizeBridgeSource)
   bridgePipeline: null,
   rigHealth: null, // SimWatch watchdog verdict: { state, all_ok, failing[], ts }
+  rigActions: null, // host-advertised rig actions (sanitized); null = none/hidden
   hotkeys: [], // SimWatch global hotkeys: [{ action, keys, label, state }] (from /api/status)
   replayStatus: null, // SimWatch post-shot replay: { mode: 'auto'|'off', enabled } (from /api/status + `replay` events)
   gsproClub: null,
@@ -1555,6 +1568,7 @@ function getSnapshot() {
     bridgeSourceOk: Boolean(runtime.bridgeSource && runtime.bridgeSource.ok),
     bridgeSource: runtime.bridgeSource,
     rigHealth: runtime.bridgeConnected ? runtime.rigHealth : null,
+    rigActions: runtime.bridgeConnected && runtime.rigActions && runtime.rigActions.length ? runtime.rigActions : null,
     hotkeys: runtime.bridgeConnected ? runtime.hotkeys : [],
     replayStatus: runtime.bridgeConnected ? runtime.replayStatus : null,
     gsproClub: runtime.gsproClub,
@@ -2268,12 +2282,89 @@ function refreshHotkeysFromBridge() {
   });
 }
 
+let rigActionsFetchedAt = 0;
+let rigActionsFetchTimer = null;
+let rigActionsAuthRetries = 0; // consecutive 401s that were re-tried on a timer (host may still be writing its token)
+let rigActionsUnsupported = false; // host answered 404 to GET /api/actions (older host): stop asking until reconnect
+
+function clearRigActionsTimer() {
+  if (rigActionsFetchTimer) { clearTimeout(rigActionsFetchTimer); rigActionsFetchTimer = null; }
+}
+
+function broadcastRigActionProgress(evt) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.webContents.send('shotlab:rig-action-progress', evt); } catch { /* window closing */ }
+  }
+}
+
+/** Small JSON request helper for the action endpoints. Resolves { status, doc } or { status: 0 } on network error. */
+function rigActionRequest({ options, payload }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = (v) => { if (!settled) { settled = true; resolve(v); } };
+    const req = http.request(options, (res) => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { if (raw.length < 1_000_000) raw += c; });
+      res.on('error', () => settle({ status: 0, doc: null }));
+      res.on('end', () => {
+        let doc = null;
+        try { doc = raw ? JSON.parse(raw) : null; } catch { doc = null; }
+        settle({ status: res.statusCode || 0, doc });
+      });
+    });
+    req.on('error', () => settle({ status: 0, doc: null }));
+    req.on('timeout', () => { settle({ status: 0, doc: null }); req.destroy(); });
+    if (payload !== null && payload !== undefined) req.write(payload);
+    req.end();
+  });
+}
+
+/** Send an action request with the current token (re-reading the token file once on a 401). */
+function rigActionCall(make) {
+  return rigActionsLib.callWithTokenRetry(rigTokenSource, rigActionRequest, make);
+}
+
+/** Fetch the host's action list. Throttled; no-op without a token file or bridge. */
+function refreshRigActions({ force = false } = {}) {
+  if (!rigTokenSource.enabled || shuttingDown || !runtime.bridgeConnected) return;
+  if (rigActionsUnsupported && !force) return;
+  const wait = RIG_ACTIONS_MIN_INTERVAL_MS - (Date.now() - rigActionsFetchedAt);
+  if (!force && wait > 0) {
+    if (!rigActionsFetchTimer) {
+      rigActionsFetchTimer = setTimeout(() => { rigActionsFetchTimer = null; refreshRigActions({ force: true }); }, wait);
+    }
+    return;
+  }
+  rigActionsFetchedAt = Date.now();
+  rigActionCall((token) => rigActionsLib.buildActionRequest({ host: SIMWATCH_HOST, port: runtime.settings.simwatchPort, token })).then(({ status, doc }) => {
+    if (!runtime.bridgeConnected) return;
+    rigActionsUnsupported = status === 404;
+    if (status === 401 && rigActionsAuthRetries < 5 && !rigActionsFetchTimer) {
+      // The host may not have published its new token yet (it starts serving a moment before it writes it).
+      rigActionsAuthRetries += 1;
+      rigActionsFetchTimer = setTimeout(() => { rigActionsFetchTimer = null; refreshRigActions({ force: true }); }, 3000);
+    } else if (status !== 401) {
+      rigActionsAuthRetries = 0;
+    }
+    const next = status === 200 ? rigActionsLib.sanitizeActionList(doc) : [];
+    const prev = JSON.stringify(runtime.rigActions);
+    runtime.rigActions = next;
+    if (JSON.stringify(next) !== prev) notifyAll('state');
+  });
+}
+
 function handleBridgeDisconnect() {
   releaseGsproSwitchLock();
   runtime.bridgeConnected = false;
   runtime.bridgeSource = null;
   runtime.bridgePipeline = null;
   runtime.rigHealth = null;
+  runtime.rigActions = null;
+  rigActionsFetchedAt = 0;
+  rigActionsUnsupported = false;
+  rigActionsAuthRetries = 0;
+  clearRigActionsTimer();
   runtime.gsproClub = null;
   runtime.replayStatus = null;
   hasSyncedBridgeContext = false;
@@ -2364,6 +2455,7 @@ function connectToSimWatchBridge() {
       notifyAll('state');
       fetchTodaysShotsFromBridge();
       refreshHotkeysFromBridge().then(() => notifyAll('state'));
+      refreshRigActions({ force: true });
 
       let buffer = '';
       let currentEvent = 'message';
@@ -2430,6 +2522,15 @@ function connectToSimWatchBridge() {
               applyAdultBridgeContext(doc.context, hasSyncedBridgeContext);
             }
             notifyAll('state');
+            refreshRigActions();
+          } else if (evt === 'action') {
+            const aevt = rigActionsLib.sanitizeActionEvent(doc);
+            if (aevt) {
+              runtime.rigActions = rigActionsLib.applyActionEvent(runtime.rigActions, aevt);
+              broadcastRigActionProgress(aevt);
+              notifyAll('state');
+              if (aevt.state === 'done' || aevt.state === 'error') refreshRigActions();
+            }
           } else if (evt === 'context') {
             if (!runtime.kidsMode && runtime.shotRoutingMode !== 'gamelab_arcade') {
               const ctx = (doc && doc.context && typeof doc.context === 'object') ? doc.context : doc;
@@ -4238,6 +4339,28 @@ function setupIpc() {
     });
     req.end();
   }));
+
+  ipcMain.handle('shotlab:run-rig-action', async (_e, payload = {}) => {
+    const p = isPlainObj(payload) ? payload : {};
+    if (!rigTokenSource.enabled || !runtime.bridgeConnected) {
+      return { ok: false, status: 0, message: 'Rig is not connected.' };
+    }
+    if (typeof p.id !== 'string' || !rigActionsLib.ID_RE.test(p.id)) {
+      return { ok: false, status: 0, message: 'Invalid action id.' };
+    }
+    const { status, doc } = await rigActionCall((token) => rigActionsLib.buildActionRequest({
+      host: SIMWATCH_HOST,
+      port: runtime.settings.simwatchPort,
+      token,
+      id: p.id,
+      confirmed: p.confirmed === true,
+      opts: p.opts,
+    }));
+    const result = rigActionsLib.normalizeActionResponse(status, doc);
+    if (status === 0) result.message = 'Rig did not respond.';
+    refreshRigActions({ force: true });
+    return result;
+  });
 
   ipcMain.handle('shotlab:send-bridge-test-shot', (_e, payload = {}) => new Promise((resolve) => {
     const p = isPlainObj(payload) ? payload : {};

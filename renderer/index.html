@@ -1376,6 +1376,13 @@
         </div>
         <button type="button" class="btn btn-sm btn-cyan" id="btn-settings-open-updates">↻ Open Rig Updater</button>
       </div>
+      <div class="sub-well flex-row mt-12 hidden" id="settings-rig-actions-row" style="justify-content:space-between;">
+        <div>
+          <span class="kicker">Rig controls</span>
+          <div class="muted" style="font-size:11px;">Maintenance actions offered by your connected rig host.</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-cyan" id="btn-settings-open-rig-actions">Open Rig controls</button>
+      </div>
       <div class="mt-12">
         <span class="kicker">Custom Static Lofts (°)</span>
         <div id="custom-lofts-grid" class="grid-4" style="gap:6px;"></div>
@@ -1538,6 +1545,22 @@
         <span class="muted" style="font-size:11px;" id="ses-history-count">0 logged</span>
       </div>
       <div id="ses-history-list" class="ses-history-list"></div>
+    </div>
+  </dialog>
+
+  <dialog class="studio-dlg studio-dlg-wide" id="dlg-rig-actions" closedby="any" aria-labelledby="rig-actions-title">
+    <div class="head-row">
+      <div>
+        <span class="kicker">RIG HOST ACTIONS</span>
+        <h3 id="rig-actions-title">Rig controls</h3>
+      </div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-rig-actions" aria-label="Close">✕</button>
+    </div>
+    <div id="rig-actions-health" class="sub-well"></div>
+    <div id="rig-actions-reconnect" class="sub-well rig-act-reconnect hidden" role="status">Reconnecting to rig…</div>
+    <div id="rig-actions-list" class="mt-12"></div>
+    <div class="flex-row mt-12" style="justify-content:flex-end;">
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-rig-actions">Close</button>
     </div>
   </dialog>
 

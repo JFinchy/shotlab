@@ -1,0 +1,147 @@
+{
+  "list": {
+    "actions": [
+      {
+        "id": "check-rig",
+        "label": "Check rig",
+        "description": "Host-provided description.",
+        "group": "Diagnose",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": {
+          "ok": false,
+          "message": "1 check(s) failing",
+          "ts": "2026-12-15T20:29:53.785-08:00",
+          "details": [
+            {
+              "status": "FAIL",
+              "item": "bridge",
+              "detail": "failing"
+            }
+          ]
+        },
+        "secondary": {
+          "label": "Full report",
+          "body": {
+            "full": true
+          }
+        }
+      },
+      {
+        "id": "test-shot",
+        "label": "Test shot",
+        "description": "Host-provided description.",
+        "group": "Diagnose",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": null
+      },
+      {
+        "id": "reconnect-launch-pro",
+        "label": "Reconnect Launch Pro",
+        "description": "Host-provided description.",
+        "group": "Recover",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": null
+      },
+      {
+        "id": "restart-cameras",
+        "label": "Restart cameras",
+        "description": "Host-provided description.",
+        "group": "Recover",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": null
+      },
+      {
+        "id": "restart-gspro-link",
+        "label": "Restart GSPro link",
+        "description": "Host-provided description.",
+        "group": "Recover",
+        "confirm": true,
+        "danger": true,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": null
+      },
+      {
+        "id": "pause",
+        "label": "Pause watchdog",
+        "description": "Host-provided description.",
+        "group": "Watchdog",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": null
+      }
+    ]
+  },
+  "events": [
+    {
+      "id": "check-rig",
+      "state": "running",
+      "message": "Running",
+      "details": [],
+      "ts": "2026-12-15T20:29:53.785-08:00"
+    },
+    {
+      "id": "check-rig",
+      "state": "error",
+      "message": "1 check(s) failing",
+      "details": [
+        {
+          "status": "FAIL",
+          "item": "bridge",
+          "detail": "failing"
+        }
+      ],
+      "ts": "2026-12-15T20:29:53.785-08:00"
+    },
+    {
+      "id": "pause",
+      "state": "running",
+      "message": "Running",
+      "details": [],
+      "ts": "2026-12-15T20:29:53.786-08:00"
+    },
+    {
+      "id": "pause",
+      "state": "done",
+      "message": "Watchdog paused - nothing will be restarted until you resume",
+      "details": [],
+      "ts": "2026-12-15T20:29:53.787-08:00"
+    }
+  ],
+  "pausedHealth": {
+    "state": "degraded",
+    "failing": [
+      "bridge"
+    ],
+    "all_ok": false,
+    "paused": true
+  },
+  "status428": [
+    428,
+    {
+      "error": "confirmation required",
+      "confirm": true
+    }
+  ],
+  "_comment": "Captured from a real host bridge (GET /api/actions, SSE action events, health event, 428 body); free-text descriptions replaced with a neutral placeholder."
+}

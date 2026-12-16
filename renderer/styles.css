@@ -2117,3 +2117,29 @@ dialog.studio-dlg.studio-dlg-wide {
   color: var(--text-muted);
   flex-shrink: 0;
 }
+
+/* ---- Rig controls (host-provided actions) ---- */
+.pill.pill-clickable { cursor: pointer; }
+.pill.pill-clickable:hover { filter: brightness(1.2); }
+.pill.pill-clickable:focus-visible { outline: 2px solid var(--cyan, #4cc9f0); outline-offset: 2px; }
+.rig-act-group { margin-top: 12px; }
+.rig-act-group > .kicker { display: block; margin-bottom: 6px; }
+.rig-act-row { padding: 8px 10px; margin-bottom: 6px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; }
+.rig-act-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rig-act-desc { font-size: 11.5px; margin-top: 4px; }
+.rig-act-reason { font-size: 11.5px; margin-top: 4px; color: var(--amber, #ffb703); }
+.rig-act-reconnect { color: var(--amber, #ffb703); }
+.rig-act-confirm { margin-top: 8px; padding: 8px; border-radius: 6px; background: rgba(255,255,255,0.05); font-size: 12px; }
+.rig-act-msg { margin-top: 6px; font-size: 12px; }
+.rig-act-msg.is-ok { color: #6ee7a0; }
+.rig-act-msg.is-bad { color: #ff7b8a; }
+.rig-act-spin { display: inline-block; width: 11px; height: 11px; border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: rig-act-spin 0.8s linear infinite; }
+@keyframes rig-act-spin { to { transform: rotate(360deg); } }
+.rig-act-details { margin-top: 6px; max-height: 220px; overflow: auto; font-size: 11.5px; }
+.rig-act-detail { display: flex; gap: 8px; padding: 2px 0; }
+.rig-act-tag { flex: 0 0 44px; font-weight: 700; font-size: 10.5px; }
+.rig-act-tag.st-pass { color: #6ee7a0; }
+.rig-act-tag.st-warn { color: #ffb703; }
+.rig-act-tag.st-fail { color: #ff7b8a; }
+.rig-act-tag.st-info { color: #9db4d0; }
+.rig-act-item { flex: 0 0 auto; max-width: 40%; }
