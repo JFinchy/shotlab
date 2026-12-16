@@ -2774,11 +2774,16 @@
     // Box 2: Club Auto-Detector
     const det = shot.clubDetection;
     const calSt = snap.calibrationStats || {};
-    const confPct = det.confidencePct || 0;
+    // Inferred = relabelled by the session sequence from a nearby confirmed club (engine/clubSequence.js)
+    const inferred = !shot.confirmedClub && shot.clubSource === 'inferred' ? (shot.clubInference || {}) : null;
+    const confPct = inferred ? Math.round((inferred.confidence || 0) * 100) : (det.confidencePct || 0);
     $('box-club').className = `card sev-${shot.confirmedClub ? 'green' : confPct >= 85 ? 'green' : confPct >= 60 ? 'yellow' : 'red'}`;
     $('club-pred-name').textContent = shot.activeClubLabel;
-    $('club-conf-badge').textContent = shot.confirmedClub ? 'CONFIRMED' : `${Math.round(confPct)}%`;
-    $('club-source-tag').textContent = shot.confirmedClub ? 'VERIFIED' : (det.calibrated ? 'CALIBRATED' : 'PRIOR');
+    $('club-conf-badge').textContent = shot.confirmedClub ? 'CONFIRMED' : inferred ? `INFERRED ${Math.round(confPct)}%` : `${Math.round(confPct)}%`;
+    $('club-source-tag').textContent = shot.confirmedClub ? 'VERIFIED' : inferred ? 'INFERRED' : (det.calibrated ? 'CALIBRATED' : 'PRIOR');
+    $('club-source-tag').title = inferred
+      ? `Inferred ${shot.activeClub} from a nearby shot you confirmed (same club, close in time). Confirm to lock it in, or pick the right club.`
+      : '';
     $('club-top3').innerHTML = (det.top3 || []).map((t, i) => `
       <div class="top3-row ${i === 0 ? 'first' : ''}">
         <strong class="mono">${esc(t.club)}</strong>
@@ -2786,10 +2791,15 @@
         <span class="mono muted" style="text-align:right;">${Math.round(Number(t.confidencePct) || 0)}%</span>
       </div>`).join('');
     const btnConfirm = $('btn-confirm-pred');
-    const guess = det.predictedClub || shot.activeClub;
+    const guess = inferred ? shot.activeClub : (det.predictedClub || shot.activeClub);
     btnConfirm.textContent = shot.confirmedClub ? `✓ Confirmed ${shot.confirmedClub}` : `✓ Confirm ${guess}`;
     btnConfirm.disabled = Boolean(shot.confirmedClub);
     btnConfirm.onclick = () => confirmClub(shot.id, guess);
+    const btnUnconfirm = $('btn-unconfirm-club');
+    if (btnUnconfirm) {
+      btnUnconfirm.classList.toggle('hidden', !shot.confirmedClub || !api.unconfirmClub);
+      btnUnconfirm.onclick = () => unconfirmClub(shot.id);
+    }
     $('btn-sync-gspro').disabled = false;
     $('btn-sync-gspro').onclick = () => syncGsproClub(shot.confirmedClub || guess);
     const chkAuto = $('chk-autoswitch');
@@ -3207,7 +3217,7 @@
       tape.innerHTML = shots.slice(0, 30).map((s, idx) => `
         <div class="hist-item ${s.id === curId ? 'selected' : ''}">
           <div>
-            <div class="hist-top"><span>${esc(s.activeClub)}${s.confirmedClub ? ' ✓' : ''}</span><span class="mono muted">#${shots.length - idx}</span></div>
+            <div class="hist-top"><span>${esc(s.activeClub)}${s.confirmedClub ? ' ✓' : (s.clubSource === 'inferred' ? ' <span class="club-inferred-badge" title="Inferred from a nearby confirmed shot">inferred</span>' : '')}</span><span class="mono muted">#${shots.length - idx}</span></div>
             <div class="hist-sub">Muted (Batch Mode)</div>
           </div>
         </div>`).join('');
@@ -3217,7 +3227,7 @@
       <div class="hist-item ${s.id === curId ? 'selected' : ''}" data-shot-id="${esc(s.id)}">
         ${window.ShotLabSVG.renderShotShapeIcon(s.shotShape.svgParams, { width: 38, height: 38, compact: true })}
         <div>
-          <div class="hist-top"><span>${esc(s.activeClub)}${s.confirmedClub ? ' ✓' : ''}</span><span class="mono">${Math.round(s.metrics.effectiveCarry)}y</span></div>
+          <div class="hist-top"><span>${esc(s.activeClub)}${s.confirmedClub ? ' ✓' : (s.clubSource === 'inferred' ? ' <span class="club-inferred-badge" title="Inferred from a nearby confirmed shot">inferred</span>' : '')}</span><span class="mono">${Math.round(s.metrics.effectiveCarry)}y</span></div>
           <div class="hist-sub">${esc(s.shotShape.shortTag)} · ${esc(s.scorecard.score)}</div>
         </div>
       </div>`).join('');
@@ -5536,7 +5546,18 @@
     }
     const res = await api.confirmClub(shotId, actualClub);
     if (res?.ok && !res.alreadyConfirmed) {
-      showToast(res.isDemoPreview ? `Confirmed demo club → ${actualClub}` : `Calibrated ${actualClub}!`);
+      const n = Number(res.inferredCount) || 0;
+      const inferredNote = n ? ` · ${n} nearby shot${n === 1 ? '' : 's'} inferred ${actualClub}` : '';
+      showToast((res.isDemoPreview ? `Confirmed demo club → ${actualClub}` : `Calibrated ${actualClub}!`) + inferredNote);
+    }
+  }
+
+  async function unconfirmClub(shotId) {
+    if (!api.unconfirmClub) return;
+    const res = await api.unconfirmClub(shotId);
+    if (res?.ok && !res.alreadyUnconfirmed) {
+      const n = Number(res.revertedCount) || 0;
+      showToast(`Unconfirmed ${res.club}` + (n ? ` · ${n} inferred label${n === 1 ? '' : 's'} reverted` : ''));
     }
   }
 

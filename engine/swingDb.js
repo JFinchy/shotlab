@@ -73,6 +73,7 @@ const SCHEMA_SQL = `
     deleted INTEGER DEFAULT 0,
     tags_json TEXT,
     session_id TEXT,
+    club_source TEXT DEFAULT 'guess',
     raw_json TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_shots_ts ON shots(ts DESC);
@@ -179,6 +180,7 @@ function rowFromAnalyzed(analyzed, extra = {}) {
     club: analyzed.activeClub || '7I',
     predicted_club: det.predictedClub || null,
     confirmed_club: analyzed.confirmedClub || null,
+    club_source: analyzed.confirmedClub ? 'confirmed' : (analyzed.clubSource === 'inferred' ? 'inferred' : 'guess'),
     confidence: toNumOrNull(det.confidencePct),
     practice_mode: extra.practiceMode || analyzed.practiceMode || 'real',
     feel_id: extra.feelId ?? raw.feel_id ?? analyzed.feelId ?? null,
@@ -257,6 +259,14 @@ class SwingDatabase {
       if (!cols.some((c) => c && c.name === 'session_id')) {
         this.db.exec('ALTER TABLE shots ADD COLUMN session_id TEXT;');
       }
+      // 'confirmed' | 'inferred' | 'guess'. Rows from before this column existed were never sequence-inferred:
+      // confirmed_club marks the confirmed ones, everything else was a per-shot guess.
+      if (!cols.some((c) => c && c.name === 'club_source')) {
+        this.db.exec("ALTER TABLE shots ADD COLUMN club_source TEXT DEFAULT 'guess';");
+        if (cols.some((c) => c && c.name === 'confirmed_club')) {
+          this.db.exec("UPDATE shots SET club_source = 'confirmed' WHERE confirmed_club IS NOT NULL;");
+        }
+      }
       this.db.exec('CREATE INDEX IF NOT EXISTS idx_shots_deleted ON shots(deleted);');
       this.db.exec('CREATE INDEX IF NOT EXISTS idx_shots_session ON shots(session_id, ts DESC);');
     } else {
@@ -276,7 +286,7 @@ class SwingDatabase {
         const arr = JSON.parse(fs.readFileSync(this._fallbackFile, 'utf8'));
         if (Array.isArray(arr)) {
           for (const r of arr) {
-            if (r && r.id) this._fallbackRows.set(r.id, r);
+            if (r && r.id) this._fallbackRows.set(r.id, r.club_source ? r : { ...r, club_source: r.confirmed_club ? 'confirmed' : 'guess' });
           }
         }
       }
@@ -362,7 +372,7 @@ class SwingDatabase {
           aoa, path, face_to_target, face_to_path, est_dyn_loft, est_shaft_lean,
           carry_yds, total_yds, apex_ft, descent_deg, curve_yds, offline_yds,
           shot_shape, delivery_id, delivery_name, strike_location,
-          score, sg_shot, left_on_table_yds, clip_dtl, clip_fo, is_goto, tags_json, session_id, raw_json
+          score, sg_shot, left_on_table_yds, clip_dtl, clip_fo, is_goto, tags_json, session_id, club_source, raw_json
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
@@ -370,7 +380,7 @@ class SwingDatabase {
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
           club = CASE WHEN excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL THEN shots.club ELSE excluded.club END,
@@ -403,6 +413,7 @@ class SwingDatabase {
           deleted = COALESCE(shots.deleted, 0),
           tags_json = COALESCE(excluded.tags_json, shots.tags_json),
           session_id = COALESCE(shots.session_id, excluded.session_id),
+          club_source = CASE WHEN excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL THEN 'confirmed' ELSE excluded.club_source END,
           raw_json = CASE WHEN excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL THEN shots.raw_json ELSE excluded.raw_json END
       `);
       stmt.run(
@@ -412,7 +423,7 @@ class SwingDatabase {
         row.aoa, row.path, row.face_to_target, row.face_to_path, row.est_dyn_loft, row.est_shaft_lean,
         row.carry_yds, row.total_yds, row.apex_ft, row.descent_deg, row.curve_yds, row.offline_yds,
         row.shot_shape, row.delivery_id, row.delivery_name, row.strike_location,
-        row.score, row.sg_shot, row.left_on_table_yds, row.clip_dtl, row.clip_fo, row.is_goto, row.tags_json, row.session_id, row.raw_json
+        row.score, row.sg_shot, row.left_on_table_yds, row.clip_dtl, row.clip_fo, row.is_goto, row.tags_json, row.session_id, row.club_source, row.raw_json
       );
     } else {
       const prev = this._fallbackRows.get(row.id);
@@ -426,6 +437,7 @@ class SwingDatabase {
         club: keepConfirmed ? prev.club : row.club,
         predicted_club: row.predicted_club,
         confirmed_club: row.confirmed_club || prev.confirmed_club,
+        club_source: keepConfirmed ? 'confirmed' : row.club_source,
         practice_mode: (row.source === 'simwatch_history' && prev.practice_mode && prev.practice_mode !== 'real')
           ? prev.practice_mode
           : row.practice_mode,
@@ -467,6 +479,23 @@ class SwingDatabase {
     const r = this._fallbackRows.get(id) || null;
     if (!r) return null;
     return includeDeleted || !r.deleted ? r : null;
+  }
+
+  /**
+   * The user unconfirmed this shot's club: clear confirmed_club (upsertShot never clears it) and mark the
+   * label a guess again. The caller re-analyzes and upserts the shot afterwards.
+   */
+  clearConfirmedClub(id) {
+    if (!id) return false;
+    if (this.db) {
+      const res = this.db.prepare("UPDATE shots SET confirmed_club = NULL, club_source = 'guess' WHERE id = ?").run(id);
+      return Number(res && res.changes) > 0;
+    }
+    const r = this._fallbackRows.get(id);
+    if (!r) return false;
+    this._fallbackRows.set(id, { ...r, confirmed_club: null, club_source: 'guess' });
+    this._saveFallback();
+    return true;
   }
 
   isDeleted(id) {
