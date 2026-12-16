@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, screen } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, screen } = require('electron');
 
 const engine = require('./engine');
 const { densityAltitudeFt, AERO_CALIBRATION } = require('./engine/physics');
@@ -35,6 +35,7 @@ const { DEMO_SHOTS, makeDemoShot } = require('./engine/demo_shots');
 const { defaultPracticeLayout, sanitizePracticeLayout } = require('./engine/practiceLayout');
 const { createReplayOverlay } = require('./replayOverlay');
 const { createShotVideoService } = require('./shotVideoService');
+const { WINDOW_TITLE, isDevMode, menuPolicy } = require('./windowPolicy');
 const { DEFAULT_REPLAY_SETTINGS, sanitizeReplaySettings, shouldFocusOnSecondInstance } = require('./replay');
 const { checkIngestHeaders, parseIngestBody, ingestBallSpeed, MAX_INGEST_BYTES } = require('./ingest');
 const { createRigUpdater } = require('./engine/rigUpdater');
@@ -4519,6 +4520,8 @@ const LAUNCHED_BY_SIMWATCH = process.env.SHOTLAB_LAUNCHED_BY === 'simwatch';
 function createWindow() {
   const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
   const iconPath = path.join(__dirname, 'assets', iconFile);
+  const policy = menuPolicy(isDevMode(process.argv, process.env));
+  if (policy.removeMenu) Menu.setApplicationMenu(null);
   mainWindow = new BrowserWindow({
     show: !LAUNCHED_BY_SIMWATCH,
     width: 1480,
@@ -4527,8 +4530,8 @@ function createWindow() {
     minHeight: 740,
     backgroundColor: '#07080b',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    title: 'ShotLab — Golf Launch Monitor Intelligence & OBS Studio Suite',
-    autoHideMenuBar: true,
+    title: WINDOW_TITLE,
+    autoHideMenuBar: policy.autoHideMenuBar,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -4536,6 +4539,9 @@ function createWindow() {
       sandbox: true,
     },
   });
+
+  // Keep the title bar a plain "ShotLab" regardless of the document title.
+  mainWindow.on('page-title-updated', (ev) => ev.preventDefault());
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (ev) => {

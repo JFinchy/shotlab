@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 
 set "SL_DIR=%~dp0"
-set "SL_LAUNCHER=%~dp0launch_shotlab.bat"
+set "SL_LAUNCHER=%~dp0launch_shotlab.vbs"
 set "SL_ICON=%~dp0assets\icon.ico"
 
 where node >nul 2>&1
@@ -57,7 +57,8 @@ set "PS=%PS% foreach($dir in $targets){"
 set "PS=%PS%   if($dir -and (Test-Path $dir)){"
 set "PS=%PS%     $lnk=Join-Path $dir 'ShotLab.lnk';"
 set "PS=%PS%     $s=$w.CreateShortcut($lnk);"
-set "PS=%PS%     $s.TargetPath=$env:SL_LAUNCHER;"
+set "PS=%PS%     $s.TargetPath=Join-Path $env:SystemRoot 'System32\wscript.exe';"
+set "PS=%PS%     $s.Arguments=[string][char]34+$env:SL_LAUNCHER+[char]34;"
 set "PS=%PS%     $s.WorkingDirectory=$env:SL_DIR;"
 set "PS=%PS%     if(Test-Path $env:SL_ICON){$s.IconLocation=$env:SL_ICON};"
 set "PS=%PS%     $s.WindowStyle=7;"
