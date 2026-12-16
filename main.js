@@ -36,7 +36,7 @@ const { DEMO_SHOTS, makeDemoShot } = require('./engine/demo_shots');
 const { defaultPracticeLayout, sanitizePracticeLayout } = require('./engine/practiceLayout');
 const { createReplayOverlay } = require('./replayOverlay');
 const { createShotVideoService } = require('./shotVideoService');
-const { WINDOW_TITLE, isDevMode, menuPolicy } = require('./windowPolicy');
+const { APP_USER_MODEL_ID, WINDOW_TITLE, isDevMode, menuPolicy } = require('./windowPolicy');
 const { DEFAULT_REPLAY_SETTINGS, sanitizeReplaySettings, shouldFocusOnSecondInstance } = require('./replay');
 const { checkIngestHeaders, parseIngestBody, ingestBallSpeed, MAX_INGEST_BYTES } = require('./ingest');
 const { createRigUpdater } = require('./engine/rigUpdater');
@@ -4836,6 +4836,23 @@ function createWindow() {
     },
   });
 
+  // Taskbar identity: a pinned/relaunched ShotLab window runs the wscript launcher with the ShotLab icon
+  // instead of falling back to the stock electron.exe.
+  if (process.platform === 'win32' && typeof mainWindow.setAppDetails === 'function') {
+    try {
+      const launcher = path.join(__dirname, 'launch_shotlab.vbs');
+      mainWindow.setAppDetails({
+        appId: APP_USER_MODEL_ID,
+        appIconPath: path.join(__dirname, 'assets', 'icon.ico'),
+        appIconIndex: 0,
+        relaunchCommand: `"${path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe')}" "${launcher}"`,
+        relaunchDisplayName: 'ShotLab',
+      });
+    } catch (err) {
+      console.warn('[ShotLab] setAppDetails failed:', err && err.message);
+    }
+  }
+
   // Keep the title bar a plain "ShotLab" regardless of the document title.
   mainWindow.on('page-title-updated', (ev) => ev.preventDefault());
 
@@ -4896,7 +4913,7 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   if (typeof app.setAppUserModelId === 'function') {
-    app.setAppUserModelId('com.simwatch.shotlab');
+    app.setAppUserModelId(APP_USER_MODEL_ID);
   }
   app.on('second-instance', (_ev, _argv, _cwd, additionalData) => {
     // A supervisor (re)launch by SimWatch must never pull ShotLab over GSPro; explicit launches still focus.
