@@ -13,14 +13,14 @@ for %%A in (%*) do (
 where node >nul 2>&1
 if errorlevel 1 (
     echo [ShotLab] Node.js 20+ is required. Download LTS from https://nodejs.org/
-    pause
+    if not defined SHOTLAB_HIDDEN pause
     exit /b 1
 )
 
 where npm >nul 2>&1
 if errorlevel 1 (
     echo [ShotLab] npm was not found in PATH. Reinstall Node.js 20+ LTS from https://nodejs.org/
-    pause
+    if not defined SHOTLAB_HIDDEN pause
     exit /b 1
 )
 
@@ -28,14 +28,14 @@ set "NODE_MAJOR=0"
 for /f "delims=v." %%v in ('node -v') do set "NODE_MAJOR=%%v"
 if %NODE_MAJOR% LSS 20 (
     echo [ShotLab] Node.js 20+ is required ^(found v%NODE_MAJOR%^). Download LTS from https://nodejs.org/
-    pause
+    if not defined SHOTLAB_HIDDEN pause
     exit /b 1
 )
 
 pushd "%APP%"
 if errorlevel 1 (
     echo [ShotLab] Could not open directory "%APP%".
-    pause
+    if not defined SHOTLAB_HIDDEN pause
     exit /b 1
 )
 
@@ -63,7 +63,7 @@ if not exist "node_modules\electron\dist\electron.exe" (
     if errorlevel 1 (
         echo [ShotLab] npm install failed.
         popd
-        pause
+        if not defined SHOTLAB_HIDDEN pause
         exit /b 1
     )
 )
@@ -77,7 +77,7 @@ if not exist "node_modules\electron\dist\electron.exe" (
 if not exist "node_modules\electron\dist\electron.exe" (
     echo [ShotLab] ERROR: Electron binary missing. Check internet/disk space and rerun.
     popd
-    pause
+    if not defined SHOTLAB_HIDDEN pause
     exit /b 1
 )
 
@@ -93,10 +93,10 @@ if not defined SHOTLAB_COMPANION_ROOT (
 
 if "%CONSOLE_MODE%"=="1" (
     echo [ShotLab] Launching ShotLab Desktop ^(console mode^)...
-    "node_modules\electron\dist\electron.exe" .
+    "node_modules\electron\dist\electron.exe" . --console
     set "EXIT_CODE=%ERRORLEVEL%"
     popd
-    if not "%EXIT_CODE%"=="0" pause
+    if not "%EXIT_CODE%"=="0" if not defined SHOTLAB_HIDDEN pause
     endlocal & exit /b %EXIT_CODE%
 )
 
