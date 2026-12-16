@@ -117,3 +117,9 @@ test('Ceiling tile text marks estimated club speed "est." and the tile explains 
   assert.match(app, /formatSpeedCeiling\(pot\)/, 'renderer must use the shared formatter');
   assert.match(app, /SPEED_CEILING_TOOLTIP/, 'renderer must bind the shared tooltip');
 });
+
+test('Putts and tiny ball-only shots get no estimated +5 mph ceiling', () => {
+  const putt = engine.analyzeShot({ ts: 't', shot_num: 3, club: 'PT', ball: { speed: 8, vla: 2, hla: 0, spin: 300, spin_axis: 0, carry: 5 } }, { clubOverride: 'PT' });
+  assert.ok(!putt.potential.speedUpsideCarryYds, 'no ceiling for a putt');
+  assert.equal(putt.potential.clubSpeedEstimated, false);
+});

@@ -729,7 +729,8 @@
     // (ideal window at this strike's ball speed); model(v+5) is the same window with ball speed scaled by (v+5)/v,
     // i.e. the same smash. With no club read, v is estimated as ball speed / ideal smash and flagged.
     // clubRead === true with no usable club speed is a real slow chip (< 20 mph): no ceiling, nothing to estimate.
-    const clubSpeedEstimated = !(clubSpeed > 0) && shotMetrics.clubRead !== true && ballSpeed > 0 && clubSpec.code !== 'PT';
+    const clubSpeedEstimated = !(clubSpeed > 0) && shotMetrics.clubRead !== true && ballSpeed >= 30 && clubSpec.code !== 'PT' && shotMetrics.isPutt !== true;
+    // (ballSpeed < 30 mph is a putt/short chip: +5 mph on an estimated ~20 mph swing would multiply the carry several-fold)
     const ceilingClubSpeed = maxAtSpeedFlight ? clubSpeed : (clubSpeedEstimated ? ballSpeed / idealSmash : null);
     let speedUpsideCarryYds = null;
     if (ceilingClubSpeed) {
