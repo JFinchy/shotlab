@@ -1352,8 +1352,10 @@
 
     const pillRig = $('pill-rig');
     const rh = snap.rigHealth;
-    pillRig.textContent = rh?.state ? `Rig: ${rh.state}` : 'Rig: —';
-    pillRig.className = `pill ${rh?.state === 'healthy' ? 'pill-live' : rh?.state ? 'pill-warn' : 'pill-muted'}`;
+    // `paused` is the host watchdog's own marker (it stops refreshing health while paused, so `state` is stale).
+    const rigPaused = rh?.paused === true;
+    pillRig.textContent = rigPaused ? 'Rig: paused' : rh?.state ? `Rig: ${rh.state}` : 'Rig: —';
+    pillRig.className = `pill ${!rigPaused && rh?.state === 'healthy' ? 'pill-live' : rh?.state || rigPaused ? 'pill-warn' : 'pill-muted'}`;
     pillRig.title = Array.isArray(rh?.failing) && rh.failing.length ? rh.failing.join('\n') : '';
     syncRigActions(snap);
 
@@ -4551,7 +4553,7 @@
     const failing = Array.isArray(rh?.failing) ? rh.failing : [];
     $('rig-actions-health').innerHTML = offline
       ? '<strong>Rig status:</strong> <span class="muted">unknown</span>'
-      : `<strong>Rig status:</strong> ${esc(rh?.state || 'unknown')}${failing.length ? `<ul style="margin:6px 0 0 18px;">${failing.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}`;
+      : `<strong>Rig status:</strong> ${esc(rh?.paused === true ? 'watchdog paused' : (rh?.state || 'unknown'))}${failing.length ? `<ul style="margin:6px 0 0 18px;">${failing.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}`;
     const groups = new Map();
     for (const a of rigUi.actions) {
       if (!groups.has(a.group)) groups.set(a.group, []);
@@ -4578,7 +4580,22 @@
       }
       html += '</div>';
     }
+    // Re-rendering replaces the buttons; keep keyboard focus on the equivalent one.
+    const active = document.activeElement;
+    let focusSel = null;
+    if (active && listEl.contains(active)) {
+      for (const k of ['rigRun', 'rigSecondary', 'rigConfirm', 'rigCancel']) {
+        if (active.dataset && active.dataset[k]) {
+          focusSel = `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${CSS.escape(active.dataset[k])}"]`;
+          break;
+        }
+      }
+    }
     listEl.innerHTML = html;
+    if (focusSel) {
+      const again = listEl.querySelector(focusSel);
+      if (again && !again.disabled) again.focus();
+    }
   }
 
   async function runRigAction(id, { confirmed = false, body = null } = {}) {
@@ -4589,7 +4606,10 @@
     renderRigActionsDialog();
     try {
       const res = await api.runRigAction(id, { confirmed, body });
-      if (res) rigUi.results[id] = { ok: res.ok === true, message: res.message || '', details: res.details || [] };
+      // A 202 only says "started": keep a final result that arrived over the event stream meanwhile.
+      if (res && !(res.status === 202 && rigUi.results[id])) {
+        rigUi.results[id] = { ok: res.ok === true, message: res.message || '', details: res.details || [] };
+      }
     } catch (err) {
       rigUi.results[id] = { ok: false, message: 'Action failed to send.', details: [] };
     } finally {
@@ -6724,7 +6744,7 @@
     });
     api.onRigActionProgress?.((evt) => {
       if (!evt || !evt.id) return;
-      if ((evt.state === 'done' || evt.state === 'error') && !rigUi.pending.has(evt.id)) {
+      if (evt.state === 'done' || evt.state === 'error') {
         rigUi.results[evt.id] = { ok: evt.state === 'done', message: evt.message || '', details: evt.details || [] };
       }
       if ($('dlg-rig-actions')?.open) renderRigActionsDialog();

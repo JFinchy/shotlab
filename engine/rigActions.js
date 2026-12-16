@@ -7,6 +7,8 @@
  */
 'use strict';
 
+const fs = require('node:fs');
+
 const ID_RE = /^[a-z0-9-]{1,40}$/;
 const MAX_ACTIONS = 40;
 const MAX_DETAILS = 200;
@@ -152,7 +154,7 @@ function normalizeActionResponse(status, doc) {
   const d = isPlainObj(doc) ? doc : {};
   const code = Number.isFinite(status) ? status : 0;
   const message = str(d.message, LIMITS.message);
-  const reason = str(d.reason, LIMITS.reason);
+  const reason = str(d.reason, LIMITS.reason) || (code === 409 || code === 429 ? str(d.error, LIMITS.reason) : '');
   if (code === 200) {
     return { ok: d.ok !== false, status: code, message, details: sanitizeDetails(d.details) };
   }
@@ -167,6 +169,47 @@ function normalizeActionResponse(status, doc) {
     429: 'Too many requests - try again shortly.',
   }[code] || `Request failed (HTTP ${code || 'error'}).`;
   return { ok: false, status: code, message: message || reason || fallback, reason, details: [] };
+}
+
+/**
+ * Where the host's action token lives. `file` is the path the host gave us (env SIMWATCH_ACTION_TOKEN_FILE);
+ * the token is read lazily, cached, and re-read on demand (the host rotates it whenever it restarts, while this
+ * app keeps running). Nothing here logs or exposes the token. No file path => `enabled` is false (no actions).
+ */
+function createTokenSource(file, readFile = (f) => fs.readFileSync(f, 'utf8')) {
+  const path = typeof file === 'string' ? file.trim() : '';
+  let cached = '';
+  const load = () => {
+    try {
+      const t = String(readFile(path)).trim();
+      // A header value: printable ASCII only, so a corrupt file can never make the request throw.
+      cached = /^[\x21-\x7e]{8,200}$/.test(t) ? t : '';
+    } catch {
+      cached = '';
+    }
+    return cached;
+  };
+  return {
+    enabled: Boolean(path),
+    get: () => (path ? (cached || load()) : ''),
+    reload: () => (path ? load() : ''),
+  };
+}
+
+/**
+ * Run `make(token)` -> request through `send(req)` -> { status, doc }. A 401 usually means the host restarted and
+ * rotated its token: re-read the token source once and retry if it changed (a 401 means nothing ran, so retrying a
+ * POST is safe). No token at all resolves { status: 401 } without sending anything.
+ */
+async function callWithTokenRetry(tokenSource, send, make) {
+  let token = tokenSource.get() || tokenSource.reload();
+  if (!token) return { status: 401, doc: null };
+  let res = await send(make(token));
+  if (res.status === 401) {
+    const fresh = tokenSource.reload();
+    if (fresh && fresh !== token) res = await send(make(fresh));
+  }
+  return res;
 }
 
 /**
@@ -195,6 +238,8 @@ function buildActionRequest({ host = '127.0.0.1', port, token, id = null, confir
 module.exports = {
   ID_RE,
   buildActionRequest,
+  createTokenSource,
+  callWithTokenRetry,
   applyActionEvent,
   normalizeActionResponse,
   sanitizeActionEvent,

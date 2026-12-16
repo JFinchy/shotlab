@@ -16,9 +16,17 @@ Set two environment variables before starting ShotLab:
 | Variable | Meaning |
 | --- | --- |
 | `SIMWATCH_PORT` | Port of the host bridge on `127.0.0.1` (default `8765`). |
-| `SIMWATCH_ACTION_TOKEN` | Shared secret sent with every action request. Without it the panel stays hidden, even when the bridge is up. |
+| `SIMWATCH_ACTION_TOKEN_FILE` | Path of a file the host keeps up to date with the shared secret sent with every action request. Without it the panel stays hidden, even when the bridge is up. |
 
-The token is read by ShotLab's main process only. It is never put in a state snapshot or sent to the renderer.
+The host (not ShotLab) owns the file and rewrites it with a fresh token whenever the host restarts. ShotLab reads
+it lazily, caches the token, and on a `401` re-reads the file once and retries with the new token before giving up.
+This is what lets a ShotLab that keeps running across a host restart keep working without being relaunched. If the
+file is missing, empty or unreadable there is simply no token: no actions, no errors. After a `401` that survives the
+re-read ShotLab retries a few times, three seconds apart (the host may not have published the new token yet).
+
+The token is read by ShotLab's main process only. It is never put in a state snapshot, sent to the renderer or
+logged. (Anything running as the same OS user can read the file, exactly as it could read an environment variable;
+the file only adds that it survives a host restart.)
 
 ## Where it shows up
 
@@ -38,7 +46,7 @@ PASS / WARN / FAIL / INFO rows) appear under the action. If the bridge drops whi
 All requests go to `http://127.0.0.1:<SIMWATCH_PORT>` from ShotLab's main process (Node `http`), so **no `Origin`
 header is sent**. Hosts should reject requests that carry one, as with `/api/ingest/shot`.
 
-Every request carries `X-SimWatch-Token: <SIMWATCH_ACTION_TOKEN>`.
+Every request carries `X-SimWatch-Token: <token from SIMWATCH_ACTION_TOKEN_FILE>`.
 
 ### `GET /api/actions`
 
@@ -79,7 +87,7 @@ at most 40 actions and 200 detail rows are kept, and malformed or duplicate entr
 or network error is treated as "no actions".
 
 ShotLab fetches the list when the SSE stream connects, when a `status` event arrives (at most once every 2 s), and
-after `action` events. The cache is cleared when the bridge disconnects.
+after `action` events. A `404` (a host without this API) stops the polling until the bridge reconnects. The cache is cleared when the bridge disconnects.
 
 ### `POST /api/actions/{id}`
 
@@ -92,9 +100,9 @@ Headers: `X-SimWatch-Token`, `Content-Type: application/json`. Body is `{}`, or 
 | `202` | `{ok, started, message}` | message; progress then arrives as `action` events |
 | `401` | | "Not authorized" |
 | `404` | | "Action not available" |
-| `409` | `{reason}` | the reason, inline |
+| `409` | `{reason}` (or `{error}`) | the reason, inline |
 | `428` | | "Confirmation required" |
-| `429` | | "Too many requests" |
+| `429` | `{reason?, retry_after?}` | the reason, else "Too many requests" |
 
 `details[].status` is one of `pass`, `warn`, `fail`, `info` (anything else is shown as `info`).
 
@@ -109,3 +117,10 @@ data: {"id":"check-rig","state":"running","message":"","details":[],"ts":1765800
 
 `state` is `queued`, `running`, `done` or `error`. ShotLab marks the action running for `queued`/`running`, and
 stores `lastResult` on `done`/`error`.
+
+### Rig pill and `paused`
+
+The Rig pill reads `Rig: <state>` from the host's `health` object (`status` snapshot and `health` events). When that
+object has `"paused": true` the pill reads `Rig: paused` instead (a paused watchdog stops refreshing `state`, so it
+would otherwise be stale). Labels can change between list fetches (a host may rename a toggle); ShotLab always shows
+the latest `label` it was given.

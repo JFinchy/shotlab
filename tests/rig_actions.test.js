@@ -162,3 +162,146 @@ test('renderer wiring: dialog, settings row and preload bridge exist; token neve
   assert.ok(preload.includes('runRigAction') && preload.includes('onRigActionProgress'));
   assert.equal(/ACTION_TOKEN/.test(preload) || /ACTION_TOKEN/.test(read('renderer/app.js')), false);
 });
+
+// ---- token source (file path from env; rotated by the host on restart) ----------------------------------------
+
+test('createTokenSource: no path means disabled and never reads', () => {
+  let reads = 0;
+  for (const p of [undefined, '', '   ', null]) {
+    const ts = ra.createTokenSource(p, () => { reads += 1; return 'abcdefgh1234'; });
+    assert.equal(ts.enabled, false);
+    assert.equal(ts.get(), '');
+    assert.equal(ts.reload(), '');
+  }
+  assert.equal(reads, 0);
+});
+
+test('createTokenSource: caches, re-reads on reload, trims, tolerates a missing or garbage file', () => {
+  let content = 'first-token-123\n';
+  let reads = 0;
+  const ts = ra.createTokenSource('/some/file', () => { reads += 1; if (content === null) throw new Error('ENOENT'); return content; });
+  assert.equal(ts.enabled, true);
+  assert.equal(ts.get(), 'first-token-123');
+  assert.equal(ts.get(), 'first-token-123');
+  assert.equal(reads, 1);
+  content = 'second-token-456';
+  assert.equal(ts.get(), 'first-token-123'); // cached until told otherwise
+  assert.equal(ts.reload(), 'second-token-456');
+  content = null;
+  assert.equal(ts.reload(), '');
+  assert.equal(ts.get(), ''); // empty cache is retried on the next get
+  content = 'has space or\nnewline-inside';
+  assert.equal(ts.reload(), '');
+  content = 'x'.repeat(500);
+  assert.equal(ts.reload(), '');
+});
+
+const send = (script, seen) => async (req) => { seen.push(req.options.headers['X-SimWatch-Token']); return script.shift(); };
+const mk = (token) => ra.buildActionRequest({ port: 1, token, id: 'check-rig' });
+
+test('callWithTokenRetry: re-reads the token once on 401 and retries with the new one', async () => {
+  let file = 'old-token-0001';
+  const ts = ra.createTokenSource('/f', () => file);
+  assert.equal(ts.get(), 'old-token-0001');
+  file = 'new-token-0002'; // host restarted
+  const seen = [];
+  const res = await ra.callWithTokenRetry(ts, send([{ status: 401, doc: null }, { status: 200, doc: { ok: true } }], seen), mk);
+  assert.equal(res.status, 200);
+  assert.deepEqual(seen, ['old-token-0001', 'new-token-0002']);
+  assert.equal(ts.get(), 'new-token-0002'); // cached for the next call
+});
+
+test('callWithTokenRetry: gives up after one retry, or without retrying when the token is unchanged', async () => {
+  const ts = ra.createTokenSource('/f', () => 'same-token-0001');
+  const seen = [];
+  assert.equal((await ra.callWithTokenRetry(ts, send([{ status: 401, doc: null }], seen), mk)).status, 401);
+  assert.deepEqual(seen, ['same-token-0001']);
+  let file = 'a-token-00001';
+  const ts2 = ra.createTokenSource('/f', () => file);
+  const seen2 = [];
+  const res = await ra.callWithTokenRetry(ts2, async (req) => { seen2.push(req.options.headers['X-SimWatch-Token']); file = `${file}x`; return { status: 401, doc: null }; }, mk);
+  assert.equal(res.status, 401);
+  assert.equal(seen2.length, 2); // exactly one retry
+});
+
+test('callWithTokenRetry: no readable token sends nothing', async () => {
+  const seen = [];
+  const res = await ra.callWithTokenRetry(ra.createTokenSource('/f', () => { throw new Error('ENOENT'); }), send([], seen), mk);
+  assert.equal(res.status, 401);
+  assert.deepEqual(seen, []);
+});
+
+test('callWithTokenRetry: a non-401 error is not retried', async () => {
+  const seen = [];
+  const res = await ra.callWithTokenRetry(ra.createTokenSource('/f', () => 'tok-tok-tok-1'), send([{ status: 404, doc: null }], seen), mk);
+  assert.equal(res.status, 404);
+  assert.equal(seen.length, 1);
+});
+
+// ---- contract with the companion host (fixture captured from a real host bridge) ------------------------------
+
+const fixture = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, 'fixtures', 'host_actions_contract.json'), 'utf8'));
+
+test('host contract: the real action list survives sanitizing with every field and the secondary button', () => {
+  const list = ra.sanitizeActionList(fixture.list);
+  assert.equal(list.length, fixture.list.actions.length);
+  const check = list.find((a) => a.id === 'check-rig');
+  assert.deepEqual(check.secondary, { label: 'Full report', body: { full: true } });
+  assert.equal(check.lastResult.ok, false);
+  assert.equal(check.lastResult.details[0].status, 'fail'); // host sends upper-case PASS/WARN/FAIL
+  assert.equal(check.lastResult.details[0].item, 'bridge');
+  assert.equal(check.enabled, true);
+  assert.equal(check.disabledReason, ''); // host sends null
+  const danger = list.find((a) => a.confirm);
+  assert.ok(danger && danger.danger === true);
+  for (const a of list) {
+    assert.equal(a.group.length > 0, true);
+    if (a.id !== 'check-rig') assert.equal(a.secondary, null);
+  }
+});
+
+test('host contract: the full-report body is POSTed as the host expects', () => {
+  const check = ra.sanitizeActionList(fixture.list).find((a) => a.id === 'check-rig');
+  const { options, payload } = ra.buildActionRequest({ port: 8765, token: 'tok-1234567', id: check.id, opts: check.secondary.body });
+  assert.equal(options.path, '/api/actions/check-rig');
+  assert.deepEqual(JSON.parse(payload), { full: true });
+});
+
+test('host contract: action events parse and drive running / lastResult', () => {
+  let list = ra.sanitizeActionList(fixture.list);
+  const evts = fixture.events.map((e) => ra.sanitizeActionEvent(e));
+  assert.ok(evts.every(Boolean));
+  assert.deepEqual(evts.map((e) => e.state), ['running', 'error', 'running', 'done']);
+  list = ra.applyActionEvent(list, evts[0]);
+  assert.equal(list.find((a) => a.id === 'check-rig').running, true);
+  list = ra.applyActionEvent(list, evts[1]);
+  const c = list.find((a) => a.id === 'check-rig');
+  assert.equal(c.running, false);
+  assert.equal(c.lastResult.ok, false);
+  assert.equal(c.lastResult.details[0].status, 'fail');
+});
+
+test('host contract: error bodies and the paused health marker', () => {
+  const [code, body] = fixture.status428;
+  assert.equal(ra.normalizeActionResponse(code, body).status, 428);
+  assert.equal(fixture.pausedHealth.paused, true);
+  assert.equal(ra.normalizeActionResponse(429, { error: 'cooling down', reason: 'cooling down - try again in 7s', retry_after: 7 }).message, 'cooling down - try again in 7s');
+  assert.equal(ra.normalizeActionResponse(409, { error: 'already running', reason: 'already running' }).message, 'already running');
+  assert.match(ra.normalizeActionResponse(401, { error: 'missing or invalid X-SimWatch-Token' }).message, /Not authorized/);
+});
+
+test('host strings are escaped, never trusted as markup; no native dialogs in the panel code', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const app = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const region = app.slice(app.indexOf('RIG CONTROLS (generic host actions'), app.indexOf('ONE-CLICK RIG UPDATER'));
+  assert.ok(region.length > 1000);
+  assert.equal(/\b(alert|confirm|prompt)\s*\(/.test(region.replace(/'[^']*'/g, '')), false);
+  // Every ${...} interpolation that lands in HTML goes through esc() (or is a literal/boolean/ternary of literals).
+  const interps = [...region.matchAll(/\$\{([^{}]|\{[^{}]*\})*\}/g)].map((m) => m[0]);
+  const loose = interps.filter((i) => !/esc\(/.test(i) && !/^\$\{CSS\.escape\(/.test(i) && !/^\$\{(off|busy|offline|a\.danger|cls|rows|res\.ok|a\.secondary|rigUi\.confirmId|!a\.enabled|res\.message|group|k\b|k\.|c\b|c\))/.test(i)
+    && !/^\$\{[^}]*\?[^}]*:[^}]*\}$/.test(i) && !/^\$\{rigResultHtml|^\$\{html|^\$\{failing/.test(i));
+  assert.deepEqual(loose, []);
+  const preload = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+  assert.equal(/TOKEN/.test(preload), false);
+});
