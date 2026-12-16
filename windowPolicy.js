@@ -14,8 +14,10 @@ function isDevMode(argv, env) {
 }
 
 // Returns { removeMenu, autoHideMenuBar } for the given mode.
-function menuPolicy(dev) {
-  return dev ? { removeMenu: false, autoHideMenuBar: true } : { removeMenu: true, autoHideMenuBar: false };
+// macOS keeps its app menu: removing it would drop Cmd+Q, Cmd+C/V and the standard Edit shortcuts.
+function menuPolicy(dev, platform = process.platform) {
+  if (dev || platform === 'darwin') return { removeMenu: false, autoHideMenuBar: true };
+  return { removeMenu: true, autoHideMenuBar: false };
 }
 
 module.exports = { WINDOW_TITLE, DEV_FLAGS, isDevMode, menuPolicy };

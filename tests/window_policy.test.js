@@ -18,8 +18,13 @@ test('dev flags and SHOTLAB_DEV enable dev mode', () => {
 });
 
 test('menu is removed only outside dev mode', () => {
-  assert.equal(menuPolicy(false).removeMenu, true);
-  assert.equal(menuPolicy(true).removeMenu, false);
+  assert.equal(menuPolicy(false, 'win32').removeMenu, true);
+  assert.equal(menuPolicy(false, 'linux').removeMenu, true);
+  assert.equal(menuPolicy(true, 'win32').removeMenu, false);
+});
+
+test('macOS always keeps its app menu (Cmd+Q, copy/paste)', () => {
+  assert.equal(menuPolicy(false, 'darwin').removeMenu, false);
 });
 
 test('window title is plain ShotLab in HTML and main process', () => {
