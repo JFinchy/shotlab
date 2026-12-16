@@ -20,4 +20,8 @@ function menuPolicy(dev, platform = process.platform) {
   return { removeMenu: true, autoHideMenuBar: false };
 }
 
-module.exports = { WINDOW_TITLE, DEV_FLAGS, isDevMode, menuPolicy };
+// Windows AppUserModelID. install_rig_shortcut.bat stamps the same id on the ShotLab shortcuts so the taskbar
+// shows the ShotLab icon/name; tests/taskbar_identity.test.js keeps the two in sync.
+const APP_USER_MODEL_ID = 'com.simwatch.shotlab';
+
+module.exports = { APP_USER_MODEL_ID, WINDOW_TITLE, DEV_FLAGS, isDevMode, menuPolicy };
