@@ -443,7 +443,7 @@
         },
         clubSpec: { code: d.club, label: CLUB_LABELS[d.club] || d.club, category: cat, staticLoft: DEFAULT_LOFTS[d.club] || 31.5, idealSmash: sp.smashIdeal },
         flight: { carryYds: d.carry, totalYds: d.total, rollYds: Math.max(0, d.total - d.carry), apexFt: d.apex, descentAngleDeg: d.descent, curveYds: d.curve, offlineYds: d.offline, points: curvePts },
-        potential: { actualCarryYds: d.carry, centerStrikeCarryYds: d.carry + d.leftYds, maxCarryAtSpeedYds: maxCarryPot, speedUpsideCarryYds: d.carry + d.leftYds + 10, speedUpsideMph: Math.round((d.clubSpeed || 90) + 5), totalLeftOnTableYds: d.leftYds, reasons: [d.cues[0]] },
+        potential: { actualCarryYds: d.carry, centerStrikeCarryYds: d.carry + d.leftYds, maxCarryAtSpeedYds: maxCarryPot, speedUpsideCarryYds: d.carry + d.leftYds + 10, speedUpsideMph: Math.round((d.clubSpeed || 90) + 5), clubSpeedEstimated: false, totalLeftOnTableYds: d.leftYds, reasons: [d.cues[0]] },
         references: [],
         dplane: { faceToTarget: d.face, faceToPath: d.f2p, faceSource: 'estimated', faceRationale: 'D-Plane estimate from HLA & Path.', gearEffectResidual: 0 },
         shotShape: { name: d.shape, shortTag: d.shape, heightTag: d.apex > 105 ? 'High Ball' : 'Optimal Height', severity: d.sev, description: `${d.shape} finishing ${Math.abs(d.offline)}y ${d.offline < 0 ? 'L' : 'R'}.`, svgParams: { hlaDeg: d.hla, curveYds: d.curve, offlineYds: d.offline, carryYds: d.carry, severity: d.sev }, rationale: d.cues },
@@ -2865,7 +2865,8 @@
     $('pot-actual').textContent = `${Math.round(pot.actualCarryYds)} yds`;
     $('pot-center').textContent = pot.centerStrikeCarryYds ? `${Math.round(pot.centerStrikeCarryYds)} yds` : 'Need Club Speed';
     $('pot-max').textContent = `${Math.round(pot.maxCarryAtSpeedYds)} yds`;
-    $('pot-speed').textContent = pot.speedUpsideCarryYds ? `${Math.round(pot.speedUpsideCarryYds)} yds (@${pot.speedUpsideMph})` : '—';
+    $('pot-speed').textContent = window.ShotLabPhysics.formatSpeedCeiling(pot);
+    bindHover($('pot-speed-why'), () => esc(window.ShotLabPhysics.SPEED_CEILING_TOOLTIP));
     $('pot-reasons').innerHTML = (pot.reasons || []).map((r) => esc(r)).join(' · ');
     bindHover($('strike-why-trigger'), () => `<strong>${esc(st.label)}</strong><ul style="margin:6px 0 0 14px;padding:0;">${(st.rationale || []).map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`);
 
