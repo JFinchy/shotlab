@@ -45,7 +45,12 @@ const SIMWATCH_HOST = '127.0.0.1';
 // Optional host action token for the generic "Rig controls" panel (docs/RIG_ACTIONS.md). The host publishes it in a
 // file whose path arrives in SIMWATCH_ACTION_TOKEN_FILE and rewrites it whenever it restarts; we cache it and
 // re-read once on a 401. Read here only: never placed in a snapshot, sent to the renderer or logged.
-const rigTokenSource = rigActionsLib.createTokenSource(process.env.SIMWATCH_ACTION_TOKEN_FILE);
+// When the env var is absent (ShotLab opened from a desktop shortcut, not launched by SimWatch) and a SimWatch
+// companion is detected, fall back to the default file SimWatch writes, if it exists.
+const rigTokenSource = rigActionsLib.createTokenSource(rigActionsLib.resolveTokenFile({
+  env: process.env,
+  companionDetected: require('./companionRoot').companionIsSimWatch(process.env),
+}));
 const RIG_ACTIONS_MIN_INTERVAL_MS = 2000;
 const ENV_SIMWATCH_PORT = process.env.SIMWATCH_PORT ? Number(process.env.SIMWATCH_PORT) : null;
 const ENV_OBS_PORT = process.env.SHOTLAB_OBS_PORT ? Number(process.env.SHOTLAB_OBS_PORT) : null;

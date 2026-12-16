@@ -8,6 +8,8 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
+const nodePath = require('node:path');
 
 const ID_RE = /^[a-z0-9-]{1,40}$/;
 const MAX_ACTIONS = 40;
@@ -176,6 +178,27 @@ function normalizeActionResponse(status, doc) {
  * the token is read lazily, cached, and re-read on demand (the host rotates it whenever it restarts, while this
  * app keeps running). Nothing here logs or exposes the token. No file path => `enabled` is false (no actions).
  */
+/**
+ * Where SimWatch publishes the token by default: %LOCALAPPDATA%\\SimWatch\\action_token on Windows,
+ * ~/.simwatch/SimWatch/action_token elsewhere (no LOCALAPPDATA). Pure; `join` is injectable for tests.
+ */
+function defaultTokenFile(env = process.env, home = os.homedir(), join = nodePath.join) {
+  const base = env.LOCALAPPDATA ? env.LOCALAPPDATA : join(home, '.simwatch');
+  return join(base, 'SimWatch', 'action_token');
+}
+
+/**
+ * Token file to use: SIMWATCH_ACTION_TOKEN_FILE when set; otherwise, only when a SimWatch companion is detected
+ * and the default file exists (ShotLab opened from a desktop shortcut rather than launched by SimWatch). Else ''.
+ */
+function resolveTokenFile({ env = process.env, companionDetected = false, exists = fs.existsSync, home = os.homedir(), join = nodePath.join } = {}) {
+  const explicit = typeof env.SIMWATCH_ACTION_TOKEN_FILE === 'string' ? env.SIMWATCH_ACTION_TOKEN_FILE.trim() : '';
+  if (explicit) return explicit;
+  if (!companionDetected) return '';
+  const fallback = defaultTokenFile(env, home, join);
+  try { return exists(fallback) ? fallback : ''; } catch { return ''; }
+}
+
 function createTokenSource(file, readFile = (f) => fs.readFileSync(f, 'utf8')) {
   const path = typeof file === 'string' ? file.trim() : '';
   let cached = '';
@@ -239,6 +262,8 @@ module.exports = {
   ID_RE,
   buildActionRequest,
   createTokenSource,
+  defaultTokenFile,
+  resolveTokenFile,
   callWithTokenRetry,
   applyActionEvent,
   normalizeActionResponse,

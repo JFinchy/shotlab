@@ -18,6 +18,12 @@ Set two environment variables before starting ShotLab:
 | `SIMWATCH_PORT` | Port of the host bridge on `127.0.0.1` (default `8765`). |
 | `SIMWATCH_ACTION_TOKEN_FILE` | Path of a file the host keeps up to date with the shared secret sent with every action request. Without it the panel stays hidden, even when the bridge is up. |
 
+If `SIMWATCH_ACTION_TOKEN_FILE` is not set (for example ShotLab was opened from a desktop shortcut instead of being
+launched by SimWatch) and a SimWatch companion is detected (`SHOTLAB_COMPANION_ROOT` or the parent folder holds
+`simwatch.py`), ShotLab falls back to the default file SimWatch writes, but only if it exists:
+`%LOCALAPPDATA%\SimWatch\action_token` on Windows, `~/.simwatch/SimWatch/action_token` elsewhere. With no
+companion detected, or no such file, the panel stays hidden.
+
 The host (not ShotLab) owns the file and rewrites it with a fresh token whenever the host restarts. ShotLab reads
 it lazily, caches the token, and on a `401` re-reads the file once and retries with the new token before giving up.
 This is what lets a ShotLab that keeps running across a host restart keep working without being relaunched. If the

@@ -196,6 +196,19 @@ test('createTokenSource: caches, re-reads on reload, trims, tolerates a missing 
   assert.equal(ts.reload(), '');
 });
 
+test('resolveTokenFile: env var wins; fallback only with a companion and an existing file', () => {
+  const posix = (...a) => a.join('/');
+  const home = '/home/u';
+  const winEnv = { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' };
+  const win = (...a) => a.join('\\');
+  assert.equal(ra.resolveTokenFile({ env: { SIMWATCH_ACTION_TOKEN_FILE: ' /x/t ' }, companionDetected: false, exists: () => false }), '/x/t');
+  assert.equal(ra.resolveTokenFile({ env: {}, companionDetected: false, exists: () => true, home, join: posix }), '');
+  assert.equal(ra.resolveTokenFile({ env: {}, companionDetected: true, exists: () => false, home, join: posix }), '');
+  assert.equal(ra.resolveTokenFile({ env: {}, companionDetected: true, exists: () => true, home, join: posix }), '/home/u/.simwatch/SimWatch/action_token');
+  assert.equal(ra.resolveTokenFile({ env: winEnv, companionDetected: true, exists: () => true, home, join: win }), 'C:\\Users\\u\\AppData\\Local\\SimWatch\\action_token');
+  assert.equal(ra.resolveTokenFile({ env: {}, companionDetected: true, exists: () => { throw new Error('x'); }, home, join: posix }), '');
+});
+
 const send = (script, seen) => async (req) => { seen.push(req.options.headers['X-SimWatch-Token']); return script.shift(); };
 const mk = (token) => ra.buildActionRequest({ port: 1, token, id: 'check-rig' });
 
