@@ -1140,6 +1140,7 @@
     if (id === 'dlg-tempo') syncTempoModal();
     if (id === 'dlg-checkin') syncCheckinModal();
     if (id === 'dlg-session') renderSessionModal({ forceInputs: true });
+    if (id === 'dlg-rig-actions') renderRigActionsDialog();
     if (id === 'dlg-updates') {
       renderUpdatesDialog();
       const stale = !updateUiState.status?.fetched
@@ -1354,6 +1355,7 @@
     pillRig.textContent = rh?.state ? `Rig: ${rh.state}` : 'Rig: —';
     pillRig.className = `pill ${rh?.state === 'healthy' ? 'pill-live' : rh?.state ? 'pill-warn' : 'pill-muted'}`;
     pillRig.title = Array.isArray(rh?.failing) && rh.failing.length ? rh.failing.join('\n') : '';
+    syncRigActions(snap);
 
     $('pill-gspro-club').textContent = `GSPro: ${snap.gsproClub || '—'}`;
     renderReplayPill(snap.replayStatus);
@@ -4497,6 +4499,136 @@
     }
   }
 
+  // ==================== RIG CONTROLS (generic host actions; docs/RIG_ACTIONS.md) ====================
+  const rigUi = {
+    actions: [], // last non-empty list (kept while the bridge is down so the dialog can show "Reconnecting")
+    connected: false,
+    health: null,
+    pending: new Set(), // action ids with a POST in flight
+    confirmId: null,
+    results: {}, // id -> { ok, message, details } from the latest POST (inline errors too)
+  };
+
+  function syncRigActions(snap) {
+    const list = Array.isArray(snap?.rigActions) ? snap.rigActions : null;
+    rigUi.connected = Boolean(snap?.bridgeConnected);
+    rigUi.health = snap?.rigHealth || null;
+    if (list && list.length) rigUi.actions = list;
+    const show = Boolean(list && list.length);
+    const pill = $('pill-rig');
+    if (pill) {
+      pill.classList.toggle('pill-clickable', show);
+      if (show) {
+        pill.setAttribute('role', 'button');
+        pill.setAttribute('tabindex', '0');
+        pill.setAttribute('aria-haspopup', 'dialog');
+      } else {
+        pill.removeAttribute('role');
+        pill.removeAttribute('tabindex');
+        pill.removeAttribute('aria-haspopup');
+      }
+    }
+    $('settings-rig-actions-row')?.classList.toggle('hidden', !show);
+    if ($('dlg-rig-actions')?.open) {
+      if (!show && rigUi.connected) closeDialog('dlg-rig-actions');
+      else renderRigActionsDialog();
+    }
+  }
+
+  function rigResultHtml(res) {
+    if (!res || (!res.message && !(res.details && res.details.length))) return '';
+    const rows = (res.details || []).map((d) =>
+      `<div class="rig-act-detail"><span class="rig-act-tag st-${esc(d.status)}">${esc(String(d.status).toUpperCase())}</span><span class="rig-act-item">${esc(d.item)}</span><span class="muted">${esc(d.detail)}</span></div>`).join('');
+    return `${res.message ? `<div class="rig-act-msg ${res.ok ? 'is-ok' : 'is-bad'}" role="status">${esc(res.message)}</div>` : ''}${rows ? `<div class="rig-act-details">${rows}</div>` : ''}`;
+  }
+
+  function renderRigActionsDialog() {
+    const listEl = $('rig-actions-list');
+    if (!listEl) return;
+    const offline = !rigUi.connected;
+    $('rig-actions-reconnect')?.classList.toggle('hidden', !offline);
+    const rh = rigUi.health;
+    const failing = Array.isArray(rh?.failing) ? rh.failing : [];
+    $('rig-actions-health').innerHTML = offline
+      ? '<strong>Rig status:</strong> <span class="muted">unknown</span>'
+      : `<strong>Rig status:</strong> ${esc(rh?.state || 'unknown')}${failing.length ? `<ul style="margin:6px 0 0 18px;">${failing.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}`;
+    const groups = new Map();
+    for (const a of rigUi.actions) {
+      if (!groups.has(a.group)) groups.set(a.group, []);
+      groups.get(a.group).push(a);
+    }
+    let html = '';
+    for (const [group, items] of groups) {
+      html += `<div class="rig-act-group"><span class="kicker">${esc(group)}</span>`;
+      for (const a of items) {
+        const busy = a.running || rigUi.pending.has(a.id);
+        const off = offline || busy || !a.enabled;
+        const res = rigUi.results[a.id] || (a.lastResult ? a.lastResult : null);
+        const cls = a.danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-cyan';
+        html += `<div class="rig-act-row sub-well" data-rig-act="${esc(a.id)}">
+          <div class="rig-act-head">
+            <button type="button" class="${cls}" data-rig-run="${esc(a.id)}"${off ? ' disabled' : ''}>${busy ? '<span class="rig-act-spin" aria-hidden="true"></span> ' : ''}${esc(a.label)}</button>
+            ${a.secondary ? `<button type="button" class="btn btn-sm" data-rig-secondary="${esc(a.id)}"${off ? ' disabled' : ''}>${esc(a.secondary.label)}</button>` : ''}
+          </div>
+          ${a.description ? `<div class="rig-act-desc muted">${esc(a.description)}</div>` : ''}
+          ${!a.enabled && a.disabledReason ? `<div class="rig-act-reason">${esc(a.disabledReason)}</div>` : ''}
+          ${rigUi.confirmId === a.id ? `<div class="rig-act-confirm"><div>${esc(a.description || `Run "${a.label}"?`)}</div><div class="flex-row mt-8"><button type="button" class="${a.danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary'}" data-rig-confirm="${esc(a.id)}"${offline ? ' disabled' : ''}>Confirm: ${esc(a.label)}</button><button type="button" class="btn btn-sm" data-rig-cancel="${esc(a.id)}">Cancel</button></div></div>` : ''}
+          ${rigResultHtml(res)}
+        </div>`;
+      }
+      html += '</div>';
+    }
+    listEl.innerHTML = html;
+  }
+
+  async function runRigAction(id, { confirmed = false, body = null } = {}) {
+    if (!api.runRigAction || rigUi.pending.has(id)) return;
+    rigUi.confirmId = null;
+    rigUi.pending.add(id);
+    delete rigUi.results[id];
+    renderRigActionsDialog();
+    try {
+      const res = await api.runRigAction(id, { confirmed, body });
+      if (res) rigUi.results[id] = { ok: res.ok === true, message: res.message || '', details: res.details || [] };
+    } catch (err) {
+      rigUi.results[id] = { ok: false, message: 'Action failed to send.', details: [] };
+    } finally {
+      rigUi.pending.delete(id);
+      renderRigActionsDialog();
+    }
+  }
+
+  function initRigActionsUi() {
+    const open = () => { if (rigUi.actions.length) openDialog('dlg-rig-actions'); };
+    const pill = $('pill-rig');
+    if (pill) {
+      pill.addEventListener('click', () => { if (pill.classList.contains('pill-clickable')) open(); });
+      pill.addEventListener('keydown', (ev) => {
+        if ((ev.key === 'Enter' || ev.key === ' ') && pill.classList.contains('pill-clickable')) { ev.preventDefault(); open(); }
+      });
+    }
+    $('btn-settings-open-rig-actions')?.addEventListener('click', () => { closeDialog('dlg-settings'); open(); });
+    $('rig-actions-list')?.addEventListener('click', (ev) => {
+      const t = ev.target.closest('button');
+      if (!t || t.disabled) return;
+      const find = (id) => rigUi.actions.find((a) => a.id === id);
+      if (t.dataset.rigRun) {
+        const a = find(t.dataset.rigRun);
+        if (!a) return;
+        if (a.confirm) { rigUi.confirmId = a.id; renderRigActionsDialog(); } else runRigAction(a.id);
+      } else if (t.dataset.rigSecondary) {
+        const a = find(t.dataset.rigSecondary);
+        if (a?.secondary) runRigAction(a.id, { confirmed: false, body: a.secondary.body });
+      } else if (t.dataset.rigConfirm) {
+        runRigAction(t.dataset.rigConfirm, { confirmed: true });
+      } else if (t.dataset.rigCancel) {
+        rigUi.confirmId = null;
+        renderRigActionsDialog();
+      }
+    });
+    $('dlg-rig-actions')?.addEventListener('close', () => { rigUi.confirmId = null; });
+  }
+
   // ==================== ONE-CLICK RIG UPDATER ====================
   const updateUiState = {
     status: null,
@@ -5851,6 +5983,7 @@
   $('bag-cal-btn').onclick = () => openDialog('dlg-cal');
   $('btn-csv').onclick = () => openDialog('dlg-csv');
   $('btn-settings').onclick = () => openSettingsAtTab('general');
+  initRigActionsUi();
   if ($('btn-updates')) $('btn-updates').onclick = () => openDialog('dlg-updates');
   if ($('btn-settings-open-updates')) {
     $('btn-settings-open-updates').onclick = () => {
@@ -6588,6 +6721,13 @@
     });
     api.onAutoSwitch?.((info) => {
       if (info?.result?.ok) showToast(`Auto-Switched GSPro → ${info.target} (${Math.round(info.confidence)}%)`);
+    });
+    api.onRigActionProgress?.((evt) => {
+      if (!evt || !evt.id) return;
+      if ((evt.state === 'done' || evt.state === 'error') && !rigUi.pending.has(evt.id)) {
+        rigUi.results[evt.id] = { ok: evt.state === 'done', message: evt.message || '', details: evt.details || [] };
+      }
+      if ($('dlg-rig-actions')?.open) renderRigActionsDialog();
     });
     api.onUpdateStatus?.((st) => {
       if (st && typeof st === 'object' && !st.busy) {

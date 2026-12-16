@@ -9,6 +9,7 @@ const http = require('node:http');
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, screen } = require('electron');
 
 const engine = require('./engine');
+const rigActionsLib = require('./engine/rigActions');
 const { densityAltitudeFt, AERO_CALIBRATION } = require('./engine/physics');
 
 // Altitude may be negative: it is a pressure altitude, and on a high-pressure day the Launch Pro's barometer
@@ -41,6 +42,10 @@ const { checkIngestHeaders, parseIngestBody, ingestBallSpeed, MAX_INGEST_BYTES }
 const { createRigUpdater } = require('./engine/rigUpdater');
 
 const SIMWATCH_HOST = '127.0.0.1';
+// Optional host action token for the generic "Rig controls" panel (docs/RIG_ACTIONS.md).
+// Read here only; it is never placed in a snapshot or sent to the renderer.
+const RIG_ACTION_TOKEN = (process.env.SIMWATCH_ACTION_TOKEN || '').trim();
+const RIG_ACTIONS_MIN_INTERVAL_MS = 2000;
 const ENV_SIMWATCH_PORT = process.env.SIMWATCH_PORT ? Number(process.env.SIMWATCH_PORT) : null;
 const ENV_OBS_PORT = process.env.SHOTLAB_OBS_PORT ? Number(process.env.SHOTLAB_OBS_PORT) : null;
 const SIMWATCH_PORT = Number.isFinite(ENV_SIMWATCH_PORT) && ENV_SIMWATCH_PORT > 0 ? ENV_SIMWATCH_PORT : 8765;
@@ -565,6 +570,7 @@ const runtime = {
   bridgeSource: null, // companion bridge's shot-source status (see sanitizeBridgeSource)
   bridgePipeline: null,
   rigHealth: null, // SimWatch watchdog verdict: { state, all_ok, failing[], ts }
+  rigActions: null, // host-advertised rig actions (sanitized); null = none/hidden
   hotkeys: [], // SimWatch global hotkeys: [{ action, keys, label, state }] (from /api/status)
   replayStatus: null, // SimWatch post-shot replay: { mode: 'auto'|'off', enabled } (from /api/status + `replay` events)
   gsproClub: null,
@@ -1446,6 +1452,7 @@ function getSnapshot() {
     bridgeSourceOk: Boolean(runtime.bridgeSource && runtime.bridgeSource.ok),
     bridgeSource: runtime.bridgeSource,
     rigHealth: runtime.bridgeConnected ? runtime.rigHealth : null,
+    rigActions: runtime.bridgeConnected && runtime.rigActions && runtime.rigActions.length ? runtime.rigActions : null,
     hotkeys: runtime.bridgeConnected ? runtime.hotkeys : [],
     replayStatus: runtime.bridgeConnected ? runtime.replayStatus : null,
     gsproClub: runtime.gsproClub,
@@ -2151,12 +2158,67 @@ function refreshHotkeysFromBridge() {
   });
 }
 
+let rigActionsFetchedAt = 0;
+let rigActionsFetchTimer = null;
+
+function broadcastRigActionProgress(evt) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.webContents.send('shotlab:rig-action-progress', evt); } catch { /* window closing */ }
+  }
+}
+
+/** Small JSON request helper for the action endpoints. Resolves { status, doc } or { status: 0 } on network error. */
+function rigActionRequest({ options, payload }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = (v) => { if (!settled) { settled = true; resolve(v); } };
+    const req = http.request(options, (res) => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { if (raw.length < 1_000_000) raw += c; });
+      res.on('error', () => settle({ status: 0, doc: null }));
+      res.on('end', () => {
+        let doc = null;
+        try { doc = raw ? JSON.parse(raw) : null; } catch { doc = null; }
+        settle({ status: res.statusCode || 0, doc });
+      });
+    });
+    req.on('error', () => settle({ status: 0, doc: null }));
+    req.on('timeout', () => { settle({ status: 0, doc: null }); req.destroy(); });
+    if (payload !== null && payload !== undefined) req.write(payload);
+    req.end();
+  });
+}
+
+/** Fetch the host's action list. Throttled; no-op without a token or bridge. */
+function refreshRigActions({ force = false } = {}) {
+  if (!RIG_ACTION_TOKEN || shuttingDown || !runtime.bridgeConnected) return;
+  const wait = RIG_ACTIONS_MIN_INTERVAL_MS - (Date.now() - rigActionsFetchedAt);
+  if (!force && wait > 0) {
+    if (!rigActionsFetchTimer) {
+      rigActionsFetchTimer = setTimeout(() => { rigActionsFetchTimer = null; refreshRigActions({ force: true }); }, wait);
+    }
+    return;
+  }
+  rigActionsFetchedAt = Date.now();
+  const built = rigActionsLib.buildActionRequest({ host: SIMWATCH_HOST, port: runtime.settings.simwatchPort, token: RIG_ACTION_TOKEN });
+  rigActionRequest(built).then(({ status, doc }) => {
+    if (!runtime.bridgeConnected) return;
+    const next = status === 200 ? rigActionsLib.sanitizeActionList(doc) : [];
+    const prev = JSON.stringify(runtime.rigActions);
+    runtime.rigActions = next;
+    if (JSON.stringify(next) !== prev) notifyAll('state');
+  });
+}
+
 function handleBridgeDisconnect() {
   releaseGsproSwitchLock();
   runtime.bridgeConnected = false;
   runtime.bridgeSource = null;
   runtime.bridgePipeline = null;
   runtime.rigHealth = null;
+  runtime.rigActions = null;
+  rigActionsFetchedAt = 0;
   runtime.gsproClub = null;
   runtime.replayStatus = null;
   hasSyncedBridgeContext = false;
@@ -2247,6 +2309,7 @@ function connectToSimWatchBridge() {
       notifyAll('state');
       fetchTodaysShotsFromBridge();
       refreshHotkeysFromBridge().then(() => notifyAll('state'));
+      refreshRigActions({ force: true });
 
       let buffer = '';
       let currentEvent = 'message';
@@ -2313,6 +2376,15 @@ function connectToSimWatchBridge() {
               applyAdultBridgeContext(doc.context, hasSyncedBridgeContext);
             }
             notifyAll('state');
+            refreshRigActions();
+          } else if (evt === 'action') {
+            const aevt = rigActionsLib.sanitizeActionEvent(doc);
+            if (aevt) {
+              runtime.rigActions = rigActionsLib.applyActionEvent(runtime.rigActions, aevt);
+              broadcastRigActionProgress(aevt);
+              notifyAll('state');
+              if (aevt.state === 'done' || aevt.state === 'error') refreshRigActions();
+            }
           } else if (evt === 'context') {
             if (!runtime.kidsMode && runtime.shotRoutingMode !== 'gamelab_arcade') {
               const ctx = (doc && doc.context && typeof doc.context === 'object') ? doc.context : doc;
@@ -4065,6 +4137,29 @@ function setupIpc() {
     });
     req.end();
   }));
+
+  ipcMain.handle('shotlab:run-rig-action', async (_e, payload = {}) => {
+    const p = isPlainObj(payload) ? payload : {};
+    if (!RIG_ACTION_TOKEN || !runtime.bridgeConnected) {
+      return { ok: false, status: 0, message: 'Rig is not connected.' };
+    }
+    if (typeof p.id !== 'string' || !rigActionsLib.ID_RE.test(p.id)) {
+      return { ok: false, status: 0, message: 'Invalid action id.' };
+    }
+    const built = rigActionsLib.buildActionRequest({
+      host: SIMWATCH_HOST,
+      port: runtime.settings.simwatchPort,
+      token: RIG_ACTION_TOKEN,
+      id: p.id,
+      confirmed: p.confirmed === true,
+      opts: p.opts,
+    });
+    const { status, doc } = await rigActionRequest(built);
+    const result = rigActionsLib.normalizeActionResponse(status, doc);
+    if (status === 0) result.message = 'Rig did not respond.';
+    refreshRigActions({ force: true });
+    return result;
+  });
 
   ipcMain.handle('shotlab:send-bridge-test-shot', (_e, payload = {}) => new Promise((resolve) => {
     const p = isPlainObj(payload) ? payload : {};
