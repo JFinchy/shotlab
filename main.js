@@ -141,6 +141,7 @@ function broadcastUpdateStatus(status) {
 function cleanupResourcesOnExit() {
   shuttingDown = true;
   clearRigActionsTimer();
+  clearRigViewTimer();
   if (bridgeDownTimer) { clearTimeout(bridgeDownTimer); bridgeDownTimer = null; }
   if (updateCheckTimer) {
     clearTimeout(updateCheckTimer);
@@ -2408,7 +2409,8 @@ function refreshRigView({ force = false } = {}) {
   rigActionCall((token) => rigViewLib.buildRigRequest({ host: SIMWATCH_HOST, port: runtime.settings.simwatchPort, token })).then(({ status, doc }) => {
     if (!runtime.bridgeConnected) return;
     rigViewUnsupported = status === 404;
-    setRigDoc(status === 200 ? rigViewLib.sanitizeRigDoc(doc) : null);
+    if (status === 200) setRigDoc(rigViewLib.sanitizeRigDoc(doc));
+    else if (status === 404) setRigDoc(null); // older host: flat actions UI. A transient failure keeps the last view.
   });
 }
 

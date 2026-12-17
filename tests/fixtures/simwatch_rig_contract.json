@@ -1,0 +1,291 @@
+{
+  "_comment": "Shape captured from a real SimWatch /api/rig + /api/actions response; labels, ids and text replaced with neutral placeholders.",
+  "rig": {
+    "components": [
+      {
+        "id": "device",
+        "label": "Device",
+        "state": "ok",
+        "detail": "Running",
+        "actions": [
+          "reconnect-device"
+        ]
+      },
+      {
+        "id": "host-a",
+        "label": "Host app A",
+        "state": "down",
+        "detail": "Not running",
+        "actions": [
+          "start-host-a"
+        ]
+      },
+      {
+        "id": "host-b",
+        "label": "Host app B",
+        "state": "ok",
+        "detail": "Running",
+        "actions": [
+          "restart-host-b"
+        ]
+      },
+      {
+        "id": "link",
+        "label": "Link",
+        "state": "down",
+        "detail": "Not running",
+        "actions": [
+          "restart-link-app"
+        ]
+      },
+      {
+        "id": "sim",
+        "label": "Simulator",
+        "state": "starting",
+        "detail": "Starting...",
+        "actions": [
+          "start-sim",
+          "restart-sim"
+        ]
+      },
+      {
+        "id": "cameras",
+        "label": "Cameras",
+        "state": "ok",
+        "detail": "Running",
+        "actions": [
+          "restart-cameras"
+        ]
+      },
+      {
+        "id": "overlay",
+        "label": "Overlay",
+        "state": "down",
+        "detail": "Not running",
+        "actions": [
+          "restart-overlay"
+        ]
+      },
+      {
+        "id": "viewer",
+        "label": "Viewer",
+        "state": "ok",
+        "detail": "Running",
+        "actions": []
+      }
+    ],
+    "help": [
+      {
+        "title": "How (placeholder)",
+        "body": "Placeholder help text.\nSecond line."
+      },
+      {
+        "title": "While (placeholder)",
+        "body": "Placeholder help text.\nSecond line."
+      },
+      {
+        "title": "Buttons (placeholder)",
+        "body": "Placeholder help text.\nSecond line."
+      },
+      {
+        "title": "If (placeholder)",
+        "body": "Placeholder help text.\nSecond line."
+      }
+    ],
+    "rigOp": {
+      "id": "start-rig",
+      "step": "Step 3/6: Simulator",
+      "running": true
+    }
+  },
+  "actions": {
+    "actions": [
+      {
+        "id": "check-rig",
+        "label": "Check rig",
+        "description": "Placeholder description.",
+        "group": "Diagnose",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": null,
+        "component": null,
+        "secondary": null
+      },
+      {
+        "id": "test-shot",
+        "label": "Test shot",
+        "description": "Placeholder description.",
+        "group": "Diagnose",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": null,
+        "component": null
+      },
+      {
+        "id": "reconnect-device",
+        "label": "Action reconnect-device",
+        "description": "Placeholder description.",
+        "group": "Recover",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": "device"
+      },
+      {
+        "id": "restart-cameras",
+        "label": "Restart cameras",
+        "description": "Placeholder description.",
+        "group": "Recover",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": "cameras"
+      },
+      {
+        "id": "restart-link",
+        "label": "Action restart-link",
+        "description": "Placeholder description.",
+        "group": "Recover",
+        "confirm": true,
+        "danger": true,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": null
+      },
+      {
+        "id": "pause",
+        "label": "Pause watchdog",
+        "description": "Placeholder description.",
+        "group": "Watchdog",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": null,
+        "component": null
+      },
+      {
+        "id": "start-rig",
+        "label": "Start everything",
+        "description": "Placeholder description.",
+        "group": "Start",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": true,
+        "disabledReason": null,
+        "lastResult": null,
+        "component": null,
+        "primary": true
+      },
+      {
+        "id": "fix-connections",
+        "label": "Fix connections",
+        "description": "Placeholder description.",
+        "group": "Recover",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": null,
+        "primary": true
+      },
+      {
+        "id": "start-host-a",
+        "label": "Action start-host-a",
+        "description": "Placeholder description.",
+        "group": "Start",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": "host-a"
+      },
+      {
+        "id": "restart-host-b",
+        "label": "Action restart-host-b",
+        "description": "Placeholder description.",
+        "group": "Recover",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": "host-b"
+      },
+      {
+        "id": "restart-link-app",
+        "label": "Action restart-link-app",
+        "description": "Placeholder description.",
+        "group": "Recover",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": "link"
+      },
+      {
+        "id": "start-sim",
+        "label": "Action start-sim",
+        "description": "Placeholder description.",
+        "group": "Start",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": "sim"
+      },
+      {
+        "id": "restart-sim",
+        "label": "Action restart-sim",
+        "description": "Placeholder description.",
+        "group": "Recover",
+        "confirm": true,
+        "danger": true,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": "sim",
+        "confirmText": "Restarting the simulator ends your current round."
+      },
+      {
+        "id": "restart-overlay",
+        "label": "Restart overlay",
+        "description": "Placeholder description.",
+        "group": "Recover",
+        "confirm": false,
+        "danger": false,
+        "running": false,
+        "enabled": false,
+        "disabledReason": "Placeholder reason.",
+        "lastResult": null,
+        "component": "overlay"
+      }
+    ]
+  }
+}

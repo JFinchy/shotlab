@@ -14,7 +14,7 @@ const nodePath = require('node:path');
 const ID_RE = /^[a-z0-9-]{1,40}$/;
 const MAX_ACTIONS = 40;
 const MAX_DETAILS = 200;
-const LIMITS = { label: 80, description: 400, group: 40, message: 600, reason: 300, status: 16, item: 120, detail: 400 };
+const LIMITS = { label: 80, description: 400, group: 40, message: 600, reason: 300, confirmText: 300, status: 16, item: 120, detail: 400 };
 const EVENT_STATES = new Set(['queued', 'running', 'done', 'error']);
 const DETAIL_STATUSES = new Set(['pass', 'warn', 'fail', 'info']);
 
@@ -98,6 +98,7 @@ function sanitizeAction(raw) {
     component: typeof raw.component === 'string' && ID_RE.test(raw.component) ? raw.component : '',
     primary: raw.primary === true,
     confirm: raw.confirm === true,
+    confirmText: str(raw.confirmText, LIMITS.confirmText),
     danger: raw.danger === true,
     running: raw.running === true,
     enabled,

@@ -4603,7 +4603,7 @@
 
   function rigConfirmHtml(a, offline) {
     if (rigUi.confirmId !== a.id) return '';
-    return `<div class="rig-act-confirm"><div>${esc(a.description || `Run "${a.label}"?`)}</div><div class="flex-row mt-8"><button type="button" class="${a.danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary'}" data-rig-confirm="${esc(a.id)}"${offline ? ' disabled' : ''}>Confirm: ${esc(a.label)}</button><button type="button" class="btn btn-sm" data-rig-cancel="${esc(a.id)}">Cancel</button></div></div>`;
+    return `<div class="rig-act-confirm"><div>${esc(a.confirmText || a.description || `Run "${a.label}"?`)}</div><div class="flex-row mt-8"><button type="button" class="${a.danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary'}" data-rig-confirm="${esc(a.id)}"${offline ? ' disabled' : ''}>Confirm: ${esc(a.label)}</button><button type="button" class="btn btn-sm" data-rig-cancel="${esc(a.id)}">Cancel</button></div></div>`;
   }
 
   function rigGroupedHtml(groups, offline) {
@@ -4680,7 +4680,7 @@
       const op = view.rigOp;
       const running = Boolean(op && op.running && !offline);
       opEl.classList.toggle('hidden', !running);
-      opEl.innerHTML = running ? `<span class="rig-act-spin" aria-hidden="true"></span><span>Starting… ${esc(op.step)}</span>` : '';
+      opEl.innerHTML = running ? `<span class="rig-act-spin" aria-hidden="true"></span><span>Working… ${esc(op.step)}</span>` : '';
       compEl.innerHTML = view.components.map((c) => rigComponentHtml(c, offline)).join('');
       listHtml = rigGroupedHtml(view.other.map((g) => [g.group, g.actions]), offline);
       const hasHelp = view.help.length > 0;

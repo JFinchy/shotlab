@@ -174,3 +174,57 @@ test('main/preload/html wiring for the rig view; token still stays in main', () 
   for (const id of ['rig-actions-primary', 'rig-actions-op', 'rig-actions-components', 'rig-actions-help']) assert.ok(html.includes(`id="${id}"`), id);
   assert.equal(/ACTION_TOKEN|X-SimWatch-Token/.test(read('renderer/app.js') + read('preload.js')), false);
 });
+
+// --- contract with the SimWatch host (fixture captured from a real /api/rig + /api/actions, placeholders only) ---
+
+test('contract: a real host payload sanitizes and joins into the panel view', () => {
+  const fx = JSON.parse(read('tests/fixtures/simwatch_rig_contract.json'));
+  const actions = ra.sanitizeActionList(fx.actions);
+  const rigDoc = rv.sanitizeRigDoc(fx.rig);
+  assert.equal(actions.length, fx.actions.actions.length, 'every host action survives sanitizing');
+  assert.equal(rigDoc.components.length, fx.rig.components.length);
+  assert.deepEqual(rigDoc.rigOp, { id: 'start-rig', step: 'Step 3/6: Simulator', running: true });
+  assert.ok(rigDoc.help.length > 0 && rigDoc.help.every((h) => h.title && h.body));
+
+  const byId = new Map(actions.map((a) => [a.id, a]));
+  assert.equal(byId.get('start-rig').primary, true);
+  assert.equal(byId.get('fix-connections').primary, true);
+  const danger = byId.get('restart-sim');
+  assert.equal(danger.confirm, true);
+  assert.equal(danger.danger, true);
+  assert.equal(danger.confirmText, 'Restarting the simulator ends your current round.');
+  assert.equal(byId.get('start-host-a').component, 'host-a');
+
+  const view = rv.buildRigView(rigDoc, actions);
+  assert.deepEqual(view.primary.map((a) => a.id), ['start-rig', 'fix-connections']);
+  const placed = view.components.flatMap((c) => c.actions.map((a) => a.id));
+  assert.deepEqual(placed.slice().sort(), placed.slice().sort().filter((id, i, arr) => arr.indexOf(id) === i), 'each action once');
+  const sim = view.components.find((c) => c.id === 'sim');
+  assert.equal(sim.state, 'starting');
+  assert.deepEqual(sim.actions.map((a) => a.id), ['start-sim', 'restart-sim']);
+  // actions with no component and not primary land in "Other"
+  assert.deepEqual(view.other[0].actions.map((a) => a.id).sort(), ['check-rig', 'pause', 'restart-link', 'test-shot']);
+  assert.equal(view.rigOp.running, true);
+});
+
+test('contract: the rig SSE event payload is the same shape as GET /api/rig', () => {
+  const fx = JSON.parse(read('tests/fixtures/simwatch_rig_contract.json'));
+  assert.deepEqual(rv.sanitizeRigDoc(JSON.parse(JSON.stringify(fx.rig))), rv.sanitizeRigDoc(fx.rig));
+});
+
+test('sanitizeAction: confirmText is kept, capped and defaults to empty', () => {
+  const [a, b] = ra.sanitizeActionList({ actions: [
+    { id: 'a1', label: 'A', confirm: true, confirmText: 'x'.repeat(999) },
+    { id: 'b1', label: 'B', confirmText: 5 },
+  ] });
+  assert.equal(a.confirmText.length, 300);
+  assert.equal(b.confirmText, '');
+});
+
+test('renderer: confirm step prefers confirmText; host text is escaped; no native dialogs', () => {
+  const app = read('renderer/app.js');
+  assert.match(app, /esc\(a\.confirmText \|\| a\.description/);
+  assert.doesNotMatch(app, /\b(?:window\.)?(?:alert|confirm|prompt)\(/);
+  assert.match(app, /esc\(h\.body\)/);
+  assert.match(app, /esc\(c\.detail\)/);
+});

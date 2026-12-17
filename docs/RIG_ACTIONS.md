@@ -86,6 +86,7 @@ Every request carries `X-SimWatch-Token: <token from SIMWATCH_ACTION_TOKEN_FILE>
 | `running` | `true` shows a spinner and disables the button. |
 | `enabled`, `disabledReason` | When `enabled` is false the button is disabled and the reason is shown. |
 | `lastResult` | Optional `{ok, message, ts, details?}` shown until a newer result arrives. |
+| `confirmText` | Optional, max 300 chars. Shown in the confirm step of an action with `confirm: true` instead of `description`. |
 | `component` | Optional component id (same id syntax). Attaches the action to that component in the panel (see `/api/rig`). |
 | `primary` | Optional boolean. `true` puts the action in the panel's top row of main buttons. |
 | `secondary` | Optional `{label, body}`. Renders a second, smaller button that POSTs `body` (flat object of booleans, numbers or short strings, max 8 keys). |
@@ -147,7 +148,7 @@ host) keeps the flat, grouped actions list described above.
 | `components[].state` | `ok`, `warn`, `down`, `starting` or `unknown` (anything else becomes `unknown`). Drawn as a green / amber / red / spinner / grey dot. |
 | `components[].actions` | Action ids shown under that component, in that order. Ids that are not in `/api/actions` are ignored. Actions that carry a matching `component` field but are not listed are appended. |
 | `help[]` | At most 20 `{title, body}` sections (body max 2000 chars), rendered as plain text (line breaks kept, never as markup) in a collapsible "How your rig works" section. |
-| `rigOp` | `null`, or `{id, step, running}`. While `running`, the panel shows a progress line "Starting... <step>". |
+| `rigOp` | `null`, or `{id, step, running}`. While `running`, the panel shows a progress line "Working... <step>". |
 
 Panel layout when components are present: a top row of **primary** buttons, the progress line, the component list
 (dot, label, detail, that component's action buttons with the usual danger styling, confirm step, spinner and inline
