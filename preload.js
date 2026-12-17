@@ -89,6 +89,8 @@ contextBridge.exposeInMainWorld('shotlabAPI', {
     return () => ipcRenderer.removeListener('shotlab:autoswitch', handler);
   },
 
+  startSimWatch: () => ipcRenderer.invoke('shotlab:start-simwatch'),
+
   // Generic host-provided "Rig controls" (docs/RIG_ACTIONS.md). The action token stays in main.
   runRigAction: (id, opts) => ipcRenderer.invoke('shotlab:run-rig-action', { id, confirmed: Boolean(opts && opts.confirmed), opts: opts && opts.body }),
   onRigActionProgress: (cb) => {

@@ -116,6 +116,7 @@
   let lastRangeShotKey = null;
   let last3dShotKey = null;
   let toastTimer = null;
+  let lastDropNoticeSeq = null; // last bridgeDropNoticeSeq seen (null until the first snapshot)
 
   function disposeRange3dStage() {
     try { rangeStage3d?.dispose?.(); } catch (_) {}
@@ -1339,9 +1340,27 @@
     if (snap.bridgeConnected) {
       pillBridge.className = 'pill pill-live';
       pillBridge.innerHTML = `<span class="dot"></span> Bridge :${esc(port)}`;
+    } else if (snap.simwatchPill && snap.simwatchPill.kind === 'simwatch-down') {
+      pillBridge.className = 'pill pill-warn pill-btn';
+      pillBridge.innerHTML = `<span class="dot"></span> ${esc(snap.simwatchPill.label)}`;
+      pillBridge.title = snap.simwatchPill.title || '';
+      pillBridge.setAttribute('role', 'button');
+      pillBridge.tabIndex = 0;
     } else {
       pillBridge.className = 'pill pill-warn';
       pillBridge.innerHTML = `<span class="dot"></span> Bridge Offline`;
+    }
+    if (!(snap.simwatchPill && snap.simwatchPill.kind === 'simwatch-down') || snap.bridgeConnected) {
+      pillBridge.removeAttribute('role');
+      pillBridge.removeAttribute('tabindex');
+      pillBridge.title = '';
+    }
+    if (snap.bridgeConnected) closeDialog('dlg-simwatch'); // it started: drop the panel
+    if (snap.bridgeDropNoticeSeq > lastDropNoticeSeq) {
+      if (lastDropNoticeSeq !== null) showToast('SimWatch stopped \u2014 shots won\'t be captured.', { durationMs: 8000 });
+      lastDropNoticeSeq = snap.bridgeDropNoticeSeq;
+    } else if (lastDropNoticeSeq === null) {
+      lastDropNoticeSeq = snap.bridgeDropNoticeSeq || 0;
     }
     const pillSource = $('pill-source');
     const sourceOk = Boolean(snap.bridgeConnected && snap.bridgeSourceOk);
@@ -6018,6 +6037,36 @@
     if (activeMode === 'plan') loadPlanTab();
     else if (activeMode === 'review') loadReviewTab();
     else if (activeMode === 'bag') loadBagTab();
+  };
+
+  const openSimWatchPanel = () => {
+    const pill = $('pill-bridge');
+    if (!pill || pill.getAttribute('role') !== 'button') return;
+    const btn = $('btn-start-simwatch');
+    const msg = $('simwatch-start-msg');
+    msg.textContent = '';
+    btn.disabled = false;
+    btn.hidden = !(state && state.canStartSimWatch && HAS_IPC && typeof api.startSimWatch === 'function');
+    if (btn.hidden) msg.textContent = 'Start SimWatch from its folder: run_simwatch.bat';
+    openDialog('dlg-simwatch');
+  };
+  $('pill-bridge').onclick = openSimWatchPanel;
+  $('pill-bridge').onkeydown = (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openSimWatchPanel(); }
+  };
+  $('btn-start-simwatch').onclick = async () => {
+    const btn = $('btn-start-simwatch');
+    const msg = $('simwatch-start-msg');
+    btn.disabled = true;
+    msg.textContent = 'Starting\u2026';
+    try {
+      const res = await api.startSimWatch();
+      msg.textContent = (res && res.message) || '';
+      if (!res || !res.ok) btn.disabled = res && res.reason === 'failed' ? false : btn.disabled;
+    } catch {
+      msg.textContent = 'Start SimWatch from its folder: run_simwatch.bat';
+      btn.disabled = false;
+    }
   };
 
   $('btn-obs').onclick = () => openDialog('dlg-obs');

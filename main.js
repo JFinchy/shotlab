@@ -47,9 +47,11 @@ const SIMWATCH_HOST = '127.0.0.1';
 // re-read once on a 401. Read here only: never placed in a snapshot, sent to the renderer or logged.
 // When the env var is absent (ShotLab opened from a desktop shortcut, not launched by SimWatch) and a SimWatch
 // companion is detected, fall back to the default file SimWatch writes, if it exists.
+const COMPANION_DETECTED = require('./companionRoot').companionIsSimWatch(process.env);
+const companionStatus = require('./engine/companionStatus');
 const rigTokenSource = rigActionsLib.createTokenSource(rigActionsLib.resolveTokenFile({
   env: process.env,
-  companionDetected: require('./companionRoot').companionIsSimWatch(process.env),
+  companionDetected: COMPANION_DETECTED,
 }));
 const RIG_ACTIONS_MIN_INTERVAL_MS = 2000;
 const ENV_SIMWATCH_PORT = process.env.SIMWATCH_PORT ? Number(process.env.SIMWATCH_PORT) : null;
@@ -138,6 +140,7 @@ function broadcastUpdateStatus(status) {
 function cleanupResourcesOnExit() {
   shuttingDown = true;
   clearRigActionsTimer();
+  if (bridgeDownTimer) { clearTimeout(bridgeDownTimer); bridgeDownTimer = null; }
   if (updateCheckTimer) {
     clearTimeout(updateCheckTimer);
     updateCheckTimer = null;
@@ -574,6 +577,12 @@ function sanitizeStudioState(patch = {}, prev = defaultStudioState()) {
 
 const runtime = {
   bridgeConnected: false,
+  bridgeDownSince: Date.now(), // ms epoch the bridge last went (or started) offline; null while connected
+  bridgeConnectedAt: null,
+  bridgeEverConnected: false,
+  bridgeDropNoticeSeq: 0, // bumped when the renderer should toast that SimWatch stopped
+  lastDropToastAt: null,
+  lastSimWatchStartAt: null,
   bridgeSource: null, // companion bridge's shot-source status (see sanitizeBridgeSource)
   bridgePipeline: null,
   rigHealth: null, // SimWatch watchdog verdict: { state, all_ok, failing[], ts }
@@ -1565,6 +1574,18 @@ function getSnapshot() {
 
   return {
     bridgeConnected: runtime.bridgeConnected,
+    companionDetected: COMPANION_DETECTED,
+    bridgeDownSince: runtime.bridgeDownSince,
+    bridgeEverConnected: runtime.bridgeEverConnected,
+    bridgeDropNoticeSeq: runtime.bridgeDropNoticeSeq,
+    simwatchPill: companionStatus.computePillState({
+      companionDetected: COMPANION_DETECTED,
+      bridgeConnected: runtime.bridgeConnected,
+      downSinceMs: runtime.bridgeDownSince,
+      nowMs: Date.now(),
+      everConnected: runtime.bridgeEverConnected,
+    }),
+    canStartSimWatch: COMPANION_DETECTED && companionStatus.buildStartCommand() !== null,
     bridgeSourceOk: Boolean(runtime.bridgeSource && runtime.bridgeSource.ok),
     bridgeSource: runtime.bridgeSource,
     rigHealth: runtime.bridgeConnected ? runtime.rigHealth : null,
@@ -2354,9 +2375,33 @@ function refreshRigActions({ force = false } = {}) {
   });
 }
 
+let bridgeDownTimer = null;
+
 function handleBridgeDisconnect() {
   releaseGsproSwitchLock();
+  const wasConnected = runtime.bridgeConnected;
   runtime.bridgeConnected = false;
+  if (wasConnected || runtime.bridgeDownSince == null) {
+    runtime.bridgeDownSince = Date.now();
+    const nowMs = Date.now();
+    if (wasConnected && !shuttingDown && companionStatus.shouldToastDrop({
+      connectedAtMs: runtime.bridgeConnectedAt, nowMs, lastToastMs: runtime.lastDropToastAt,
+    })) {
+      runtime.lastDropToastAt = nowMs;
+      runtime.bridgeDropNoticeSeq += 1;
+    }
+  }
+  runtime.bridgeConnectedAt = null;
+  // Re-render once the "down long enough" threshold passes (no other event fires while the bridge stays down).
+  // Reconnect attempts call this repeatedly while the bridge stays down: keep the first timer (resetting it on every
+  // failed attempt could postpone the re-render forever).
+  if (!bridgeDownTimer) {
+    const remaining = Math.max(0, companionStatus.DOWN_NOTICE_AFTER_MS - (Date.now() - runtime.bridgeDownSince));
+    bridgeDownTimer = setTimeout(() => {
+      bridgeDownTimer = null;
+      if (!runtime.bridgeConnected && !shuttingDown) notifyAll('state');
+    }, remaining + 500);
+  }
   runtime.bridgeSource = null;
   runtime.bridgePipeline = null;
   runtime.rigHealth = null;
@@ -2449,6 +2494,10 @@ function connectToSimWatchBridge() {
       armIdleTimer();
 
       runtime.bridgeConnected = true;
+      runtime.bridgeEverConnected = true;
+      runtime.bridgeDownSince = null;
+      runtime.bridgeConnectedAt = Date.now();
+      if (bridgeDownTimer) { clearTimeout(bridgeDownTimer); bridgeDownTimer = null; }
       hasSyncedBridgeContext = false;
       bridgeWasKidsZone = false;
       bridgeWasGameLabArcade = false;
@@ -4338,6 +4387,27 @@ function setupIpc() {
       req.destroy();
     });
     req.end();
+  }));
+
+  // Start the SimWatch Windows scheduled task (docs/RIG_ACTIONS.md). Fixed args, no shell, rate limited.
+  ipcMain.handle('shotlab:start-simwatch', () => new Promise((resolve) => {
+    const cmd = COMPANION_DETECTED ? companionStatus.buildStartCommand() : null;
+    if (!cmd) return resolve({ ok: false, reason: 'unsupported', message: companionStatus.FALLBACK_TEXT });
+    if (runtime.bridgeConnected) return resolve({ ok: true, message: 'SimWatch is already running.' });
+    const nowMs = Date.now();
+    if (!companionStatus.canAttemptStart({ nowMs, lastStartMs: runtime.lastSimWatchStartAt })) {
+      return resolve({ ok: false, reason: 'rate-limited', message: 'Start was just requested. Give it 30 seconds.' });
+    }
+    runtime.lastSimWatchStartAt = nowMs;
+    // `simwatch.py stop` leaves a marker that makes the task exit at once; this click is an explicit start.
+    companionStatus.clearStopMarker();
+    require('child_process').execFile(cmd.file, cmd.args, cmd.options, (err) => {
+      if (err) {
+        console.warn('[ShotLab] Start SimWatch failed:', err.code || err.message);
+        return resolve({ ok: false, reason: 'failed', message: companionStatus.FALLBACK_TEXT });
+      }
+      resolve({ ok: true, message: 'Starting\u2026 ShotLab will reconnect automatically.' });
+    });
   }));
 
   ipcMain.handle('shotlab:run-rig-action', async (_e, payload = {}) => {
