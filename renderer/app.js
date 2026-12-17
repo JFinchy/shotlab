@@ -1376,6 +1376,13 @@
     pillRig.textContent = rigPaused ? 'Rig: paused' : rh?.state ? `Rig: ${rh.state}` : 'Rig: —';
     pillRig.className = `pill ${!rigPaused && rh?.state === 'healthy' ? 'pill-live' : rh?.state || rigPaused ? 'pill-warn' : 'pill-muted'}`;
     pillRig.title = Array.isArray(rh?.failing) && rh.failing.length ? rh.failing.join('\n') : '';
+    // Host component summary (when offered) wins for the pill state and tooltip; the health logic above is the fallback.
+    const rs = snap.rigSummary;
+    if (rs && !rigPaused) {
+      if (rs.state === 'warn') pillRig.className = 'pill pill-warn';
+      else if (rs.state === 'ok') pillRig.className = 'pill pill-live';
+      if (rs.lines.length) pillRig.title = rs.lines.join('\n');
+    }
     syncRigActions(snap);
 
     $('pill-gspro-club').textContent = `GSPro: ${snap.gsproClub || '—'}`;
@@ -4536,8 +4543,10 @@
     actions: [], // last non-empty list (kept while the bridge is down so the dialog can show "Reconnecting")
     connected: false,
     health: null,
+    view: null, // host component view model (engine/rigView.js buildRigView), or null for the flat list
     pending: new Set(), // action ids with a POST in flight
     confirmId: null,
+    helpOpen: false,
     results: {}, // id -> { ok, message, details } from the latest POST (inline errors too)
   };
 
@@ -4545,6 +4554,7 @@
     const list = Array.isArray(snap?.rigActions) ? snap.rigActions : null;
     rigUi.connected = Boolean(snap?.bridgeConnected);
     rigUi.health = snap?.rigHealth || null;
+    rigUi.view = snap?.rigView || null;
     if (list && list.length) rigUi.actions = list;
     const show = Boolean(list && list.length);
     const pill = $('pill-rig');
@@ -4574,9 +4584,73 @@
     return `${res.message ? `<div class="rig-act-msg ${res.ok ? 'is-ok' : 'is-bad'}" role="status">${esc(res.message)}</div>` : ''}${rows ? `<div class="rig-act-details">${rows}</div>` : ''}`;
   }
 
+  function rigActionRowHtml(a, offline) {
+    const busy = a.running || rigUi.pending.has(a.id);
+    const off = offline || busy || !a.enabled;
+    const res = rigUi.results[a.id] || (a.lastResult ? a.lastResult : null);
+    const cls = a.danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-cyan';
+    return `<div class="rig-act-row sub-well" data-rig-act="${esc(a.id)}">
+          <div class="rig-act-head">
+            <button type="button" class="${cls}" data-rig-run="${esc(a.id)}"${off ? ' disabled' : ''}>${busy ? '<span class="rig-act-spin" aria-hidden="true"></span> ' : ''}${esc(a.label)}</button>
+            ${a.secondary ? `<button type="button" class="btn btn-sm" data-rig-secondary="${esc(a.id)}"${off ? ' disabled' : ''}>${esc(a.secondary.label)}</button>` : ''}
+          </div>
+          ${a.description ? `<div class="rig-act-desc muted">${esc(a.description)}</div>` : ''}
+          ${!a.enabled && a.disabledReason ? `<div class="rig-act-reason">${esc(a.disabledReason)}</div>` : ''}
+          ${rigConfirmHtml(a, offline)}
+          ${rigResultHtml(res)}
+        </div>`;
+  }
+
+  function rigConfirmHtml(a, offline) {
+    if (rigUi.confirmId !== a.id) return '';
+    return `<div class="rig-act-confirm"><div>${esc(a.confirmText || a.description || `Run "${a.label}"?`)}</div><div class="flex-row mt-8"><button type="button" class="${a.danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary'}" data-rig-confirm="${esc(a.id)}"${offline ? ' disabled' : ''}>Confirm: ${esc(a.label)}</button><button type="button" class="btn btn-sm" data-rig-cancel="${esc(a.id)}">Cancel</button></div></div>`;
+  }
+
+  function rigGroupedHtml(groups, offline) {
+    let html = '';
+    for (const [group, items] of groups) {
+      html += `<div class="rig-act-group"><span class="kicker">${esc(group)}</span>`;
+      for (const a of items) html += rigActionRowHtml(a, offline);
+      html += '</div>';
+    }
+    return html;
+  }
+
+  /** Top row of primary buttons; confirm prompts and results for them render underneath. */
+  function rigPrimaryHtml(actions, offline) {
+    const buttons = actions.map((a) => {
+      const busy = a.running || rigUi.pending.has(a.id);
+      const off = offline || busy || !a.enabled;
+      const cls = a.danger ? 'btn btn-danger' : 'btn btn-primary';
+      return `<button type="button" class="${cls}" data-rig-run="${esc(a.id)}"${a.description ? ` title="${esc(a.description)}"` : ''}${off ? ' disabled' : ''}>${busy ? '<span class="rig-act-spin" aria-hidden="true"></span> ' : ''}${esc(a.label)}</button>`;
+    }).join('');
+    const extras = actions.map((a) => {
+      const res = rigUi.results[a.id] || (a.lastResult ? a.lastResult : null);
+      const reason = !a.enabled && a.disabledReason ? `<div class="rig-act-reason">${esc(a.disabledReason)}</div>` : '';
+      const inner = `${reason}${rigConfirmHtml(a, offline)}${rigResultHtml(res)}`;
+      return inner ? `<div class="rig-act-extra" data-rig-act="${esc(a.id)}" style="flex-basis:100%;">${inner}</div>` : '';
+    }).join('');
+    return buttons + extras;
+  }
+
+  function rigComponentHtml(c, offline) {
+    const state = offline ? 'unknown' : c.state;
+    const rows = c.actions.map((a) => rigActionRowHtml(a, offline)).join('');
+    return `<div class="rig-comp sub-well" data-rig-comp="${esc(c.id)}">
+          <div class="rig-comp-head"><span class="rig-dot st-${esc(state)}" role="img" aria-label="${esc(state)}"></span><span class="rig-comp-label">${esc(c.label)}</span></div>
+          ${c.detail ? `<div class="rig-comp-detail muted">${esc(c.detail)}</div>` : ''}
+          ${rows ? `<div class="rig-comp-actions">${rows}</div>` : ''}
+        </div>`;
+  }
+
+  function rigHelpHtml(help) {
+    return `<summary>How your rig works</summary>${help.map((h) => `${h.title ? `<div class="rig-help-title">${esc(h.title)}</div>` : ''}<div class="rig-help-body">${esc(h.body)}</div>`).join('')}`;
+  }
+
   function renderRigActionsDialog() {
     const listEl = $('rig-actions-list');
     if (!listEl) return;
+    const dlg = $('dlg-rig-actions');
     const offline = !rigUi.connected;
     $('rig-actions-reconnect')?.classList.toggle('hidden', !offline);
     const rh = rigUi.health;
@@ -4584,36 +4658,49 @@
     $('rig-actions-health').innerHTML = offline
       ? '<strong>Rig status:</strong> <span class="muted">unknown</span>'
       : `<strong>Rig status:</strong> ${esc(rh?.paused === true ? 'watchdog paused' : (rh?.state || 'unknown'))}${failing.length ? `<ul style="margin:6px 0 0 18px;">${failing.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}`;
-    const groups = new Map();
-    for (const a of rigUi.actions) {
-      if (!groups.has(a.group)) groups.set(a.group, []);
-      groups.get(a.group).push(a);
-    }
-    let html = '';
-    for (const [group, items] of groups) {
-      html += `<div class="rig-act-group"><span class="kicker">${esc(group)}</span>`;
-      for (const a of items) {
-        const busy = a.running || rigUi.pending.has(a.id);
-        const off = offline || busy || !a.enabled;
-        const res = rigUi.results[a.id] || (a.lastResult ? a.lastResult : null);
-        const cls = a.danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-cyan';
-        html += `<div class="rig-act-row sub-well" data-rig-act="${esc(a.id)}">
-          <div class="rig-act-head">
-            <button type="button" class="${cls}" data-rig-run="${esc(a.id)}"${off ? ' disabled' : ''}>${busy ? '<span class="rig-act-spin" aria-hidden="true"></span> ' : ''}${esc(a.label)}</button>
-            ${a.secondary ? `<button type="button" class="btn btn-sm" data-rig-secondary="${esc(a.id)}"${off ? ' disabled' : ''}>${esc(a.secondary.label)}</button>` : ''}
-          </div>
-          ${a.description ? `<div class="rig-act-desc muted">${esc(a.description)}</div>` : ''}
-          ${!a.enabled && a.disabledReason ? `<div class="rig-act-reason">${esc(a.disabledReason)}</div>` : ''}
-          ${rigUi.confirmId === a.id ? `<div class="rig-act-confirm"><div>${esc(a.description || `Run "${a.label}"?`)}</div><div class="flex-row mt-8"><button type="button" class="${a.danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary'}" data-rig-confirm="${esc(a.id)}"${offline ? ' disabled' : ''}>Confirm: ${esc(a.label)}</button><button type="button" class="btn btn-sm" data-rig-cancel="${esc(a.id)}">Cancel</button></div></div>` : ''}
-          ${rigResultHtml(res)}
-        </div>`;
+
+    const view = rigUi.view;
+    // Group the flat fallback (also the layout when the host has no component view).
+    const groupsFrom = (actions) => {
+      const groups = new Map();
+      for (const a of actions) {
+        if (!groups.has(a.group)) groups.set(a.group, []);
+        groups.get(a.group).push(a);
       }
-      html += '</div>';
+      return groups;
+    };
+    const primaryEl = $('rig-actions-primary');
+    const opEl = $('rig-actions-op');
+    const compEl = $('rig-actions-components');
+    const helpEl = $('rig-actions-help');
+    let listHtml;
+    if (view) {
+      primaryEl.innerHTML = rigPrimaryHtml(view.primary, offline);
+      primaryEl.classList.toggle('hidden', !view.primary.length);
+      const op = view.rigOp;
+      const running = Boolean(op && op.running && !offline);
+      opEl.classList.toggle('hidden', !running);
+      opEl.innerHTML = running ? `<span class="rig-act-spin" aria-hidden="true"></span><span>Working… ${esc(op.step)}</span>` : '';
+      compEl.innerHTML = view.components.map((c) => rigComponentHtml(c, offline)).join('');
+      listHtml = rigGroupedHtml(view.other.map((g) => [g.group, g.actions]), offline);
+      const hasHelp = view.help.length > 0;
+      helpEl.classList.toggle('hidden', !hasHelp);
+      helpEl.innerHTML = hasHelp ? rigHelpHtml(view.help) : '';
+      helpEl.open = rigUi.helpOpen;
+    } else {
+      primaryEl.classList.add('hidden');
+      primaryEl.innerHTML = '';
+      opEl.classList.add('hidden');
+      opEl.innerHTML = '';
+      compEl.innerHTML = '';
+      helpEl.classList.add('hidden');
+      helpEl.innerHTML = '';
+      listHtml = rigGroupedHtml(groupsFrom(rigUi.actions), offline);
     }
     // Re-rendering replaces the buttons; keep keyboard focus on the equivalent one.
     const active = document.activeElement;
     let focusSel = null;
-    if (active && listEl.contains(active)) {
+    if (active && dlg && dlg.contains(active)) {
       for (const k of ['rigRun', 'rigSecondary', 'rigConfirm', 'rigCancel']) {
         if (active.dataset && active.dataset[k]) {
           focusSel = `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${CSS.escape(active.dataset[k])}"]`;
@@ -4621,9 +4708,9 @@
         }
       }
     }
-    listEl.innerHTML = html;
+    listEl.innerHTML = listHtml;
     if (focusSel) {
-      const again = listEl.querySelector(focusSel);
+      const again = dlg.querySelector(focusSel);
       if (again && !again.disabled) again.focus();
     }
   }
@@ -4658,7 +4745,7 @@
       });
     }
     $('btn-settings-open-rig-actions')?.addEventListener('click', () => { closeDialog('dlg-settings'); open(); });
-    $('rig-actions-list')?.addEventListener('click', (ev) => {
+    const onRigClick = (ev) => {
       const t = ev.target.closest('button');
       if (!t || t.disabled) return;
       const find = (id) => rigUi.actions.find((a) => a.id === id);
@@ -4675,7 +4762,9 @@
         rigUi.confirmId = null;
         renderRigActionsDialog();
       }
-    });
+    };
+    for (const id of ['rig-actions-primary', 'rig-actions-components', 'rig-actions-list']) $(id)?.addEventListener('click', onRigClick);
+    $('rig-actions-help')?.addEventListener('toggle', () => { rigUi.helpOpen = $('rig-actions-help').open; });
     $('dlg-rig-actions')?.addEventListener('close', () => { rigUi.confirmId = null; });
   }
 

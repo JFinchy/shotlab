@@ -313,7 +313,7 @@ test('host strings are escaped, never trusted as markup; no native dialogs in th
   // Every ${...} interpolation that lands in HTML goes through esc() (or is a literal/boolean/ternary of literals).
   const interps = [...region.matchAll(/\$\{([^{}]|\{[^{}]*\})*\}/g)].map((m) => m[0]);
   const loose = interps.filter((i) => !/esc\(/.test(i) && !/^\$\{CSS\.escape\(/.test(i) && !/^\$\{(off|busy|offline|a\.danger|cls|rows|res\.ok|a\.secondary|rigUi\.confirmId|!a\.enabled|res\.message|group|k\b|k\.|c\b|c\))/.test(i)
-    && !/^\$\{[^}]*\?[^}]*:[^}]*\}$/.test(i) && !/^\$\{rigResultHtml|^\$\{html|^\$\{failing/.test(i));
+    && !/^\$\{[^}]*\?[^}]*:[^}]*\}$/.test(i) && !/^\$\{rig(Result|Confirm)Html\(|^\$\{(reason|inner)\}|^\$\{html|^\$\{failing/.test(i));
   assert.deepEqual(loose, []);
   const preload = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
   assert.equal(/TOKEN/.test(preload), false);
