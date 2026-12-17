@@ -1355,6 +1355,7 @@
       pillBridge.removeAttribute('tabindex');
       pillBridge.title = '';
     }
+    if (snap.bridgeConnected) closeDialog('dlg-simwatch'); // it started: drop the panel
     if (snap.bridgeDropNoticeSeq > lastDropNoticeSeq) {
       if (lastDropNoticeSeq !== null) showToast('SimWatch stopped \u2014 shots won\'t be captured.', { durationMs: 8000 });
       lastDropNoticeSeq = snap.bridgeDropNoticeSeq;

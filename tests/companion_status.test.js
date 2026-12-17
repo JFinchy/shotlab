@@ -67,3 +67,20 @@ test('drop toast needs >60 s uptime and respects 10 min throttle', () => {
   assert.equal(cs.shouldToastDrop({ connectedAtMs: 0, nowMs: 700000, lastToastMs: 400000 }), false);
   assert.equal(cs.shouldToastDrop({ connectedAtMs: 0, nowMs: 1100000, lastToastMs: 400000 }), true);
 });
+
+test('stop marker path is the SimWatch per-user state file, Windows only', () => {
+  const env = { LOCALAPPDATA: 'C:\\Users\\rig\\AppData\\Local' };
+  const p = cs.stopMarkerPath({ platform: 'win32', env });
+  assert.ok(p.startsWith(env.LOCALAPPDATA) && /SimWatch[\\/]stop_requested$/.test(p));
+  assert.equal(cs.stopMarkerPath({ platform: 'darwin', env }), null);
+  assert.equal(cs.stopMarkerPath({ platform: 'win32', env: {} }), null);
+});
+
+test('clearStopMarker deletes the marker, and swallows every error', () => {
+  const env = { LOCALAPPDATA: 'C:\\L' };
+  const removed = [];
+  assert.equal(cs.clearStopMarker({ platform: 'win32', env, fsImpl: { unlinkSync: (p) => removed.push(p) } }), true);
+  assert.equal(removed.length, 1);
+  assert.equal(cs.clearStopMarker({ platform: 'win32', env, fsImpl: { unlinkSync: () => { throw new Error('ENOENT'); } } }), false);
+  assert.equal(cs.clearStopMarker({ platform: 'linux', env, fsImpl: { unlinkSync: () => assert.fail('no') } }), false);
+});

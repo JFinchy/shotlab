@@ -140,6 +140,7 @@ function broadcastUpdateStatus(status) {
 function cleanupResourcesOnExit() {
   shuttingDown = true;
   clearRigActionsTimer();
+  if (bridgeDownTimer) { clearTimeout(bridgeDownTimer); bridgeDownTimer = null; }
   if (updateCheckTimer) {
     clearTimeout(updateCheckTimer);
     updateCheckTimer = null;
@@ -2392,11 +2393,15 @@ function handleBridgeDisconnect() {
   }
   runtime.bridgeConnectedAt = null;
   // Re-render once the "down long enough" threshold passes (no other event fires while the bridge stays down).
-  if (bridgeDownTimer) clearTimeout(bridgeDownTimer);
-  bridgeDownTimer = setTimeout(() => {
-    bridgeDownTimer = null;
-    if (!runtime.bridgeConnected && !shuttingDown) notifyAll('state');
-  }, companionStatus.DOWN_NOTICE_AFTER_MS + 500);
+  // Reconnect attempts call this repeatedly while the bridge stays down: keep the first timer (resetting it on every
+  // failed attempt could postpone the re-render forever).
+  if (!bridgeDownTimer) {
+    const remaining = Math.max(0, companionStatus.DOWN_NOTICE_AFTER_MS - (Date.now() - runtime.bridgeDownSince));
+    bridgeDownTimer = setTimeout(() => {
+      bridgeDownTimer = null;
+      if (!runtime.bridgeConnected && !shuttingDown) notifyAll('state');
+    }, remaining + 500);
+  }
   runtime.bridgeSource = null;
   runtime.bridgePipeline = null;
   runtime.rigHealth = null;
@@ -4394,6 +4399,8 @@ function setupIpc() {
       return resolve({ ok: false, reason: 'rate-limited', message: 'Start was just requested. Give it 30 seconds.' });
     }
     runtime.lastSimWatchStartAt = nowMs;
+    // `simwatch.py stop` leaves a marker that makes the task exit at once; this click is an explicit start.
+    companionStatus.clearStopMarker();
     require('child_process').execFile(cmd.file, cmd.args, cmd.options, (err) => {
       if (err) {
         console.warn('[ShotLab] Start SimWatch failed:', err.code || err.message);

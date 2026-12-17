@@ -141,7 +141,7 @@ running."). Without a detected companion nothing changes.
 
 Click the pill (or focus it and press Enter) to open a small panel. On Windows with a companion detected it has a
 **Start SimWatch** button, which runs `schtasks.exe /Run /TN SimWatch` (fixed arguments, no shell, 15 s timeout, at
-most once per 30 s) and then waits for the bridge to reconnect on its own. If the task does not exist, the panel
+most once per 30 s) and then waits for the bridge to reconnect on its own. Before running it ShotLab deletes SimWatch's stop marker (`%LOCALAPPDATA%\SimWatch\stop_requested`, written by `simwatch.py stop`) so a watchdog that was stopped on purpose really starts; errors deleting it are ignored. If the task does not exist, the panel
 says: "Start SimWatch from its folder: run_simwatch.bat".
 
 | Variable | Meaning |
