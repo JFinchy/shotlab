@@ -86,6 +86,8 @@ Every request carries `X-SimWatch-Token: <token from SIMWATCH_ACTION_TOKEN_FILE>
 | `running` | `true` shows a spinner and disables the button. |
 | `enabled`, `disabledReason` | When `enabled` is false the button is disabled and the reason is shown. |
 | `lastResult` | Optional `{ok, message, ts, details?}` shown until a newer result arrives. |
+| `component` | Optional component id (same id syntax). Attaches the action to that component in the panel (see `/api/rig`). |
+| `primary` | Optional boolean. `true` puts the action in the panel's top row of main buttons. |
 | `secondary` | Optional `{label, body}`. Renders a second, smaller button that POSTs `body` (flat object of booleans, numbers or short strings, max 8 keys). |
 
 ShotLab sanitizes the list: unknown fields are dropped, strings are length-capped, booleans must be literal `true`,
@@ -123,6 +125,51 @@ data: {"id":"check-rig","state":"running","message":"","details":[],"ts":1765800
 
 `state` is `queued`, `running`, `done` or `error`. ShotLab marks the action running for `queued`/`running`, and
 stores `lastResult` on `done`/`error`.
+
+### `GET /api/rig` (optional component view)
+
+Same auth as `/api/actions`. A host that serves it turns the panel into an integrated rig view; a `404` (older
+host) keeps the flat, grouped actions list described above.
+
+```json
+{
+  "components": [
+    { "id": "display", "label": "Display", "state": "warn", "detail": "Not responding", "actions": ["restart-display"] }
+  ],
+  "help": [ { "title": "How it fits together", "body": "Plain text.\nLine breaks are kept." } ],
+  "rigOp": { "id": "start-rig", "step": "Waiting for the display", "running": true }
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `components[]` | At most 20, shown in host order. `id` matches the action id syntax; `label` max 80, `detail` max 300 chars. |
+| `components[].state` | `ok`, `warn`, `down`, `starting` or `unknown` (anything else becomes `unknown`). Drawn as a green / amber / red / spinner / grey dot. |
+| `components[].actions` | Action ids shown under that component, in that order. Ids that are not in `/api/actions` are ignored. Actions that carry a matching `component` field but are not listed are appended. |
+| `help[]` | At most 20 `{title, body}` sections (body max 2000 chars), rendered as plain text (line breaks kept, never as markup) in a collapsible "How your rig works" section. |
+| `rigOp` | `null`, or `{id, step, running}`. While `running`, the panel shows a progress line "Starting... <step>". |
+
+Panel layout when components are present: a top row of **primary** buttons, the progress line, the component list
+(dot, label, detail, that component's action buttons with the usual danger styling, confirm step, spinner and inline
+result), an **Other** group for actions no component claims, then the help section. Primary buttons are the actions
+with `primary: true`; if the host flags none, the actions in the first two groups it lists that no component claims.
+An action appears once. The Rig pill turns "warn" when any component is `warn` or `down`, and its tooltip lists the
+components that are not `ok` (the `health`-based pill is the fallback when there are no components).
+
+ShotLab fetches `/api/rig` when the bridge connects, after `rig` and `action` events, after running an action, and
+(throttled to once per 2 s) on `status` events. A `404` stops the fetching until the bridge reconnects. The cache is
+cleared when the bridge disconnects.
+
+### SSE event: `rig`
+
+Same payload as `GET /api/rig`, sent when it changes:
+
+```
+event: rig
+data: {"components":[...],"help":[...],"rigOp":null}
+```
+
+An unusable payload triggers a re-fetch instead.
 
 ### Rig pill and `paused`
 

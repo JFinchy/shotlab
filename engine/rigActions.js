@@ -95,6 +95,8 @@ function sanitizeAction(raw) {
     label,
     description: str(raw.description, LIMITS.description),
     group: str(raw.group, LIMITS.group) || 'General',
+    component: typeof raw.component === 'string' && ID_RE.test(raw.component) ? raw.component : '',
+    primary: raw.primary === true,
     confirm: raw.confirm === true,
     danger: raw.danger === true,
     running: raw.running === true,

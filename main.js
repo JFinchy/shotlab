@@ -10,6 +10,7 @@ const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, screen } = 
 
 const engine = require('./engine');
 const rigActionsLib = require('./engine/rigActions');
+const rigViewLib = require('./engine/rigView');
 const { densityAltitudeFt, AERO_CALIBRATION } = require('./engine/physics');
 
 // Altitude may be negative: it is a pressure altitude, and on a high-pressure day the Launch Pro's barometer
@@ -587,6 +588,7 @@ const runtime = {
   bridgePipeline: null,
   rigHealth: null, // SimWatch watchdog verdict: { state, all_ok, failing[], ts }
   rigActions: null, // host-advertised rig actions (sanitized); null = none/hidden
+  rigDoc: null, // sanitized GET /api/rig payload (components/help/rigOp); null = absent (older host) or bridge down
   hotkeys: [], // SimWatch global hotkeys: [{ action, keys, label, state }] (from /api/status)
   replayStatus: null, // SimWatch post-shot replay: { mode: 'auto'|'off', enabled } (from /api/status + `replay` events)
   gsproClub: null,
@@ -1590,6 +1592,8 @@ function getSnapshot() {
     bridgeSource: runtime.bridgeSource,
     rigHealth: runtime.bridgeConnected ? runtime.rigHealth : null,
     rigActions: runtime.bridgeConnected && runtime.rigActions && runtime.rigActions.length ? runtime.rigActions : null,
+    rigView: runtime.bridgeConnected ? rigViewLib.buildRigView(runtime.rigDoc, runtime.rigActions) : null,
+    rigSummary: runtime.bridgeConnected ? rigViewLib.summarizeRig(runtime.rigDoc) : null,
     hotkeys: runtime.bridgeConnected ? runtime.hotkeys : [],
     replayStatus: runtime.bridgeConnected ? runtime.replayStatus : null,
     gsproClub: runtime.gsproClub,
@@ -2375,6 +2379,39 @@ function refreshRigActions({ force = false } = {}) {
   });
 }
 
+let rigViewFetchedAt = 0;
+let rigViewFetchTimer = null;
+let rigViewUnsupported = false; // host answered 404 to GET /api/rig (older host): stop asking until reconnect
+
+function clearRigViewTimer() {
+  if (rigViewFetchTimer) { clearTimeout(rigViewFetchTimer); rigViewFetchTimer = null; }
+}
+
+function setRigDoc(next) {
+  const prev = JSON.stringify(runtime.rigDoc);
+  runtime.rigDoc = next;
+  if (JSON.stringify(next) !== prev) notifyAll('state');
+}
+
+/** Fetch the host's component view (GET /api/rig). Throttled like refreshRigActions; 404 => flat actions UI. */
+function refreshRigView({ force = false } = {}) {
+  if (!rigTokenSource.enabled || shuttingDown || !runtime.bridgeConnected) return;
+  if (rigViewUnsupported && !force) return;
+  const wait = RIG_ACTIONS_MIN_INTERVAL_MS - (Date.now() - rigViewFetchedAt);
+  if (!force && wait > 0) {
+    if (!rigViewFetchTimer) {
+      rigViewFetchTimer = setTimeout(() => { rigViewFetchTimer = null; refreshRigView({ force: true }); }, wait);
+    }
+    return;
+  }
+  rigViewFetchedAt = Date.now();
+  rigActionCall((token) => rigViewLib.buildRigRequest({ host: SIMWATCH_HOST, port: runtime.settings.simwatchPort, token })).then(({ status, doc }) => {
+    if (!runtime.bridgeConnected) return;
+    rigViewUnsupported = status === 404;
+    setRigDoc(status === 200 ? rigViewLib.sanitizeRigDoc(doc) : null);
+  });
+}
+
 let bridgeDownTimer = null;
 
 function handleBridgeDisconnect() {
@@ -2406,6 +2443,10 @@ function handleBridgeDisconnect() {
   runtime.bridgePipeline = null;
   runtime.rigHealth = null;
   runtime.rigActions = null;
+  runtime.rigDoc = null;
+  rigViewFetchedAt = 0;
+  rigViewUnsupported = false;
+  clearRigViewTimer();
   rigActionsFetchedAt = 0;
   rigActionsUnsupported = false;
   rigActionsAuthRetries = 0;
@@ -2505,6 +2546,7 @@ function connectToSimWatchBridge() {
       fetchTodaysShotsFromBridge();
       refreshHotkeysFromBridge().then(() => notifyAll('state'));
       refreshRigActions({ force: true });
+      refreshRigView({ force: true });
 
       let buffer = '';
       let currentEvent = 'message';
@@ -2572,6 +2614,11 @@ function connectToSimWatchBridge() {
             }
             notifyAll('state');
             refreshRigActions();
+            refreshRigView();
+          } else if (evt === 'rig') {
+            // Same payload as GET /api/rig: apply it directly, or re-fetch if it is unusable.
+            const next = rigViewLib.sanitizeRigDoc(doc);
+            if (next) { rigViewUnsupported = false; setRigDoc(next); } else refreshRigView({ force: true });
           } else if (evt === 'action') {
             const aevt = rigActionsLib.sanitizeActionEvent(doc);
             if (aevt) {
@@ -2579,6 +2626,7 @@ function connectToSimWatchBridge() {
               broadcastRigActionProgress(aevt);
               notifyAll('state');
               if (aevt.state === 'done' || aevt.state === 'error') refreshRigActions();
+              refreshRigView();
             }
           } else if (evt === 'context') {
             if (!runtime.kidsMode && runtime.shotRoutingMode !== 'gamelab_arcade') {
@@ -4429,6 +4477,7 @@ function setupIpc() {
     const result = rigActionsLib.normalizeActionResponse(status, doc);
     if (status === 0) result.message = 'Rig did not respond.';
     refreshRigActions({ force: true });
+    refreshRigView({ force: true });
     return result;
   });
 
