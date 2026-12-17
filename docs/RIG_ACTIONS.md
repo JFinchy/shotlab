@@ -130,3 +130,23 @@ The Rig pill reads `Rig: <state>` from the host's `health` object (`status` snap
 object has `"paused": true` the pill reads `Rig: paused` instead (a paused watchdog stops refreshing `state`, so it
 would otherwise be stale). Labels can change between list fetches (a host may rename a toggle); ShotLab always shows
 the latest `label` it was given.
+
+---
+
+## When SimWatch is not running
+
+If a SimWatch companion is detected (see above) and the bridge has been down for more than 20 seconds, the
+**Bridge Offline** pill becomes **SimWatch not running** (tooltip: "Shots won't reach ShotLab until SimWatch is
+running."). Without a detected companion nothing changes.
+
+Click the pill (or focus it and press Enter) to open a small panel. On Windows with a companion detected it has a
+**Start SimWatch** button, which runs `schtasks.exe /Run /TN SimWatch` (fixed arguments, no shell, 15 s timeout, at
+most once per 30 s) and then waits for the bridge to reconnect on its own. If the task does not exist, the panel
+says: "Start SimWatch from its folder: run_simwatch.bat".
+
+| Variable | Meaning |
+| --- | --- |
+| `SIMWATCH_TASK_NAME` | Scheduled task to start (default `SimWatch`). Letters, digits, space, `.`, `_`, `-` only; anything else is ignored. |
+
+If the bridge drops after having been connected for over a minute, a one-time toast ("SimWatch stopped — shots
+won't be captured.") is shown, at most once per 10 minutes.

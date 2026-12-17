@@ -1276,6 +1276,16 @@
   </aside>
 
   <!-- NATIVE DIALOGS (<dialog closedby="any">) -->
+  <dialog class="studio-dlg" id="dlg-simwatch" closedby="any" aria-label="SimWatch not running">
+    <div class="head-row">
+      <div><span class="kicker">Companion</span><h3>SimWatch is not running</h3></div>
+      <button type="button" class="btn btn-sm" data-close-dlg="dlg-simwatch">✕</button>
+    </div>
+    <p>Shots won't reach ShotLab until SimWatch is running.</p>
+    <p><button type="button" class="btn btn-cyan" id="btn-start-simwatch">Start SimWatch</button></p>
+    <p id="simwatch-start-msg" role="status" aria-live="polite"></p>
+  </dialog>
+
   <dialog class="studio-dlg" id="dlg-obs" closedby="any">
     <div class="head-row">
       <div><span class="kicker">100% Transparent Browser Sources (127.0.0.1)</span><h3>OBS Studio Overlays (11 Widgets)</h3></div>
