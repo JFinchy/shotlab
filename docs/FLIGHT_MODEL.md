@@ -33,6 +33,35 @@ sanity-check the TrackMan tour table, within wide windows, in TrackMan's assumed
 Premier fit deliberately departs from TrackMan's averages: it flies a tour driver about 9 yds longer (283.9 vs
 275) and a 7-iron about 8 yds shorter (163.7 vs 172).
 
+## Roll after carry
+
+Total distance is carry plus a fitted roll law, driven by ShotLab's own landing speed, descent angle and
+backspin:
+
+```
+roll_yd = exp(a + b*T + c*ln(landing mph) + e*S)
+T = ln tan(descent)        S = 0.5 * ln(1 + exp((spin_krpm - 4.5) / 0.5))
+```
+
+The constants (`GROUND_PRESETS` in `engine/physics.js`) are fitted to 71 Foresight Premier shots' total - carry,
+with a typical held-out error of 0.6 to 0.7 yds. Premier's roll barely depends on spin. The previous hand-made
+formula missed it by about 8 yds on average. The law's shape was chosen on the same data it is scored on, so the
+error above is slightly optimistic.
+
+Know the limits:
+
+- The data covers Driver, 7-iron and 58° wedge only. Drives are the weakest (about 1.9 yds).
+- Landing inputs are clamped to the fitted range (descent up to 65°, speed up to 75 mph, spin 1,000 to 11,000 rpm).
+- The law describes flat fairway. In course play the same distance is drawn with bounces and then bent by the
+  slope; rough is capped at 0.6 of the fairway roll; green, bunker and water use unfitted estimates.
+- Kids Zone keeps its original roll estimate so earlier personal bests stay comparable.
+- A total sent by the launch monitor is used only together with a carry, and when plausible (spin-back included).
+- Stored history follows the model: saved totals (and tee-shot Strokes Gained) are recomputed when the roll
+  model changes. Stored carry is not changed, and monitor-reported totals are kept.
+
+`node tools/fit_flight.js <export.csv> --check` reports roll and total error per club, and `--fit-roll` refits the
+Premier law from an export's carry and total.
+
 ## Refitting to your own launch monitor
 
 `tools/fit_flight.js` reads FSX Premier's "Export Data (.csv)", which holds per-shot launch data next to the

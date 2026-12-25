@@ -108,6 +108,18 @@ install_rig_shortcut.bat
 npm test        # node --test tests/*.test.js
 ```
 
+### Total distance
+
+When the monitor sends no total, ShotLab adds a modelled roll fitted to 71 Foresight Premier shots. Carry is never
+changed; saved shot history is brought onto the current model. Details and limits:
+[`docs/FLIGHT_MODEL.md`](docs/FLIGHT_MODEL.md#roll-after-carry).
+
+### Chips and pitches
+
+Short shots are typed automatically (chip, pitch, partial), graded on line (and distance when there is a target),
+compared with your own usual launch and spin, and kept out of full-swing averages. Rules and sources:
+[`docs/SHORT_GAME.md`](docs/SHORT_GAME.md).
+
 ## Streaming overlays for OBS
 
 While ShotLab is open, it serves **100% transparent, real-time OBS Studio Browser Source widgets** at `http://127.0.0.1:8766` (no chroma-keying needed; no `backdrop-filter` artifacts in OBS CEF).

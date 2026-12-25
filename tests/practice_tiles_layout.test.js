@@ -93,8 +93,8 @@ test('Honesty guards: missing ball metrics, missing club read, slow chips, and K
     club_data: { speed: 18, path: -1.0, aoa: -4.5 },
   }, { clubOverride: 'SW' });
   const chipTurf = slowChip.coupledSignals.cards.find((c) => c.id === 'turfStrike');
-  assert.equal(chipTurf.verdict, 'SHORT GAME / CHIP');
-  assert.match(chipTurf.goal, /^Goal AoA /, 'slow chip turfStrike goal should not advertise paused Smash Factor');
+  assert.equal(slowChip.shotType, 'chip');
+  assert.equal(chipTurf.goal, '', 'a chip has no turf or smash goal window');
   const chipSmash = slowChip.scorecard.cards.find((c) => c.key === 'smash');
   assert.equal(PL.formatMetricFootLeft(chipSmash, PL.formatMetricGoalPill(chipSmash)), 'Not measured');
 });

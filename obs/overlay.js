@@ -106,7 +106,7 @@
         <div class="hud-coach">
           <span class="hud-coach-kicker">Coach Diagnosis · Score ${esc(sc.score != null ? sc.score : '—')}</span>
           <span class="hud-coach-main" style="color:${window.ShotLabSVG.gradeColor(del.severity)}">${esc(del.name)}</span>
-          <span class="hud-coach-sub">${esc(st.label)}${leftYds >= 4 ? ` · +${leftYds}y pot.` : ' · Maxed'}</span>
+          <span class="hud-coach-sub">${esc(st.label)}${shot.isShort ? '' : leftYds >= 4 ? ` · +${leftYds}y pot.` : ' · Maxed'}</span>
         </div>
       </div>
     `;
@@ -176,7 +176,7 @@
           <div class="diag-pot">
             ${leftYds >= 3
               ? `Carry ${safeRound(pot.actualCarryYds)}y → Max ${safeRound(pot.maxCarryAtSpeedYds)}y (+${leftYds}y left)`
-              : `Carry ${safeRound(pot.actualCarryYds)}y (${safeRound(pot.efficiencyPct, '100')}% speed efficiency)`}
+              : `Carry ${safeRound(pot.actualCarryYds)}y${shot.isShort ? '' : ` (${safeRound(pot.efficiencyPct, '100')}% speed efficiency)`}`}
           </div>
           <div class="diag-reason">${esc((pot.reasons && pot.reasons[0]) || del.tagline)}</div>
         </div>
@@ -471,7 +471,7 @@
       meanCarry: shot.metrics && shot.metrics.effectiveCarry,
       meanOffline: shot.flight && shot.flight.offlineYds,
       ellipse80: null,
-      avgSg: shot.strokesGained && shot.strokesGained.sg,
+      avgSg: !shot.isShort && shot.strokesGained ? shot.strokesGained.sg : null, // never colour one chip
       points: [{
         carryYds: shot.metrics && shot.metrics.effectiveCarry,
         offlineYds: shot.flight && shot.flight.offlineYds,
@@ -533,7 +533,7 @@
     const sessionCount = t.count ?? t.sessionShots ?? t.sessionCount ?? t.n ?? (shot ? 1 : 0);
     const avgScore = t.avgScore ?? (shot && shot.scorecard ? shot.scorecard.score : null);
     const avgCarry = t.avgCarry ?? (shot && shot.metrics ? shot.metrics.effectiveCarry : null);
-    const avgSg = t.avgSg ?? (shot && shot.strokesGained ? shot.strokesGained.sg : null);
+    const avgSg = t.avgSg ?? (shot && !shot.isShort && shot.strokesGained ? shot.strokesGained.sg : null);
     const activeClub = t.activeClub || (shot && shot.activeClub) || '—';
     const activeFeel = t.activeFeelLabel || t.activeFeel || t.feelLabel || t.feelName || t.feelId || settings.activeFeelLabel || settings.activeFeelId || null;
     const practiceMode = t.practiceMode || (shot && shot.practiceMode) || settings.practiceMode || 'real';

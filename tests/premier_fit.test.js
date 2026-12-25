@@ -14,6 +14,13 @@ const PREMIER = {
   '7 iron': [[109.4, 17.9, 0.1, 4950, -10.9, -939, 4860, 153.8, 76.5, 42.4], [111.3, 19.5, 3.4, 5350, -16.6, -1525, 5128, 155.1, 86.1, 45.2]],
 };
 
+// Premier's total (carry + roll) for the same six shots, in the same order.
+const PREMIER_TOTAL = {
+  '58 deg': [127.8, 138.0],
+  Driver: [218.4, 221.6],
+  '7 iron': [165.7, 166.0],
+};
+
 const fly = ([speed, vla, hla, spin, axis]) => physics.simulateBallFlight({
   ballSpeedMph: speed, vlaDeg: vla, hlaDeg: hla, totalSpinRpm: spin, spinAxisDeg: axis,
   altitudeFt: physics.AERO_CALIBRATION.altitudeFt, airTempF: physics.AERO_CALIBRATION.airTempF, includePoints: false,
@@ -34,4 +41,14 @@ test('ShotLab matches FSX Premier on real shots (carry within 3 yds each, 1.5 yd
     }
   }
   assert.ok(sum / n <= 1.5, `mean carry error ${(sum / n).toFixed(2)} yds`);
+});
+
+test('ShotLab total matches FSX Premier on the same shots (within 3 yds each)', () => {
+  for (const [club, shots] of Object.entries(PREMIER)) {
+    shots.forEach((s, i) => {
+      const f = fly(s);
+      const total = PREMIER_TOTAL[club][i];
+      assert.ok(Math.abs(f.totalYds - total) <= 3, `${club} total ${f.totalYds} vs Premier ${total}`);
+    });
+  }
 });

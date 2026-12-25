@@ -415,7 +415,7 @@
           <circle cx="${hitX.toFixed(1)}" cy="${hitY.toFixed(1)}" r="4.4" fill="${color}" stroke="#f8fafc" stroke-width="1.4"/>`}
         </g>
         ${isUnknown ? `<text x="${labelX}" y="${cy + 6}" text-anchor="middle" fill="#e2e8f0" font-size="18" font-weight="800">?</text>
-        <text x="${labelX}" y="${h - 22}" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-weight="700">no club read</text>` : ''}
+        <text x="${labelX}" y="${h - 22}" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-weight="700">${strike.note || 'no club read'}</text>` : ''}
         ${isFoam ? `<text x="${labelX}" y="${cy + 4}" text-anchor="middle" fill="#c084fc" font-size="9.5" font-weight="800">QUIET</text>
         <text x="${labelX}" y="${h - 22}" text-anchor="middle" fill="#cbd5e1" font-size="8.5">foam paused</text>` : ''}
         <!-- Labels -->

@@ -533,7 +533,7 @@ input[type="range"] { accent-color: var(--cyan); cursor: pointer; }
 .d3d-path { color: #38bdf8; border-color: rgba(56, 189, 248, 0.28); }
 .d3d-face { color: #f59e0b; border-color: rgba(245, 158, 11, 0.28); }
 .d3d-start { color: #10f296; border-color: rgba(16, 242, 150, 0.28); }
-.loft-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 2px; }
+.loft-pills { display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: 5px; margin-top: 2px; } /* wraps instead of leaving the card */
 .loft-pill { background: #070b14; border: 1px solid var(--border); border-radius: 7px; padding: 4px 6px; text-align: center; }
 .lp-lbl { display: block; font-size: 9px; font-weight: 800; color: var(--text-muted); }
 .lp-val { font-family: var(--mono); font-size: 12px; font-weight: 800; color: #fff; }
@@ -2161,3 +2161,8 @@ dialog.studio-dlg.studio-dlg-wide {
 .rig-act-tag.st-fail { color: #ff7b8a; }
 .rig-act-tag.st-info { color: #9db4d0; }
 .rig-act-item { flex: 0 0 auto; max-width: 40%; }
+
+/* Shot type (putt / chip / pitch / partial / full) and wedge loft tag */
+.shot-type-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
+.shot-type-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.shot-type-row .row-gap { margin-left: 8px; }

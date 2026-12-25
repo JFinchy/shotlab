@@ -12,6 +12,7 @@
 'use strict';
 
 const { CLUB_ORDER, CLUB_SPECS, normalizeClubCode, clubDistance } = require('./constants');
+const { isShortType } = require('./shotType');
 
 const FEATURES = [
   { key: 'ballSpeed', label: 'Ball Speed', unit: 'mph', weight: 1.25 },
@@ -444,7 +445,17 @@ function recordConfirmation(calibration, shot, actualClubRaw, prediction = null,
   const driverBase = cal.driverSpeedMph || 98;
   const expectedCS = driverBase * CLUB_SPECS[actualClub].speedRatio;
   const expectedBS = expectedCS * (CLUB_SPECS[actualClub].smash.ideal - 0.025);
-  const isPartialShot =
+  // A confirmed club is ground truth: only the speed guards apply, plus a shot the user marked as short.
+  const typed = (options && options.typed) || null;
+  const userShort = Boolean(typed && typed.source === 'user' && isShortType(typed.shotType));
+  // One shot is one history entry and at most one training sample. Confirming it again only replaces an entry
+  // that trained nothing; `shot.ts` identifies the shot.
+  const earlier = shot.ts ? cal.history.findIndex((h) => h.ts === shot.ts) : -1;
+  if (earlier >= 0) {
+    if (!cal.history[earlier].partial) return cal;
+    cal.history.splice(earlier, 1);
+  }
+  const isPartialShot = userShort ||
     (feats.ballSpeed !== null && feats.ballSpeed < Math.max(45, expectedBS * 0.72)) ||
     (feats.clubSpeed !== null && feats.clubSpeed < expectedCS * 0.78);
 

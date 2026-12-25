@@ -294,6 +294,17 @@
       return `${parts.join('. ')}.`;
     }
 
+    if (shot.isShort) {
+      // Chips and pitches: what it was, how far it carried and where it started. No smash or strike cue.
+      const short = [club, cleanCue(del.name)];
+      const yds = typeof m.effectiveCarry === 'number' && Number.isFinite(m.effectiveCarry) ? Math.round(m.effectiveCarry) : null;
+      if (yds > 0) short.push(`${yds} yards`);
+      if (typeof m.hla === 'number' && Number.isFinite(m.hla)) {
+        short.push(Math.abs(m.hla) < 0.3 ? 'Start line straight' : `Start line ${Math.abs(m.hla).toFixed(1)} ${m.hla > 0 ? 'right' : 'left'}`);
+      }
+      return `${short.join('. ')}.`;
+    }
+
     // Real-ball (or sore/recovery) callout
     const parts = [club];
     if (sh.name) {

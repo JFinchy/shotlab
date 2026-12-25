@@ -17,8 +17,9 @@ const {
   normalizeClubCode,
   normalizeGsproClubCode,
   getClubSpec,
+  taggedWedgeSpec,
 } = require('./constants');
-const { simulateBallFlight, computeDistancePotential } = require('./physics');
+const { simulateBallFlight, computeDistancePotential, resolveGround } = require('./physics');
 const {
   createEmptyCalibration,
   classifyClub,
@@ -48,6 +49,8 @@ const {
   shouldPushKidsContextOnStatus,
 } = require('./kids');
 const shortGame = require('./shortGame');
+const { classifyShotType, isShortType, validLoftTag, LOFT_TAGS, USER_SHOT_TYPES, SHORT_SHOT_TYPES } = require('./shotType');
+const { gradeShortShot } = require('./shortGrade');
 
 function toNum(v) {
   if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
@@ -210,7 +213,7 @@ const HEALTHY_DELIVERY_IDS = new Set(['pure_compression', 'neutral_delivery', 't
  *    a thin/fat/toe/heel signal from launch & spin is kept at low confidence, labelled "(estimate)".
  *  - Quiet Mode grades club-only metrics, so with no club read there is nothing to grade: "No club read".
  */
-function applyDataQuality({ metrics, clubSpec, delivery, strike, scorecard, practiceMode }) {
+function applyDataQuality({ metrics, clubSpec, delivery, strike, scorecard, practiceMode, shortShot = false }) {
   const clubRead = metrics.clubRead !== false;
   const missing = [];
   if (!clubRead) missing.push('Club Speed', 'Smash', 'Club Path', 'Angle of Attack');
@@ -241,6 +244,8 @@ function applyDataQuality({ metrics, clubSpec, delivery, strike, scorecard, prac
       }
     }
   }
+
+  if (shortShot) return dq; // short shots get their own verdicts: never invent full-swing faults for them
 
   if (delivery) {
     delivery.basis = 'ball_only';
@@ -352,6 +357,15 @@ function applyDataQuality({ metrics, clubSpec, delivery, strike, scorecard, prac
 }
 
 /**
+ * The launch monitor's total if it can be believed, else null. It needs a reported carry beside it (a lone total
+ * is a placeholder or junk), and may be shorter than carry by spin-back: up to 15 yds or 25% of carry.
+ */
+function reportedTotalYds(total, carry) {
+  if (!(carry > 0) || !(total > 0)) return null;
+  return total >= carry - Math.max(15, 0.25 * carry) && total <= carry + 120 && total <= 600 ? total : null;
+}
+
+/**
  * Full end-to-end shot analysis.
  *
  * @param {object} rawShot
@@ -363,6 +377,13 @@ function applyDataQuality({ metrics, clubSpec, delivery, strike, scorecard, prac
  * @param {string} [options.inferredClub]      Club inferred from the session sequence (clubSequence.js): drives
  *                                            the analysis like an override but is NOT a confirmation
  * @param {number} [options.altitudeFt=0]
+ * @param {string} [options.rollGround='premier'] physics.js GROUND_PRESETS key that modelled totals follow
+ * @param {string} [options.shotType]          User's choice for this shot: 'chip' | 'pitch' | 'partial' | 'full'
+ * @param {boolean} [options.shortGame]        Sticky "Short game" switch: treat anything under 80 yds as short
+ * @param {number} [options.loft]              Loft tag stored on this shot (wins over loftTags and customLofts)
+ * @param {object} [options.loftTags]          Currently selected tags, e.g. { SW: 54 } (new shots only)
+ * @param {number} [options.targetYds]         Distance target for a short shot
+ * @param {function} [options.shortHistory]    ({club, loft, type, beforeTs, excludeId}) => the player's earlier rows
  */
 function analyzeShot(rawShot, options = {}) {
   const norm = normalizeRawShot(rawShot);
@@ -374,6 +395,7 @@ function analyzeShot(rawShot, options = {}) {
   const tierId = options.tierId || 'low_hcp';
   const handedness = options.handedness || 'RH';
   const altitudeFt = toNum(options.altitudeFt) ?? 0;
+  const rollGround = resolveGround(options.rollGround);
   const practiceMode = options.practiceMode || 'real';
   const recentClubs = Array.isArray(options.recentClubs) ? options.recentClubs : [];
 
@@ -403,18 +425,6 @@ function analyzeShot(rawShot, options = {}) {
   const reportedFullClub = normalizeClubCode(norm.reportedClub);
   const rawClubTag = String(norm.reportedClub || norm.raw?.club || '').trim().toUpperCase();
   const reportedIsPutter = rawClubTag === 'PT' || rawClubTag === 'PUTTER';
-  const lowSpinPutt = norm.metrics.totalSpin === null || norm.metrics.totalSpin < 1500;
-  const lowClubSpeedPutt = norm.metrics.clubSpeed === null || norm.metrics.clubSpeed < 25;
-  const isPutt = !overrideClub && (
-    reportedIsPutter ||
-    (
-      clubDetection.shotCategory === 'putt' &&
-      norm.metrics.ballSpeed !== null &&
-      norm.metrics.ballSpeed < 28 &&
-      lowClubSpeedPutt &&
-      lowSpinPutt
-    )
-  );
   // Without club data (Quiet Mode foam balls, or the club sticker wasn't read) ball-only detection is circular:
   // a floaty 7-iron simply "looks like" a normal PW. Trust the club selected in GSPro in that case.
   const trustReportedClub = practiceMode === 'almost' || !norm.metrics.clubRead;
@@ -425,8 +435,41 @@ function analyzeShot(rawShot, options = {}) {
     || reportedFullClub
     || clubDetection.predictedClub
     || '7I';
-  const activeClub = isPutt ? 'PT' : specClub;
+  const loft = validLoftTag(options.loft, specClub) ?? validLoftTag(options.loftTags?.[specClub], specClub);
+  let clubSpec = getClubSpec(specClub, cal.customLofts);
+  if (loft !== null) clubSpec = { ...taggedWedgeSpec(specClub, loft), loftTag: loft }; // the tag wins over customLofts
 
+  // 2. Run 3D aerodynamic ball-flight physics simulation
+  const flight = simulateBallFlight({
+    ballSpeedMph: norm.metrics.ballSpeed,
+    vlaDeg: norm.metrics.vla ?? clubSpec.vla.ideal,
+    hlaDeg: norm.metrics.hla ?? 0,
+    totalSpinRpm: norm.metrics.totalSpin ?? clubSpec.spin.ideal,
+    spinAxisDeg: norm.metrics.spinAxis ?? 0,
+    altitudeFt,
+    ground: rollGround,
+    includePoints: true,
+  });
+
+  // If launch monitor reported carry, preserve it alongside physics carry
+  const effectiveCarry = norm.metrics.carry !== null && norm.metrics.carry > 5
+    ? norm.metrics.carry
+    : flight.carryYds;
+
+  // 2b. One shot-type decision: putt / chip / pitch / partial / full (engine/shotType.js)
+  const typed = classifyShotType(norm.metrics, specClub, cal, {
+    override: options.shotType,
+    shortGame: options.shortGame,
+    practiceMode,
+    carryYds: effectiveCarry,
+    reportedPutter: reportedIsPutter,
+    clubConfirmed: Boolean(overrideClub),
+    selectedClub: overrideClub || (reportedIsPutter ? 'PT' : reportedFullClub),
+    loft,
+  });
+  const isPutt = typed.type === 'putt';
+  const isShort = isShortType(typed.type) && practiceMode !== 'almost'; // foam-ball grading is left as it was
+  const activeClub = isPutt ? 'PT' : specClub;
   const activeClubSource = isPutt
     ? (norm.reportedClub === 'PT' ? 'gspro' : 'detected')
     : (overrideClub
@@ -438,23 +481,14 @@ function analyzeShot(rawShot, options = {}) {
   // per-shot classifier / GSPro ('guess'). Only 'confirmed' ever trains the classifier.
   const clubSource = isPutt ? 'guess' : (overrideClub ? 'confirmed' : (inferredClub ? 'inferred' : 'guess'));
 
-  const clubSpec = getClubSpec(specClub, cal.customLofts);
-
-  // 2. Run 3D aerodynamic ball-flight physics simulation
-  const flight = simulateBallFlight({
-    ballSpeedMph: norm.metrics.ballSpeed,
-    vlaDeg: norm.metrics.vla ?? clubSpec.vla.ideal,
-    hlaDeg: norm.metrics.hla ?? 0,
-    totalSpinRpm: norm.metrics.totalSpin ?? clubSpec.spin.ideal,
-    spinAxisDeg: norm.metrics.spinAxis ?? 0,
-    altitudeFt,
-    includePoints: true,
-  });
-
-  // If launch monitor reported carry, preserve it alongside physics carry
-  const effectiveCarry = norm.metrics.carry !== null && norm.metrics.carry > 5
-    ? norm.metrics.carry
-    : flight.carryYds;
+  // Use the monitor's total only when it is a plausible number; otherwise the shown carry plus modelled roll.
+  // A putt often comes with a total and no carry, so a sensible total is kept on its own there.
+  const puttTotal = isPutt && norm.metrics.total > 0 && norm.metrics.total <= 150 ? norm.metrics.total : null;
+  const reportedTotal = reportedTotalYds(norm.metrics.total, norm.metrics.carry) ?? puttTotal;
+  const totalReported = reportedTotal !== null;
+  const totalYds = Math.round((totalReported ? reportedTotal : effectiveCarry + flight.rollYds) * 10) / 10;
+  const shownCarryYds = Math.round(effectiveCarry * 10) / 10; // metrics.effectiveCarry: what the screen rounds
+  const rollYds = Math.round((totalYds - shownCarryYds) * 10) / 10;
 
   // 3. Distance Left on the Table / Counterfactual Potential (apples-to-apples physicsCarryYds + altitudeFt)
   const potential = computeDistancePotential(
@@ -468,9 +502,10 @@ function analyzeShot(rawShot, options = {}) {
       clubRead: norm.metrics.clubRead,
       isPutt,
       altitudeFt,
+      ground: rollGround,
     },
     clubSpec,
-    { ...flight, carryYds: effectiveCarry, physicsCarryYds: flight.carryYds }
+    { ...flight, carryYds: effectiveCarry, totalYds, physicsCarryYds: flight.carryYds }
   );
 
   flight.efficiencyPct = potential.efficiencyPct;
@@ -493,7 +528,7 @@ function analyzeShot(rawShot, options = {}) {
 
   // 8. Low-Handicap Red / Yellow / Green Metric Grades (adapts automatically for Kids-Asleep & partial swings)
   const scorecard = gradeMetrics(
-    norm.metrics, flight, dplane, delivery, clubSpec, tierId, cal, handedness, potential, practiceMode, clubDetection.isPartialSwing
+    norm.metrics, { ...flight, totalYds, rollYds, totalReported, shownCarryYds }, dplane, delivery, clubSpec, tierId, cal, handedness, potential, practiceMode, clubDetection.isPartialSwing
   );
 
   // 9. Per-Shot Strokes Gained (Off-the-Tee / Approach vs Tier & PGA baselines)
@@ -514,7 +549,7 @@ function analyzeShot(rawShot, options = {}) {
   const strokesGained = computeShotStrokesGained({
     clubSpec,
     carryYds: effectiveCarry,
-    totalYds: norm.metrics.total ?? flight.totalYds,
+    totalYds,
     offlineYds: flight.offlineYds,
     targetCarryYds: targetCarry,
     tierId,
@@ -525,6 +560,7 @@ function analyzeShot(rawShot, options = {}) {
   const shouldAutoSwitch = Boolean(
     practiceMode === 'real' &&
     !isPutt &&
+    !isShort &&
     cal.autoSwitch &&
     cal.autoSwitch.enabled &&
     !clubDetection.isPartialOrShortGame &&
@@ -536,7 +572,7 @@ function analyzeShot(rawShot, options = {}) {
     norm.metrics.clubRead // no club read: ball-only detection isn't trusted to change GSPro's club
   );
 
-  const dataQuality = applyDataQuality({ metrics: norm.metrics, clubSpec, delivery, strike, scorecard, practiceMode });
+  const dataQuality = applyDataQuality({ metrics: norm.metrics, clubSpec, delivery, strike, scorecard, practiceMode, shortShot: isShort });
 
   const coupledSignals = diagnoseCoupledSignals(
     { ...norm.metrics, effectiveCarry },
@@ -559,13 +595,41 @@ function analyzeShot(rawShot, options = {}) {
   );
 
   const clipInfo = deriveSiblingClips(norm.raw.clip || null);
+  const id = `${norm.ts}_${norm.shotNum || 0}`;
+  const targetYds = isShort && toNum(options.targetYds) > 0 ? toNum(options.targetYds) : null;
+  const shortResult = !isShort ? null : gradeShortShot({
+    type: typed.type,
+    info: typed,
+    metrics: norm.metrics,
+    carryYds: effectiveCarry,
+    totalYds,
+    targetYds,
+    baselineRows: typeof options.shortHistory === 'function'
+      ? options.shortHistory({ club: specClub, loft, type: typed.type, beforeTs: norm.ts, excludeId: id })
+      : [],
+    practiceMode,
+    flight,
+    scorecard,
+    delivery,
+    coupledSignals,
+    potential,
+    shotShape,
+    strokesGained,
+  });
+  const graded = shortResult || { scorecard, delivery, strike, shotShape, coupledSignals, potential, strokesGained, faultCoach };
 
   return {
-    id: `${norm.ts}_${norm.shotNum || 0}`,
+    id,
     ts: norm.ts,
     shotNum: norm.shotNum,
     practiceMode,
     isPutt,
+    shotType: typed.type,
+    shotTypeSource: typed.source,
+    shotTypeInfo: { labelSuspect: typed.labelSuspect, lob: typed.lob, thin: typed.thin, fat: typed.fat, suspectAoa: typed.suspectAoa, askFull: typed.askFull, reasons: typed.reasons },
+    isShort,
+    loft,
+    targetYds,
     feelId: options.feelId ?? norm.raw.feel_id ?? null,
     drillId: options.drillId ?? norm.raw.drill_id ?? null,
     clipDtl: clipInfo.dtl,
@@ -581,9 +645,10 @@ function analyzeShot(rawShot, options = {}) {
     demoActualClub: norm.demoActualClub,
     metrics: {
       ...norm.metrics,
-      effectiveCarry: Math.round(effectiveCarry * 10) / 10,
+      effectiveCarry: shownCarryYds,
       physicsCarry: flight.carryYds,
-      totalYds: norm.metrics.total ?? flight.totalYds,
+      totalYds,
+      rollYds,
       faceToTarget: dplane.faceToTarget,
       faceToPath: dplane.faceToPath,
       estDynamicLoft: delivery.estDynamicLoft,
@@ -596,11 +661,12 @@ function analyzeShot(rawShot, options = {}) {
       category: clubSpec.category,
       staticLoft: clubSpec.staticLoft,
       idealSmash: clubSpec.smash.ideal,
+      ...(loft !== null ? { loftTag: loft } : {}),
     },
     flight,
-    potential,
+    potential: graded.potential,
     // Benchmark trajectories for this club (Tour / Scratch / Low HCP / Mid HCP) for the chart's toggleable lines.
-    references: isPutt ? [] : referenceFlights(specClub, altitudeFt),
+    references: isPutt || isShort ? [] : referenceFlights(specClub, altitudeFt),
     dplane: {
       faceToTarget: dplane.faceToTarget,
       faceToPath: dplane.faceToPath,
@@ -609,15 +675,15 @@ function analyzeShot(rawShot, options = {}) {
       expectedSpinAxis: dplane.expectedSpinAxis,
       gearEffectResidual: dplane.gearEffectResidual,
     },
-    shotShape,
-    delivery,
-    strike,
-    scorecard,
-    coupledSignals,
-    faultCoach,
+    shotShape: graded.shotShape,
+    delivery: graded.delivery,
+    strike: graded.strike,
+    scorecard: graded.scorecard,
+    coupledSignals: graded.coupledSignals,
+    faultCoach: graded.faultCoach,
     dataQuality,
-    strokesGained,
-    clubDetection,
+    strokesGained: graded.strokesGained,
+    clubDetection: typed.type === 'full' ? clubDetection : { ...clubDetection, shotCategory: typed.type },
     shouldAutoSwitch,
     raw: norm.raw,
   };
@@ -799,10 +865,18 @@ module.exports = {
   smoothClubSequence,
   inferSessionClubs,
   analyzeShot,
+  reportedTotalYds,
+  normalizeRawShot,
   diagnoseCoupledSignals,
   buildFaultCoach,
   planGsproClubSwitch,
   parseFsxCsv,
+  classifyShotType,
+  isShortType,
+  validLoftTag,
+  LOFT_TAGS,
+  USER_SHOT_TYPES,
+  SHORT_SHOT_TYPES,
   computeShotStrokesGained,
   computeDispersionStats,
   SwingDatabase,

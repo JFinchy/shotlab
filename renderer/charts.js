@@ -16,6 +16,14 @@
   }
 
   const METRIC_HELP = {
+    roll: {
+      title: 'Roll',
+      badge: 'MEASURED / MODELLED',
+      def: 'Total minus carry. Modelled from landing speed, descent and spin when the monitor sends no total.',
+      goal: 'No fixed target: compare with your own usual chips and pitches.',
+      impact: 'Decides how far short of the pin a chip or pitch needs to land.',
+      cue: 'Pick a landing spot and let the roll finish the shot.',
+    },
     carry: {
       title: 'Carry Distance',
       badge: 'MEASURED / RK4',

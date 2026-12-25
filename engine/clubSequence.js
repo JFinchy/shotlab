@@ -215,6 +215,8 @@ function smoothClubSequence(shots, opts = {}) {
 
 function isEligible(shot) {
   if (!shot || !shot.id || shot.isPutt || shot.activeClub === 'PT') return false;
+  // A chip's or pitch's ball data says nothing about which club it was; only a confirmed one is evidence.
+  if (shot.isShort && !shot.confirmedClub) return false;
   const p = shot.clubDetection && shot.clubDetection.clubProbabilities;
   return Boolean(p && typeof p === 'object') || Boolean(shot.confirmedClub);
 }

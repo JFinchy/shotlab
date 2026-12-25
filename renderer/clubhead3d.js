@@ -1633,7 +1633,8 @@
       const noHotspot = isUnknown || isFoam;
 
       if (isUnknown) {
-        statusOverlay.textContent = 'NO CLUB READ · STRIKE NOT MEASURED';
+        // short shots carry their own note (lob, no strike flag): say that instead of blaming the sticker
+        statusOverlay.textContent = strike.note ? String(strike.label).toUpperCase() : 'NO CLUB READ · STRIKE NOT MEASURED';
         statusOverlay.className = 'club3d-status-overlay';
       } else if (isFoam) {
         statusOverlay.textContent = 'QUIET MODE · FOAM STRIKE PAUSED';

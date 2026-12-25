@@ -117,6 +117,7 @@
   let last3dShotKey = null;
   let toastTimer = null;
   let lastDropNoticeSeq = null; // last bridgeDropNoticeSeq seen (null until the first snapshot)
+  let shownHistoryWarning = null;
 
   function disposeRange3dStage() {
     try { rangeStage3d?.dispose?.(); } catch (_) {}
@@ -355,6 +356,7 @@
     ];
 
     function toAnalyzed(d) {
+      // Demo / preview shots keep their authored carry and total: they are illustrations, not roll-law output.
       const cat = d.club === 'DR' ? 'driver' : d.club === '4H' ? 'hybrid' : ['PW', 'GW', 'SW', 'LW'].includes(d.club) ? 'wedge' : 'mid_iron';
       const demoSpecs = {
         DR: { carry: 250, off: 16, smashG: 1.45, smashIdeal: 1.48, bsG: 140, cs: 98, aoaLo: 1.0, aoaHi: 5.0, aoaIdeal: 3.0, vlaLo: 10.5, vlaHi: 15.0, vlaIdeal: 12.8, spLo: 2000, spHi: 2950, spIdeal: 2450, leanLo: -6.5, leanHi: -0.5, descLo: 32, descHi: 43 },
@@ -1304,6 +1306,7 @@
     hideMetricPopover();
     hideHoverPopover();
     stopAllBreathPacers();
+    syncShortTarget();
     if (mode !== 'gamelab') gameLabCtrl?.onLeaveMode();
     if (mode !== 'practice') {
       $('tension-vignette')?.classList.remove('active');
@@ -1356,6 +1359,10 @@
       pillBridge.title = '';
     }
     if (snap.bridgeConnected) closeDialog('dlg-simwatch'); // it started: drop the panel
+    if (snap.historyWarning && snap.historyWarning !== shownHistoryWarning) {
+      shownHistoryWarning = snap.historyWarning;
+      showToast(shownHistoryWarning, { durationMs: 10000 });
+    }
     if (snap.bridgeDropNoticeSeq > lastDropNoticeSeq) {
       if (lastDropNoticeSeq !== null) showToast('SimWatch stopped \u2014 shots won\'t be captured.', { durationMs: 8000 });
       lastDropNoticeSeq = snap.bridgeDropNoticeSeq;
@@ -1402,6 +1409,7 @@
 
     const settings = snap.settings || {};
     window.ShotLabGolfGame?.setAirTempF?.(settings.airTempF); // course play flies in the same air as practice
+    window.ShotLabGolfGame?.setRollGround?.(settings.rollGround); // ...and rolls on the same ground
     const pm = settings.practiceMode || 'real';
     document.querySelectorAll('#glob-mode-seg button').forEach((b) => b.classList.toggle('active', b.dataset.pm === pm));
     document.querySelectorAll('#glob-tier-seg button').forEach((b) => b.classList.toggle('active', b.dataset.tier === (settings.tierId || 'low_hcp')));
@@ -2120,6 +2128,79 @@
     }
   }
 
+  const LOFT_TAG_CHOICES = { GW: [52], SW: [56, 54], LW: [58, 60] };
+  const SHOT_TYPE_NAMES = { putt: 'Putt', chip: 'Chip', pitch: 'Pitch', partial: 'Partial', full: 'Full' };
+
+  function renderShotTypeRow(shot, snap) {
+    const row = $('shot-type-row');
+    if (!row) return;
+    const chip = (attrs, label, on, title = '') => `<button type="button" class="club-chip ${on ? 'active' : ''}" aria-pressed="${on ? 'true' : 'false'}" ${attrs} title="${esc(title)}">${esc(label)}</button>`;
+    const info = shot.shotTypeInfo || {};
+    const byUser = shot.shotTypeSource === 'user';
+    const shortOn = Boolean(snap.settings?.shortGameMode);
+    const lofts = LOFT_TAG_CHOICES[shot.activeClub] || [];
+    const flags = [info.lob && 'lob', info.labelSuspect && 'club label looks wrong', info.suspectAoa && 'suspect read'].filter(Boolean);
+    // the row is rebuilt on every render: keep the keyboard on the same button
+    const held = row.contains(document.activeElement) ? document.activeElement : null;
+    const heldBy = held && ['data-ask-full', 'data-shot-type', 'data-short-mode', 'data-loft'].find((n) => held.hasAttribute(n));
+    const autoLabel = byUser ? 'Auto' : `Auto: ${SHOT_TYPE_NAMES[shot.shotType] || 'Full'}`;
+    row.innerHTML = [
+      `<span class="shot-type-group" role="group" aria-label="Shot type">${[
+        chip('data-shot-type="auto"', autoLabel, !byUser, byUser ? 'Let ShotLab decide' : `Decided by ShotLab: ${(info.reasons || []).join(' · ')}`),
+        ...['chip', 'pitch', 'partial', 'full'].map((t) => chip(`data-shot-type="${t}"`, SHOT_TYPE_NAMES[t], byUser && shot.shotType === t, `Grade this shot as a ${t} shot`)),
+      ].join('')}</span>`,
+      flags.length ? `<span class="muted">${esc(flags.join(' · '))}</span>` : '',
+      `<span class="row-gap">${chip('data-short-mode', `Short game mode: ${shortOn ? 'on' : 'off'}`, shortOn, 'When on, new shots under 80 yds are graded as chips, pitches or partials')}</span>`,
+      info.askFull ? '<button type="button" class="btn btn-xs btn-amber" data-ask-full data-shot-type="full">Meant as a full swing? Tap to change</button>' : '',
+      lofts.length ? `<span class="shot-type-group row-gap" role="group" aria-label="Wedge loft"><span class="muted">Loft</span>${lofts.map((l) => chip(`data-loft="${l}"`, `${l}°`, snap.settings?.activeLofts?.[shot.activeClub] === l, 'Tags your next shots with this wedge. Click again to clear.')).join('')}</span>` : '',
+    ].join('');
+    if (heldBy) {
+      const value = held.getAttribute(heldBy);
+      const again = row.querySelector(value ? `[${heldBy}="${value}"]` : `[${heldBy}]`)
+        || row.querySelector(`[data-shot-type="full"]`); // the "full swing?" prompt goes away once answered
+      again?.focus();
+    }
+    row.querySelectorAll('[data-shot-type]').forEach((b) => { b.onclick = () => api.setShotType?.(shot.id, b.dataset.shotType); });
+    const mode = row.querySelector('[data-short-mode]');
+    if (mode) mode.onclick = () => api.updateSettings({ shortGameMode: !shortOn });
+    row.querySelectorAll('[data-loft]').forEach((b) => {
+      b.onclick = () => {
+        const next = { ...(snap.settings?.activeLofts || {}) };
+        const loft = Number(b.dataset.loft);
+        if (next[shot.activeClub] === loft) delete next[shot.activeClub];
+        else next[shot.activeClub] = loft;
+        api.updateSettings({ activeLofts: next });
+      };
+    });
+  }
+
+  // The running combine's target goes to the engine, so the next chip or pitch is graded on distance too.
+  let sentShortTarget = null;
+  function syncShortTarget() {
+    const st = shortGameStore?.state;
+    const running = activeMode === 'practice' && activePracticeSub === 'shortgame' && st?.subTab === 'combine';
+    const target = (running && st.combineTargets[st.combineIdx]) || null;
+    if (target === sentShortTarget) return;
+    sentShortTarget = target;
+    api.setShortTarget?.(target);
+  }
+
+  // Strokes-gained colour. On a chip or pitch it is red only when offline or target carry is.
+  function sgGrade(shot, sg, redAt) {
+    if (sg >= 0.04) return 'green';
+    if (sg > redAt) return 'yellow';
+    const caused = (shot?.scorecard?.cards || []).some((c) => (c.key === 'offline' || c.key === 'carry') && c.grade === 'red');
+    return shot?.isShort && !caused ? 'yellow' : 'red';
+  }
+
+  // Matrix rows named after the wedge they were measured with, else the loft tag picked now. Display only.
+  function labelLofts(matrix, settings) {
+    return (matrix || []).map((row) => {
+      const loft = row.loft ?? settings?.activeLofts?.[row.club];
+      return loft ? { ...row, label: String(row.label || row.club).replace(/\d+°/, `${loft}°`) } : row;
+    });
+  }
+
   function renderPracticeKpis(shot, layout = getPracticeLayout(), snap = state) {
     const el = $('prac-kpi-strip');
     if (!el) return;
@@ -2141,7 +2222,7 @@
     const sgGoal = pm === 'almost' ? 'Foam N/A' : pm === 'sore' ? 'Recovery' : (hasSg ? 'Goal ≥+0.00' : '');
     const sgDelta = hasSg
       ? `${sg >= 0 ? 'Gain vs Tier' : 'Cost vs Tier'}${shot?.strokesGained?.resultLie ? ` · ${shot.strokesGained.resultLie}` : ''}`
-      : (pm === 'almost' ? 'Quiet mode' : pm === 'sore' ? 'SG paused' : (shot ? 'Paused' : ''));
+      : (pm === 'almost' ? 'Quiet mode' : pm === 'sore' ? 'SG paused' : shot?.isShort && !shot.targetYds ? 'No target' : (shot ? 'Paused' : ''));
     const byKey = {
       carry: { key: 'carry', ...find('carry') },
       offline: { key: 'offline', ...find('offline') },
@@ -2152,7 +2233,7 @@
         label: 'Strokes Gained',
         value: hasSg ? fmtSg(sg, { prefix: '' }) : '—',
         unit: hasSg ? 'SG' : '',
-        grade: hasSg ? (sg >= 0.04 ? 'green' : sg > -0.15 ? 'yellow' : 'red') : 'neutral',
+        grade: hasSg ? sgGrade(shot, sg, -0.15) : 'neutral',
         goal: sgGoal,
         target: shot?.strokesGained?.resultLie || '',
         delta: sgDelta,
@@ -2350,13 +2431,14 @@
   function renderShortGamePanel(snap) {
     const panel = $('prac-shortgame-panel');
     if (!panel || !shortGameStore || !window.ShotLabShortGame) return;
+    syncShortTarget();
     panel.style.display = activePracticeSub === 'shortgame' ? 'block' : 'none';
     if (activePracticeSub !== 'shortgame') return;
 
     const SG = window.ShotLabShortGame;
     const st = shortGameStore.state;
     const matrix = Array.isArray(snap?.settings?.studio?.wedgeMatrix) && snap.settings.studio.wedgeMatrix.length
-      ? snap.settings.studio.wedgeMatrix
+      ? labelLofts(snap.settings.studio.wedgeMatrix, snap.settings)
       : [];
     const tabs = [
       ['matrix', '📐 Wedge Matrix Calibrator'],
@@ -2547,8 +2629,13 @@
         const rTarget = Math.max(0, Math.min(curMatrix.length - 1, st.calClubIdx));
         const rowTarget = curMatrix[rTarget];
         const cTarget = Math.max(0, Math.min((rowTarget?.cells?.length || 1) - 1, st.calCellIdx));
+        const tags = [...new Set(st.calShots.map((sh) => sh.loft ?? null))];
+        const loft = tags.length === 1 ? tags[0] : null; // only when every captured shot used the same wedge
         const nextMatrix = curMatrix.map((r, rIdx) => rIdx !== rTarget ? r : {
           ...r,
+          ...(loft && LOFT_TAG_CHOICES[r.club]?.includes(loft)
+            ? { loft, label: String(r.label || r.club).replace(/\d+°/, `${loft}°`) }
+            : {}),
           cells: r.cells.map((c, cIdx) => cIdx !== cTarget ? c : {
             ...c,
             carry: sum.carry,
@@ -2775,7 +2862,7 @@
     const sgPill = $('shape-sg-pill');
     if (sg && typeof sg.sg === 'number') {
       sgPill.classList.remove('hidden');
-      sgPill.className = `tag tag-${sg.sg >= 0.04 ? 'green' : sg.sg <= -0.1 ? 'red' : 'yellow'}`;
+      sgPill.className = `tag tag-${sgGrade(shot, sg.sg, -0.1)}`;
       sgPill.textContent = fmtSg(sg.sg);
     } else {
       sgPill.classList.add('hidden');
@@ -2793,8 +2880,9 @@
     } else {
       disposeRange3dStage();
     }
-    $('stat-carry').textContent = `${Math.round(shot.metrics.effectiveCarry)} yds`;
-    $('stat-total').textContent = `Total ${Math.round(shot.metrics.totalYds)} yds (+${Math.round(fl.rollYds)} roll)`;
+    const shown = window.ShotLabPhysics.shownDistances(shot.metrics.totalYds, shot.metrics.effectiveCarry);
+    $('stat-carry').textContent = `${shown.carry} yds`;
+    $('stat-total').textContent = `Total ${shown.total} yds (${shown.rollText})`;
     $('stat-curve').textContent = `${Math.abs(fl.curveYds).toFixed(0)}y ${fl.curveYds < -0.5 ? 'L' : fl.curveYds > 0.5 ? 'R' : ''}`;
     $('stat-offline').textContent = `${Math.abs(fl.offlineYds).toFixed(0)}y ${fl.offlineYds < -0.5 ? 'L' : fl.offlineYds > 0.5 ? 'R' : ''}`;
     $('stat-apex').textContent = `${Math.round(fl.apexFt)} ft`;
@@ -2807,7 +2895,8 @@
     // Inferred = relabelled by the session sequence from a nearby confirmed club (engine/clubSequence.js)
     const inferred = !shot.confirmedClub && shot.clubSource === 'inferred' ? (shot.clubInference || {}) : null;
     const confPct = inferred ? Math.round((inferred.confidence || 0) * 100) : (det.confidencePct || 0);
-    $('box-club').className = `card sev-${shot.confirmedClub ? 'green' : confPct >= 85 ? 'green' : confPct >= 60 ? 'yellow' : 'red'}`;
+    // on a chip or pitch a low detector confidence says nothing about the shot: no coloured border
+    $('box-club').className = shot.isShort ? 'card' : `card sev-${shot.confirmedClub ? 'green' : confPct >= 85 ? 'green' : confPct >= 60 ? 'yellow' : 'red'}`;
     $('club-pred-name').textContent = shot.activeClubLabel;
     $('club-conf-badge').textContent = shot.confirmedClub ? 'CONFIRMED' : inferred ? `INFERRED ${Math.round(confPct)}%` : `${Math.round(confPct)}%`;
     $('club-source-tag').textContent = shot.confirmedClub ? 'VERIFIED' : inferred ? 'INFERRED' : (det.calibrated ? 'CALIBRATED' : 'PRIOR');
@@ -2823,7 +2912,8 @@
     const btnConfirm = $('btn-confirm-pred');
     const guess = inferred ? shot.activeClub : (det.predictedClub || shot.activeClub);
     btnConfirm.textContent = shot.confirmedClub ? `✓ Confirmed ${shot.confirmedClub}` : `✓ Confirm ${guess}`;
-    btnConfirm.disabled = Boolean(shot.confirmedClub);
+    // a shot that trained nothing and was since set to Full can be confirmed again
+    btnConfirm.disabled = Boolean(shot.confirmedClub) && !(!shot.calibrationRecorded && shot.shotTypeSource === 'user' && shot.shotType === 'full');
     btnConfirm.onclick = () => confirmClub(shot.id, guess);
     const btnUnconfirm = $('btn-unconfirm-club');
     if (btnUnconfirm) {
@@ -2838,6 +2928,7 @@
     const calClubs = new Set(calSt.calibratedClubs || []);
     $('club-picker-grid').innerHTML = CLUB_ORDER.map((c) => `<button type="button" class="club-chip ${shot.activeClub === c ? 'active' : ''} ${calClubs.has(c) ? 'calibrated' : ''}" data-pick-club="${esc(c)}">${esc(c)}</button>`).join('');
     $('club-picker-grid').querySelectorAll('[data-pick-club]').forEach((b) => { b.onclick = () => confirmClub(shot.id, b.dataset.pickClub); });
+    renderShotTypeRow(shot, snap);
     $('cal-exact').textContent = calSt.recentExactPct !== null && calSt.recentExactPct !== undefined ? `${calSt.recentExactPct}%` : '—';
     $('cal-within1').textContent = calSt.recentWithinOnePct !== null && calSt.recentWithinOnePct !== undefined ? `${calSt.recentWithinOnePct}%` : '—';
     $('cal-highconf').textContent = calSt.highConfExactPct !== null && calSt.highConfExactPct !== undefined ? `${calSt.highConfExactPct}%` : '—';
@@ -2877,6 +2968,7 @@
     $('val-shaftlean').textContent = del.estShaftLean !== null && del.estShaftLean !== undefined ? `${del.estShaftLean >= 0 ? '+' : ''}${del.estShaftLean.toFixed(1)}°` : '—';
     $('val-spinloft').textContent = del.spinLoft !== null && del.spinLoft !== undefined ? `${del.spinLoft.toFixed(1)}°` : '—';
     $('delivery-cues').innerHTML = `<strong>Focus Cues:</strong> ${(del.cues || []).map((c) => esc(c)).join(' · ')}`;
+    $('delivery-cues').classList.toggle('hidden', Boolean(shot.isShort) && !del.cues?.length);
     bindHover($('delivery-why-trigger'), () => `<strong>${esc(del.name)}</strong><ul style="margin:6px 0 0 14px;padding:0;">${(del.evidence || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul>`);
 
     // Box 4: Photorealistic 3D Clubface Strike & Ball Contact Studio (with SVG fallback)
@@ -2903,11 +2995,12 @@
       $('clubface-wrap').innerHTML = window.ShotLabSVG.renderClubfaceMap(st, shot.clubSpec, handedness);
     }
     $('pot-actual').textContent = `${Math.round(pot.actualCarryYds)} yds`;
-    $('pot-center').textContent = pot.centerStrikeCarryYds ? `${Math.round(pot.centerStrikeCarryYds)} yds` : 'Need Club Speed';
-    $('pot-max').textContent = `${Math.round(pot.maxCarryAtSpeedYds)} yds`;
+    $('pot-center').textContent = pot.centerStrikeCarryYds ? `${Math.round(pot.centerStrikeCarryYds)} yds` : (shot.isShort ? '—' : 'Need Club Speed');
+    $('pot-max').textContent = pot.maxCarryAtSpeedYds ? `${Math.round(pot.maxCarryAtSpeedYds)} yds` : '—';
     $('pot-speed').textContent = window.ShotLabPhysics.formatSpeedCeiling(pot);
     bindHover($('pot-speed-why'), () => esc(window.ShotLabPhysics.SPEED_CEILING_TOOLTIP));
     $('pot-reasons').innerHTML = (pot.reasons || []).map((r) => esc(r)).join(' · ');
+    $('pot-reasons').classList.toggle('hidden', !pot.reasons?.length);
     bindHover($('strike-why-trigger'), () => `<strong>${esc(st.label)}</strong><ul style="margin:6px 0 0 14px;padding:0;">${(st.rationale || []).map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`);
 
     if (isFlow && !isAuxSub && $('prac-flow-stage')) {
@@ -3001,7 +3094,7 @@
           <span class="kicker">Root-Cause Fault Coach &middot; Anti-Feel-Cycling Safe</span>
           <h3>Likely Fault Reasons &rarr; Feels to Try &rarr; Drills Hub</h3>
         </div>
-        <span class="badge badge-${esc(fc.severity === 'green' ? 'green' : fc.severity === 'red' ? 'red' : 'yellow')}">${esc(fc.headline || 'Diagnostics')}</span>
+        <span class="badge badge-${esc(fc.severity === 'green' ? 'green' : fc.severity === 'red' ? 'red' : fc.severity === 'neutral' ? 'cyan' : 'yellow')}">${esc(fc.headline || 'Diagnostics')}</span>
       </div>
       <div class="grid-3">
         <div class="sub-well">
@@ -3056,7 +3149,8 @@
     if (fc.batchEnabled) {
       if (batchReady) {
         const bList = flowSession.batchShots;
-        const carries = bList.map((s) => s.metrics?.effectiveCarry).filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
+        const fullSwings = bList.filter((s) => !s.isShort); // carry and solid rate are full-swing numbers
+        const carries = fullSwings.map((s) => s.metrics?.effectiveCarry).filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
         const avgCarryTxt = carries.length ? `${Math.round(carries.reduce((a, b) => a + b, 0) / carries.length)}y` : '—';
         const offs = bList.map((s) => s.flight?.offlineYds).filter((v) => typeof v === 'number' && Number.isFinite(v));
         const avgOff = offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null;
@@ -3066,7 +3160,7 @@
           : '—';
         const sgs = bList.map((s) => s.strokesGained?.sg).filter((v) => typeof v === 'number' && Number.isFinite(v));
         const avgSg = sgs.length ? sgs.reduce((a, b) => a + b, 0) / sgs.length : null;
-        const solidN = bList.filter((s) => s.delivery?.severity === 'green' || (s.scorecard?.score || 0) >= 80).length;
+        const solidN = fullSwings.filter((s) => s.delivery?.severity === 'green' || (s.scorecard?.score || 0) >= 80).length;
         batchHtml = `
           <div class="sub-well mt-8" style="border-color:var(--green-bd);background:rgba(16,242,150,0.06);">
             <div class="head-row" style="margin-bottom:6px;">
@@ -3076,7 +3170,7 @@
             <div class="grid-4" style="gap:8px;">
               <div class="sub-well"><span class="kicker">Avg Carry</span><strong class="mono">${avgCarryTxt}</strong></div>
               <div class="sub-well"><span class="kicker">Avg Offline / Spread</span><strong class="mono">${offTxt}</strong></div>
-              <div class="sub-well"><span class="kicker">Solid / Pure Rate</span><strong class="mono">${Math.round((solidN / bList.length) * 100)}%</strong></div>
+              <div class="sub-well"><span class="kicker">Solid / Pure Rate</span><strong class="mono">${fullSwings.length ? `${Math.round((solidN / fullSwings.length) * 100)}%` : '—'}</strong></div>
               <div class="sub-well"><span class="kicker">Avg SG</span><strong class="mono" style="color:${sgCol(avgSg)};">${fmtSg(avgSg, { prefix: '' })}</strong></div>
             </div>
           </div>`;
@@ -4012,7 +4106,7 @@
     });
 
     // Wedge Clock Matrix (Editable inline + Live Launch Pro Calibrated VLA / Spin / Spread)
-    const matrix = state?.settings?.studio?.wedgeMatrix || [];
+    const matrix = labelLofts(state?.settings?.studio?.wedgeMatrix, state?.settings);
     $('bag-wedge-matrix').innerHTML = matrix.length ? `
       <table class="data-table">
         <thead><tr><th>Wedge</th>${matrix[0].cells.map((c) => `<th class="num">${esc(c.arm)} (${esc(c.pct)})</th>`).join('')}</tr></thead>
@@ -4055,7 +4149,7 @@
 
   function renderBagWedgeGapAnalyzer() {
     const gapBox = $('bag-wedge-gap-analyzer');
-    const matrix = state?.settings?.studio?.wedgeMatrix || [];
+    const matrix = labelLofts(state?.settings?.studio?.wedgeMatrix, state?.settings);
     if (!gapBox || !window.ShotLabShortGame?.analyzeWedgeGaps) return;
     const gap = window.ShotLabShortGame.analyzeWedgeGaps(matrix, lastBagClubs);
     const scoreBadge = gap.coverageScore >= 85 ? 'badge-green' : gap.coverageScore >= 65 ? 'badge-amber' : 'badge-red';
@@ -4263,6 +4357,10 @@
       { lbl: 'START LINE', val: m.hla != null ? `${m.hla.toFixed(1)}°` : '—', sub: `Path ${m.path != null ? `${m.path.toFixed(1)}°` : '—'}` },
       { lbl: 'STROKES GAINED', val: fmtSg(shot.strokesGained?.sg, { prefix: '' }), sub: shot.delivery?.name || '' },
     ];
+    if (shot.isShort) {
+      cards[1] = { lbl: 'OFFLINE', val: `${Math.abs(shot.flight.offlineYds || 0).toFixed(1)}y`, sub: shot.flight.offlineYds < 0 ? 'Left' : 'Right' };
+      cards[2].sub = shot.delivery?.name || 'Short shot';
+    }
     $('mg-stats-grid').innerHTML = cards.map((c) => `<div class="mg-stat-card"><span class="mg-stat-lbl">${esc(c.lbl)}</span><span class="mg-stat-val">${esc(c.val)}</span><span class="mg-stat-sub">${esc(c.sub)}</span></div>`).join('');
     $('mg-del-name').textContent = shot.delivery.name;
     $('mg-del-cue').textContent = shot.delivery.cues?.[0] || shot.delivery.tagline || '';
@@ -4519,7 +4617,7 @@
   }
 
   function renderWedgePrintModal() {
-    const matrix = state?.settings?.studio?.wedgeMatrix || [];
+    const matrix = labelLofts(state?.settings?.studio?.wedgeMatrix, state?.settings);
     $('wedge-print-body').innerHTML = matrix.length ? `
       <table class="data-table">
         <thead><tr><th>Wedge</th>${matrix[0].cells.map((c) => `<th class="num">${esc(c.arm)} (${esc(c.pct)})</th>`).join('')}</tr></thead>
@@ -5189,7 +5287,7 @@
               <td class="num mono"><strong>${carry}</strong></td>
               <td class="num mono">${off}</td>
               <td class="num mono">${smash}</td>
-              <td>${esc(r.shotShape || '—')}</td>
+              <td>${esc(r.shotShape || '—')}${['chip', 'pitch', 'partial'].includes(r.shotType) ? ` <span class="muted">${esc(SHOT_TYPE_NAMES[r.shotType])}</span>` : ''}</td>
               <td class="num mono" style="color:${scCol};font-weight:800;">${sc}</td>
               <td class="num"><button type="button" class="btn btn-xs sl-del-btn" data-sl-del="${esc(r.id)}" data-sl-club-lbl="${esc(r.club)}" data-sl-carry-lbl="${carry}" title="Remove shot from logs">🗑</button></td>
             </tr>`;
@@ -6749,7 +6847,7 @@
   if ($('btn-export-wedge-png')) {
     $('btn-export-wedge-png').onclick = async () => {
       const phoneCvs = $('wedge-phone-canvas');
-      const matrix = state?.settings?.studio?.wedgeMatrix || [];
+      const matrix = labelLofts(state?.settings?.studio?.wedgeMatrix, state?.settings);
       let dataUrl = null;
       if (phoneCvs && window.ShotLabShortGame?.renderPhoneWedgeCardToCanvas) {
         dataUrl = window.ShotLabShortGame.renderPhoneWedgeCardToCanvas(phoneCvs, matrix, {

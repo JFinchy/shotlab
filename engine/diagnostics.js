@@ -11,6 +11,7 @@
  */
 'use strict';
 
+const { shownDistances } = require('./physics');
 const { BENCHMARK_TIERS } = require('./constants');
 const { posteriorForClub } = require('./classifier');
 const { recommendDrillsForFault } = require('./drillsBridge');
@@ -980,20 +981,24 @@ function gradeMetrics(metrics, flight, dplane, delivery, clubSpec, tierId = 'low
   const carryVal = metrics.carry !== null && metrics.carry > 5 ? metrics.carry : flight.carryYds;
   const carrySource = metrics.carry !== null && metrics.carry > 5 ? 'measured' : 'physics';
   const effPct = potential ? potential.efficiencyPct : flight.efficiencyPct;
+  const shown = shownDistances(flight.totalYds, flight.shownCarryYds ?? carryVal); // same numbers as the header
   cards.push({
     key: 'carry',
     label: 'Carry',
     priority: 1,
-    value: carryVal > 0 ? `${Math.round(carryVal)}` : '—',
+    value: carryVal > 0 ? `${shown.carry}` : '—',
     raw: carryVal > 0 ? carryVal : null,
     unit: 'yds',
     grade: carryVal > 0 && Number.isFinite(effPct) ? (effPct >= 93 ? 'green' : effPct >= 86 ? 'yellow' : 'red') : 'neutral',
     source: carrySource,
-    target: `Total ${Math.round(flight.totalYds)} yds`,
-    delta: flight.totalYds ? `+${Math.round(flight.rollYds)} roll` : null,
-    tooltip: carrySource === 'measured'
-      ? `Carry reported by Launch Monitor (${round1(carryVal)} yds). Physics engine projects ${round1(flight.totalYds)} yds total (${round1(flight.rollYds)} yds rollout).`
-      : `Computed by ShotLab 3D aerodynamic physics engine (${round1(carryVal)} yds carry, ${round1(flight.totalYds)} yds total) since Launch Monitor omitted CarryDistance.`,
+    target: `Total ${shown.total} yds`,
+    delta: flight.totalYds ? shown.rollText : null,
+    tooltip: (carrySource === 'measured'
+      ? `Carry reported by Launch Monitor (${round1(carryVal)} yds). `
+      : `Carry computed by ShotLab 3D aerodynamic physics engine (${round1(carryVal)} yds) since Launch Monitor omitted CarryDistance. `)
+      + (flight.totalReported
+        ? `Total reported by Launch Monitor (${round1(flight.totalYds)} yds).`
+        : `Total ${round1(flight.totalYds)} yds includes ${round1(flight.rollYds)} yds of modelled roll.`),
   });
 
   // 2b. Offline Dispersion (Yards Left / Right of target line)
