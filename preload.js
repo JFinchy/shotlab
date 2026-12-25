@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('shotlabAPI', {
   unconfirmClub: (shotId) => ipcRenderer.invoke('shotlab:unconfirm-club', { shotId }),
   updateSettings: (patch) => ipcRenderer.invoke('shotlab:update-settings', patch),
   resetCalibration: () => ipcRenderer.invoke('shotlab:reset-calibration'),
+  setShotType: (shotId, type) => ipcRenderer.invoke('shotlab:set-shot-type', { shotId, type }),
+  setShortTarget: (yds) => ipcRenderer.invoke('shotlab:set-short-target', yds),
   switchGsproClub: (targetClub) => ipcRenderer.invoke('shotlab:switch-gspro-club', targetClub),
   importCsv: (opts) => ipcRenderer.invoke('shotlab:import-csv', opts),
   stopCsvWatch: () => ipcRenderer.invoke('shotlab:stop-csv-watch'),

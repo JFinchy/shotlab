@@ -168,6 +168,11 @@
         return { recorded: false, bestsChanged: false, pass: false, message: 'No ball flight data for this shot', targetText: getCurrentTargetText(), bests: { ...state.bests } };
       }
 
+      // the 5/5 pressure gate is a full-swing gate: a chip or pitch neither counts nor breaks the streak
+      if (state.activeId === 'pressure5' && shot.isShort) {
+        return { recorded: false, bestsChanged: false, pass: false, message: 'Short shot: not counted', targetText: getCurrentTargetText(), bests: { ...state.bests } };
+      }
+
       const tolScale = getToleranceScale();
       const prevBests = { ...state.bests };
       let message = '';

@@ -174,7 +174,59 @@
   }
 
   /**
-   * Estimate rollout yards from landing state (descent angle, speed, backspin).
+   * Roll after carry, per ground (docs/FLIGHT_MODEL.md, "Roll after carry"):
+   *   roll_yd = exp(a + b*T + c*ln(landing mph) + e*S),  T = ln tan(descent),
+   *   S = 0.5*ln(1 + exp((spin_krpm - 4.5) / 0.5))   (a soft "spin above 4,500 rpm")
+   * Inputs are ShotLab's own flown landing state. 'premier' is fitted to FSX Premier's total - carry
+   * (tools/fit_flight.js --fit-roll). minDescentDeg and maxRollYds bound a preset to the range its data supports.
+   */
+  const GROUND_PRESETS = Object.freeze({
+    premier: Object.freeze({ a: -0.4065, b: -1.084, c: 0.7152, e: -0.085, minDescentDeg: 19, maxRollYds: 40 }),
+  });
+  const DEFAULT_GROUND = 'premier';
+
+  /** A known GROUND_PRESETS key; anything else (unknown, blank, not a string) is DEFAULT_GROUND. */
+  function resolveGround(name) {
+    return typeof name === 'string' && Object.hasOwn(GROUND_PRESETS, name) ? name : DEFAULT_GROUND;
+  }
+
+  /** The law itself for one coefficient set; 0 for unusable input. Below 19 mph roll fades out with speed^2. */
+  function evalRollLaw(landing, k) {
+    const speed = toFiniteNum(landing && landing.speedMph);
+    const descent = toFiniteNum(landing && landing.descentDeg);
+    const spin = toFiniteNum(landing && landing.backSpinRpm);
+    if (speed === null || descent === null || spin === null || speed <= 0) return 0;
+    const t = Math.log(Math.tan(Math.max(k.minDescentDeg, Math.min(65, descent)) * DEG_TO_RAD));
+    const v = Math.max(19, Math.min(75, speed));
+    const s = 0.5 * Math.log1p(Math.exp((Math.max(1000, Math.min(11000, spin)) / 1000 - 4.5) / 0.5));
+    const yds = Math.min(k.maxRollYds, Math.exp(k.a + k.b * t + k.c * Math.log(v) + k.e * s));
+    const fade = Math.min(1, speed / 19);
+    return Number.isFinite(yds) ? yds * fade * fade : 0;
+  }
+
+  /**
+   * Roll in yards (finite, never negative) from landing { speedMph, descentDeg, backSpinRpm }.
+   * `ground` is a GROUND_PRESETS key, or a coefficient set (fit_flight.js --fit-roll).
+   */
+  function rollLawYds(landing, ground) {
+    if (ground && typeof ground === 'object') return evalRollLaw(landing, ground);
+    return evalRollLaw(landing, GROUND_PRESETS[resolveGround(ground)]);
+  }
+
+  /**
+   * The whole yards to put on screen for carry, roll and total. Roll is the difference of the two rounded
+   * numbers (not the rounded difference), so shown carry + shown roll always equals shown total.
+   */
+  function shownDistances(totalYds, carryYds) {
+    const total = Math.round(totalYds);
+    const carry = Math.round(carryYds);
+    const roll = total - carry;
+    return { carry, total, roll, rollText: `${roll >= 0 ? '+' : ''}${roll} roll` };
+  }
+
+  /**
+   * The pre-fit rollout guess. Only ground 'classic' uses it: Kids Zone scores totals against stored personal
+   * history and tuned star thresholds, so its numbers must not move. Not a user setting.
    */
   function estimateRolloutYds(landingSpeedMps, descentAngleDeg, backSpinRpm) {
     const speedFactor = Math.max(0, landingSpeedMps - 14) / 22;
@@ -244,6 +296,7 @@
    * @param {number} [params.startElevationM=null] Optional start ground elevation in meters
    * @param {boolean} [params.unroundedPoints=false] Emit unquantized RK4 steps + exact meter coordinates
    * @param {boolean} [params.includePoints=true] Include trajectory points
+   * @param {string} [params.ground='premier'] GROUND_PRESETS key for rollYds/totalYds ('classic': Kids Zone only)
    */
   function simulateBallFlight(params = {}) {
     return simulateBallFlightImpl(params);
@@ -432,7 +485,11 @@
     const spinDecayAtLand = Math.exp(-landT / aero.spinTau);
     const backSpinAtImpact = totalSpinRpm * Math.cos(axisRad) * spinDecayAtLand;
     const sideSpinAtImpact = totalSpinRpm * Math.sin(axisRad) * spinDecayAtLand;
-    const rollYds = estimateRolloutYds(landSpeed, descentAngleDeg, backSpinAtImpact);
+    const exactDescentDeg = Math.atan2(Math.abs(landVy), Math.max(0.1, horizSpeed)) * RAD_TO_DEG;
+    const exactRollYds = p.ground === 'classic'
+      ? estimateRolloutYds(landSpeed, descentAngleDeg, backSpinAtImpact)
+      : rollLawYds({ speedMph: landSpeed / MPH_TO_MPS, descentDeg: exactDescentDeg, backSpinRpm: backSpinAtImpact }, p.ground);
+    const rollYds = Math.round(exactRollYds * 10) / 10;
     const totalYds = Math.round((carryYds + rollYds) * 10) / 10;
 
     if (rawPoints) {
@@ -473,7 +530,9 @@
         carryYds: carryM * M_TO_YD,
         offlineYds: landZ * M_TO_YD,
         apexFt: apexRelM * M_TO_FT,
-        descentAngleDeg: Math.atan2(Math.abs(landVy), Math.max(0.1, horizSpeed)) * RAD_TO_DEG,
+        descentAngleDeg: exactDescentDeg,
+        rollYds: exactRollYds,
+        totalYds: carryM * M_TO_YD + exactRollYds,
       },
       landingState: {
         xM: landX,
@@ -494,12 +553,17 @@
   /**
    * Simulate deterministic post-carry bounce and slope-aware rollout from landingState.
    *
+   * The bounce/friction model draws the hops and reacts to slopes; how far the ball goes comes from the roll
+   * law. On the fairway the post-landing horizontal speed is scaled so that the same simulation on flat ground
+   * ends rollLawYds() further on. Rough is capped at 0.6x the fairway law. Green and bunker are unfitted.
+   *
    * @param {object} landingState
    * @param {object} [opts]
    * @param {'fairway'|'rough'|'bunker'|'green'|'water'} [opts.surface='fairway']
    * @param {number} [opts.stimp=10]
    * @param {number} [opts.slopeX=0] Downrange fractional grade (+ uphill, - downhill)
    * @param {number} [opts.slopeZ=0] Lateral fractional grade (+ slopes up toward +z)
+   * @param {string} [opts.ground='premier'] GROUND_PRESETS key
    */
   function simulateBounceAndRollout(landingState, opts = {}) {
     if (!landingState || typeof landingState !== 'object') {
@@ -551,14 +615,6 @@
       ? -Math.min(0.55, ((backSpin - 6800) / 1400) * 0.20 * Math.min(1.3, descentDeg / 50))
       : 0;
 
-    let vH = horizSpeed * cfg.eT * hop1Mult;
-    let vVx = dirX * vH;
-    let vVz = dirZ * vH;
-    let vVert = hasGreenSpinBack ? Math.min(4.5, Math.abs(vy0) * cfg.eN) : (Math.abs(vy0) * cfg.eN);
-    let curX = x0;
-    let curZ = z0;
-    let tCur = toFiniteNum(landingState.hangTimeSec) ?? 0;
-
     const pushPt = (px, py, pz, pt, hopM = 0) => ({
       x: Math.round(px * M_TO_YD * 100) / 100,
       y: Math.round(py * M_TO_FT * 100) / 100,
@@ -566,60 +622,111 @@
       t: Math.round(pt * 100) / 100,
       hopFt: Math.round(Math.max(0, hopM) * M_TO_FT * 100) / 100,
     });
-    const bouncePoints = [];
 
-    // Parabolic bounce hops (high-backspin wedges hop forward first, then bite backward)
-    for (let h = 0; h < cfg.bounces; h += 1) {
-      if (vVert < 0.45 && h > 0) break;
-      const dtHop = Math.min(0.85, Math.max(0.08, (2 * vVert) / GRAVITY));
-      const apexH = Math.min(4.0, (vVert * vVert) / (2 * GRAVITY));
-      const dxHop = vVx * dtHop * 0.85;
-      const dzHop = vVz * dtHop * 0.85;
-      const midY = y0 + (curX + 0.5 * dxHop - x0) * slopeX + (curZ + 0.5 * dzHop - z0) * slopeZ + apexH;
-      bouncePoints.push(pushPt(curX + 0.5 * dxHop, midY, curZ + 0.5 * dzHop, tCur + 0.5 * dtHop, apexH));
-      curX += dxHop;
-      curZ += dzHop;
-      tCur += dtHop;
-      const landGroundY = y0 + (curX - x0) * slopeX + (curZ - z0) * slopeZ;
-      bouncePoints.push(pushPt(curX, landGroundY, curZ, tCur, 0));
-      if (h === 0 && hasGreenSpinBack) {
-        const backSpd = horizSpeed * cfg.eT * Math.abs(spinBackMult);
-        vVx = -dirX * backSpd;
-        vVz = -dirZ * backSpd;
-      } else {
-        vVx *= 0.72;
-        vVz *= 0.72;
+    // One bounce-and-roll run with the post-landing horizontal speed scaled by `speedScale`.
+    function run(speedScale, slopeX, slopeZ, maxRollM) {
+      let vH = horizSpeed * cfg.eT * hop1Mult * speedScale;
+      let vVx = dirX * vH;
+      let vVz = dirZ * vH;
+      let vVert = hasGreenSpinBack ? Math.min(4.5, Math.abs(vy0) * cfg.eN) : (Math.abs(vy0) * cfg.eN);
+      let curX = x0;
+      let curZ = z0;
+      let tCur = toFiniteNum(landingState.hangTimeSec) ?? 0;
+
+      const bouncePoints = [];
+
+      // Parabolic bounce hops (high-backspin wedges hop forward first, then bite backward)
+      for (let h = 0; h < cfg.bounces; h += 1) {
+        if (vVert < 0.45 && h > 0) break;
+        const dtHop = Math.min(0.85, Math.max(0.08, (2 * vVert) / GRAVITY));
+        const apexH = Math.min(4.0, (vVert * vVert) / (2 * GRAVITY));
+        const dxHop = vVx * dtHop * 0.85;
+        const dzHop = vVz * dtHop * 0.85;
+        const midY = y0 + (curX + 0.5 * dxHop - x0) * slopeX + (curZ + 0.5 * dzHop - z0) * slopeZ + apexH;
+        bouncePoints.push(pushPt(curX + 0.5 * dxHop, midY, curZ + 0.5 * dzHop, tCur + 0.5 * dtHop, apexH));
+        curX += dxHop;
+        curZ += dzHop;
+        tCur += dtHop;
+        const landGroundY = y0 + (curX - x0) * slopeX + (curZ - z0) * slopeZ;
+        bouncePoints.push(pushPt(curX, landGroundY, curZ, tCur, 0));
+        if (h === 0 && hasGreenSpinBack) {
+          const backSpd = horizSpeed * cfg.eT * Math.abs(spinBackMult) * speedScale;
+          vVx = -dirX * backSpd;
+          vVz = -dirZ * backSpd;
+        } else {
+          vVx *= 0.72;
+          vVz *= 0.72;
+        }
+        vVert *= cfg.eN;
       }
-      vVert *= cfg.eN;
+
+      // Ground rollout under friction + terrain slope
+      const slopeMag = Math.hypot(slopeX, slopeZ);
+      const dtRoll = 0.05;
+      const decel = cfg.friction * GRAVITY;
+      for (let step = 0; step < 300; step += 1) {
+        const spd = Math.hypot(vVx, vVz);
+        const rolledM = Math.hypot(curX - x0, curZ - z0);
+        if (rolledM >= maxRollM) break;
+        if (spd < 0.14 && slopeMag < cfg.friction) break;
+        const axFric = spd >= 1e-4 ? (-(decel * vVx) / spd - GRAVITY * slopeX) : (-GRAVITY * slopeX);
+        const azFric = spd >= 1e-4 ? (-(decel * vVz) / spd - GRAVITY * slopeZ) : (-GRAVITY * slopeZ);
+        const nextVx = vVx + axFric * dtRoll;
+        const nextVz = vVz + azFric * dtRoll;
+        // Stop cleanly if friction reversed small rolling velocity on slope below friction threshold
+        if (nextVx * vVx + nextVz * vVz <= 0 && slopeMag < cfg.friction) {
+          break;
+        }
+        vVx = nextVx;
+        vVz = nextVz;
+        curX += vVx * dtRoll;
+        curZ += vVz * dtRoll;
+        tCur += dtRoll;
+        if (step % 3 === 0 || Math.hypot(vVx, vVz) < 0.25) {
+          const gY = y0 + (curX - x0) * slopeX + (curZ - z0) * slopeZ;
+          bouncePoints.push(pushPt(curX, gY, curZ, tCur, 0));
+        }
+      }
+      return { curX, curZ, bouncePoints };
     }
 
-    // Ground rollout under friction + terrain slope
-    const slopeMag = Math.hypot(slopeX, slopeZ);
-    const dtRoll = 0.05;
-    const decel = cfg.friction * GRAVITY;
-    for (let step = 0; step < 300; step += 1) {
-      const spd = Math.hypot(vVx, vVz);
-      const rolledM = Math.hypot(curX - x0, curZ - z0);
-      if (rolledM >= cfg.maxRollM) break;
-      if (spd < 0.14 && slopeMag < cfg.friction) break;
-      const axFric = spd >= 1e-4 ? (-(decel * vVx) / spd - GRAVITY * slopeX) : (-GRAVITY * slopeX);
-      const azFric = spd >= 1e-4 ? (-(decel * vVz) / spd - GRAVITY * slopeZ) : (-GRAVITY * slopeZ);
-      const nextVx = vVx + axFric * dtRoll;
-      const nextVz = vVz + azFric * dtRoll;
-      // Stop cleanly if friction reversed small rolling velocity on slope below friction threshold
-      if (nextVx * vVx + nextVz * vVz <= 0 && slopeMag < cfg.friction) {
-        break;
+    // Flat-ground distance along the landing direction, and the speed scale that produces `targetYds` of it.
+    const flatYds = (scale, maxRollM) => {
+      const r = run(scale, 0, 0, maxRollM);
+      return ((r.curX - x0) * dirX + (r.curZ - z0) * dirZ) * M_TO_YD;
+    };
+    const solveScale = (targetYds, maxRollM) => {
+      let lo = 0;
+      let hi = 1;
+      while (hi < 64 && flatYds(hi, maxRollM) < targetYds) hi *= 2;
+      for (let i = 0; i < 30; i += 1) {
+        const mid = (lo + hi) / 2;
+        if (flatYds(mid, maxRollM) < targetYds) lo = mid; else hi = mid;
       }
-      vVx = nextVx;
-      vVz = nextVz;
-      curX += vVx * dtRoll;
-      curZ += vVz * dtRoll;
-      tCur += dtRoll;
-      if (step % 3 === 0 || Math.hypot(vVx, vVz) < 0.25) {
-        const gY = y0 + (curX - x0) * slopeX + (curZ - z0) * slopeZ;
-        bouncePoints.push(pushPt(curX, gY, curZ, tCur, 0));
+      return (lo + hi) / 2;
+    };
+
+    let speedScale = 1;
+    let maxRollM = cfg.maxRollM;
+    if (cfg === SURFACE_CFG.fairway || cfg === SURFACE_CFG.rough) {
+      const lawYds = rollLawYds({
+        speedMph: (toFiniteNum(landingState.speedMps) ?? Math.hypot(horizSpeed, vy0)) / MPH_TO_MPS,
+        // unrounded, from the velocity: the same number simulateBallFlight feeds the law
+        descentDeg: toFiniteNum(landingState.vyMps) !== null
+          ? Math.atan2(Math.abs(vy0), Math.max(0.1, horizSpeed)) * RAD_TO_DEG
+          : descentDeg,
+        backSpinRpm: backSpin,
+      }, opts.ground);
+      if (cfg === SURFACE_CFG.fairway) {
+        // the runaway limit (steep downhill) must never cut the law's own distance short
+        maxRollM = Math.max(cfg.maxRollM, (1.5 * lawYds) / M_TO_YD);
+        speedScale = solveScale(lawYds, maxRollM);
+      } else if (flatYds(1, maxRollM) > 0.6 * lawYds) {
+        speedScale = solveScale(0.6 * lawYds, maxRollM);
       }
     }
+
+    const { curX, curZ, bouncePoints } = run(speedScale, slopeX, slopeZ, maxRollM);
 
     const endOffsetX = Math.round((curX - x0) * M_TO_YD * 10) / 10;
     const endOffsetZ = Math.round((curZ - z0) * M_TO_YD * 10) / 10;
@@ -651,6 +758,7 @@
   function computeDistancePotential(shotMetrics, clubSpec, actualFlight) {
     const { ballSpeed, clubSpeed, vla, totalSpin, spinAxis, smash } = shotMetrics;
     const altitudeFt = toFiniteNum(shotMetrics.altitudeFt) ?? 0;
+    const { ground } = shotMetrics;
     const displayCarry = actualFlight.carryYds;
     // Compare all physics counterfactuals apples-to-apples against the physics carry of the actual shot
     const physicsCarry = actualFlight.physicsCarryYds ?? actualFlight.carryYds;
@@ -664,6 +772,7 @@
       totalSpinRpm: clubSpec.spin.ideal,
       spinAxisDeg: 0,
       altitudeFt,
+      ground,
       includePoints: false,
     });
 
@@ -686,6 +795,7 @@
         totalSpinRpm: totalSpin,
         spinAxisDeg: cleanSpinAxis,
         altitudeFt,
+        ground,
         includePoints: true,
       });
       maxAtSpeedFlight = simulateBallFlight({
@@ -695,6 +805,7 @@
         totalSpinRpm: clubSpec.spin.ideal,
         spinAxisDeg: 0,
         altitudeFt,
+        ground,
         includePoints: true,
       });
       strikeLossYds = Math.max(0, Math.round((centerStrikeFlight.carryYds - physicsCarry) * 10) / 10);
@@ -708,6 +819,7 @@
       totalSpinRpm: totalSpin,
       spinAxisDeg: 0,
       altitudeFt,
+      ground,
       includePoints: false,
     });
 
@@ -743,6 +855,7 @@
         totalSpinRpm: clubSpec.spin.ideal,
         spinAxisDeg: 0,
         altitudeFt,
+        ground,
         includePoints: false,
       });
       const ratio = baseFlight.carryYds > 0 ? plusFlight.carryYds / baseFlight.carryYds : 1;
@@ -821,6 +934,11 @@
     toThreeVec,
     toUnrealCm,
     simulateBounceAndRollout,
+    GROUND_PRESETS,
+    DEFAULT_GROUND,
+    resolveGround,
+    rollLawYds,
+    shownDistances,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

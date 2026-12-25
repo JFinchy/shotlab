@@ -47,6 +47,7 @@ const NON_FAULT_DELIVERY_IDS = new Set([
   'solid_driver',
   'neutral_delivery',
   'ball_flight_ok',
+  'short_game', // chips and pitches carry no full-swing faults
   'no_data',
   'unknown',
 ]);

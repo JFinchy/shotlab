@@ -11,7 +11,7 @@ const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, screen } = 
 const engine = require('./engine');
 const rigActionsLib = require('./engine/rigActions');
 const rigViewLib = require('./engine/rigView');
-const { densityAltitudeFt, AERO_CALIBRATION } = require('./engine/physics');
+const { densityAltitudeFt, AERO_CALIBRATION, DEFAULT_GROUND, resolveGround } = require('./engine/physics');
 
 // Altitude may be negative: it is a pressure altitude, and on a high-pressure day the Launch Pro's barometer
 // (which FSX Premier uses) reads below the rig's real elevation.
@@ -33,6 +33,8 @@ function flightAltitudeFt() {
   return Math.round(densityAltitudeFt(settingNum(s.altitudeFt) ?? 0, settingNum(s.airTempF) ?? AERO_CALIBRATION.airTempF));
 }
 const { sanitizeShotTags, parseShotTags, isQuarantinedGameLabShot } = require('./engine/swingDb');
+const { rowRetotaler } = require('./engine/rollHistory');
+const { rowClassifier } = require('./engine/shotTypeHistory');
 const { DEMO_SHOTS, makeDemoShot } = require('./engine/demo_shots');
 const { defaultPracticeLayout, sanitizePracticeLayout } = require('./engine/practiceLayout');
 const { createReplayOverlay } = require('./replayOverlay');
@@ -473,6 +475,7 @@ function sanitizeStudioState(patch = {}, prev = defaultStudioState()) {
       next.wedgeMatrix = validRows.slice(0, 5).map((row) => ({
         club: String(row.club || '').slice(0, 8),
         label: String(row.label || row.club || '').slice(0, 24),
+        ...([52, 54, 56, 58, 60].includes(row.loft) ? { loft: row.loft } : {}), // wedge loft tag the yardages were taken with
         cells: row.cells
           .filter((c) => isPlainObj(c))
           .slice(0, 4)
@@ -606,6 +609,9 @@ const runtime = {
     handedness: 'RH',
     altitudeFt: 0,
     airTempF: AERO_CALIBRATION.airTempF, // the air the flight model was fitted in; match FSX Premier's temperature setting
+    rollGround: DEFAULT_GROUND, // which software's roll modelled totals follow (physics.js GROUND_PRESETS)
+    activeLofts: {}, // sticky wedge loft tags, e.g. { SW: 54 }; empty = stock loft
+    shortGameMode: false, // sticky "Short game" switch
     simwatchPort: SIMWATCH_PORT,
     obsPort: OBS_PORT,
     obsAutoHideSec: 0, // 0 = stay visible
@@ -622,6 +628,7 @@ const runtime = {
     replay: { ...DEFAULT_REPLAY_SETTINGS }, // swing replay overlay (see replay.js)
   },
   calibration: engine.createEmptyCalibration(98),
+  shortTargetYds: null, // distance target of the running short-game combine, if any
   shots: [],          // newest first, max 200 analyzed shots
   selectedShotId: null,
   activeSessionId: null,
@@ -929,9 +936,11 @@ function handleGameLabArcadeShot(rawDoc) {
       tierId: runtime.settings.tierId,
       handedness: runtime.settings.handedness,
       altitudeFt: flightAltitudeFt(),
+      rollGround: runtime.settings.rollGround,
       practiceMode: runtime.settings.practiceMode,
       drills: runtime.drillsHub?.drills || [],
       matType: runtime.settings.studio?.matType || 'fiberbuilt',
+      ...shortGameOptions(),
     });
   } catch {
     shot = null;
@@ -1042,17 +1051,107 @@ function syncHistoricalSessions() {
         tierId: runtime.settings.tierId,
         handedness: runtime.settings.handedness,
         altitudeFt: flightAltitudeFt(),
+        rollGround: runtime.settings.rollGround,
         practiceMode: raw.practice_mode || 'real',
         feelId: raw.feel_id || null,
         drillId: raw.drill_id || null,
         drills: runtime.drillsHub?.drills || [],
         matType: runtime.settings.studio?.matType || 'fiberbuilt',
+        ...shortGameOptions({}),
       });
     }, { quarantineIds: glQSet });
   } catch (err) {
     console.warn('[ShotLab] Historical session sync failed:', err.message);
     return { filesScanned: 0, shotsImported: 0, error: err.message };
   }
+}
+
+/**
+ * analyzeShot options for chips and pitches. `stored` is a shot already analysed (its choices are kept and the
+ * sticky controls ignored); leave it out for a new shot.
+ */
+function shortGameOptions(stored = null) {
+  const shortHistory = swingDb ? (query) => swingDb.getShortBaselineRows(query) : null;
+  if (!stored) {
+    return {
+      shortHistory,
+      shortGame: runtime.settings.shortGameMode,
+      loftTags: runtime.settings.activeLofts,
+      targetYds: runtime.shortTargetYds,
+    };
+  }
+  return {
+    shortHistory,
+    shotType: stored.shotTypeSource === 'user' ? stored.shotType : null,
+    shortGame: stored.shotTypeSource === 'switch', // it was hit with the "Short game" switch on
+    loft: stored.loft ?? null,
+    targetYds: stored.targetYds ?? null,
+  };
+}
+
+const storedChoices = (row) => ({ shotType: row.shot_type, shotTypeSource: row.shot_type_source, loft: row.loft_deg, targetYds: row.target_yds });
+
+function sanitizeLoftTags(raw) {
+  const out = {};
+  for (const club of Object.keys(engine.LOFT_TAGS)) {
+    const loft = engine.validLoftTag(raw?.[club], club);
+    if (loft !== null) out[club] = loft;
+  }
+  return out;
+}
+
+// Shown once by the renderer as a toast.
+function warnHistoryNotUpdated() {
+  runtime.historyWarning = 'Shot history was not updated (backup or save failed). It is unchanged; ShotLab retries at next start.';
+  notifyAll('state');
+}
+
+// Classify stored history as full / chip / pitch ... once per rule version, after totals are up to date.
+async function refreshShotTypes() {
+  if (!swingDb) return null;
+  const res = await swingDb.retypeShots({
+    ...rowClassifier({
+      calibration: runtime.calibration,
+      altitudeFt: flightAltitudeFt(),
+      tierId: runtime.settings.tierId,
+      handedness: runtime.settings.handedness,
+      rollGround: runtime.settings.rollGround,
+    }),
+    shouldAbort: () => shuttingDown,
+  });
+  if (res.status === 'failed') {
+    console.warn('[ShotLab] Shot-type classification of history failed; history unchanged:', res.error);
+    warnHistoryNotUpdated();
+  } else if (res.status === 'done') {
+    console.log(`[ShotLab] History shot types: ${res.updated} classified${res.backup ? `; backup at ${res.backup}` : ''}`);
+    if (res.updated) notifyAll('state');
+  }
+  return res;
+}
+
+// Bring stored history onto the current roll law and ground (no-op when it already is).
+let rollHistoryRun = 0;
+async function refreshRollHistory() {
+  if (!swingDb) return null;
+  const run = ++rollHistoryRun; // a later ground change supersedes this run
+  const res = await swingDb.retotalShots({
+    ...rowRetotaler({
+      rollGround: runtime.settings.rollGround,
+      altitudeFt: flightAltitudeFt(),
+      tierId: runtime.settings.tierId,
+      customLofts: runtime.calibration?.customLofts,
+    }),
+    shouldAbort: () => run !== rollHistoryRun || shuttingDown,
+  });
+  if (res.status === 'failed') {
+    console.warn('[ShotLab] Roll re-analysis of history failed; stored totals unchanged:', res.error);
+    warnHistoryNotUpdated();
+  } else if (res.status === 'done') {
+    console.log(`[ShotLab] History totals: ${res.updated} updated, ${res.reported} monitor-reported kept, `
+      + `${res.unusable} without usable raw data left as they were${res.backup ? `; backup at ${res.backup}` : ''}`);
+    if (res.updated) notifyAll('state');
+  }
+  return res;
 }
 
 function resolveClipFileOnDisk(sessionDate, clipName) {
@@ -1169,13 +1268,14 @@ function toDispersionShot(s) {
 function computeSessionStats(shots) {
   const real = (shots || []).filter((s) => !s.isPreviewSeed && !s.isPutt && s.activeClub !== 'PT');
   const count = real.length;
+  const full = real.filter((s) => !s.isShort); // chips and pitches are counted, not averaged
   const avgOf = (vals, digits = 1) => {
     const nums = vals.filter((v) => typeof v === 'number' && Number.isFinite(v));
     if (!nums.length) return null;
     const p = 10 ** digits;
     return Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * p) / p;
   };
-  const sgVals = real
+  const sgVals = full
     .map((s) => s.strokesGained && s.strokesGained.sg)
     .filter((v) => typeof v === 'number' && Number.isFinite(v));
   const totalSg = sgVals.length
@@ -1188,16 +1288,17 @@ function computeSessionStats(shots) {
   // Shots with no club read are graded on fewer metrics (no smash/path/AoA), so they'd inflate the average:
   // average full reads only, and report how often the club sticker was read.
   const clubReads = real.filter((s) => !s.dataQuality || s.dataQuality.clubRead).length;
-  const fullReadShots = real.filter((s) => !s.dataQuality || s.dataQuality.clubRead);
+  const fullReadShots = full.filter((s) => !s.dataQuality || s.dataQuality.clubRead);
   return {
     count,
+    shortGame: count - full.length,
     clubReads,
-    avgScore: avgOf((fullReadShots.length ? fullReadShots : real).map((s) => s.scorecard && s.scorecard.score), 0),
+    avgScore: avgOf((fullReadShots.length ? fullReadShots : full).map((s) => s.scorecard && s.scorecard.score), 0),
     avgCarry: avgOf(
-      real.map((s) => s.metrics && (s.metrics.effectiveCarry ?? (s.flight && s.flight.carryYds))),
+      full.map((s) => s.metrics && (s.metrics.effectiveCarry ?? (s.flight && s.flight.carryYds))),
       1
     ),
-    avgSmash: avgOf(real.map((s) => s.metrics && s.metrics.smash), 2),
+    avgSmash: avgOf(full.map((s) => s.metrics && s.metrics.smash), 2),
     totalSg,
     avgSg,
   };
@@ -1219,6 +1320,9 @@ function loadPersistedState() {
       }
       runtime.settings.altitudeFt = clampNum(settingNum(runtime.settings.altitudeFt) ?? 0, ALT_MIN_FT, ALT_MAX_FT);
       runtime.settings.airTempF = clampNum(settingNum(runtime.settings.airTempF) ?? AERO_CALIBRATION.airTempF, TEMP_MIN_F, TEMP_MAX_F);
+      runtime.settings.rollGround = resolveGround(runtime.settings.rollGround);
+      runtime.settings.activeLofts = sanitizeLoftTags(runtime.settings.activeLofts);
+      runtime.settings.shortGameMode = runtime.settings.shortGameMode === true;
       runtime.settings.obsAutoHideSec = Number.isFinite(Number(runtime.settings.obsAutoHideSec))
         ? Math.max(0, Math.min(300, Math.round(Number(runtime.settings.obsAutoHideSec))))
         : 0;
@@ -1359,7 +1463,7 @@ function rawFromDbRow(row) {
         spin: row.back_spin ?? row.total_spin,
         spin_axis: row.spin_axis,
         carry: row.carry_yds,
-        total: row.total_yds,
+        // total_yds may be ShotLab's own estimate: leave it out so it follows the current roll model
       },
       club_data: row.club_speed != null ? { speed: row.club_speed, aoa: row.aoa, path: row.path } : undefined,
     };
@@ -1382,6 +1486,7 @@ function formatRecentShotRow(item, inTapeSet = null) {
     smash: isAnalyzed ? (item.metrics?.smash ?? null) : (item.smash ?? null),
     ballSpeed: isAnalyzed ? (item.metrics?.ballSpeed ?? null) : (item.ball_speed ?? null),
     shotShape: isAnalyzed ? (item.shotShape?.name ?? null) : (item.shot_shape ?? null),
+    shotType: (isAnalyzed ? item.shotType : item.shot_type) ?? null,
     score: isAnalyzed ? (item.scorecard?.score ?? null) : (item.score ?? null),
     sgShot: isAnalyzed ? (item.strokesGained?.sg ?? null) : (item.sg_shot ?? null),
     practiceMode: isAnalyzed ? (item.practiceMode || 'real') : (item.practice_mode || 'real'),
@@ -1400,12 +1505,16 @@ function reanalyzeDbRowWithClub(row, clubOverride) {
     tierId: runtime.settings.tierId,
     handedness: runtime.settings.handedness,
     altitudeFt: flightAltitudeFt(),
+    rollGround: runtime.settings.rollGround,
     clubOverride: clubOverride || row.confirmed_club || null,
     practiceMode: row.practice_mode || 'real',
     feelId: row.feel_id || null,
     drillId: row.drill_id || null,
     drills: runtime.drillsHub?.drills || [],
     matType: runtime.settings.studio?.matType || 'fiberbuilt',
+    ...shortGameOptions(storedChoices(row)),
+    // a new club has its own loft tag
+    loftTags: clubOverride && clubOverride !== row.club ? runtime.settings.activeLofts : null,
   });
   if (!analyzed) return null;
   if (row.id) analyzed.id = row.id;
@@ -1467,6 +1576,7 @@ function reanalyzeRuntimeShot(idx, { confirmedClub = null, inferredClub = null }
     tierId: runtime.settings.tierId,
     handedness: runtime.settings.handedness,
     altitudeFt: flightAltitudeFt(),
+    rollGround: runtime.settings.rollGround,
     clubOverride: confirmedClub,
     inferredClub: confirmedClub ? null : inferredClub,
     recentClubs: recentClubsBefore(idx),
@@ -1475,6 +1585,7 @@ function reanalyzeRuntimeShot(idx, { confirmedClub = null, inferredClub = null }
     drillId: shot.drillId,
     drills: runtime.drillsHub?.drills || [],
     matType: runtime.settings.studio?.matType || 'fiberbuilt',
+    ...shortGameOptions(shot),
   });
   if (!next) return null;
   next.isDemo = Boolean(shot.isDemo);
@@ -1507,11 +1618,23 @@ function applyClubSequence() {
   for (let i = 0; i < runtime.shots.length; i += 1) {
     let shot = runtime.shots[i];
     const r = results.get(shot.id);
-    if (!r) continue;
+    if (!r) {
+      // A chip or pitch never carries an inferred label (e.g. a relabelled shot the user then marked short).
+      if (shot.isShort && !shot.confirmedClub && shot.inferredClub) {
+        const next = reanalyzeRuntimeShot(i, {});
+        if (next) {
+          relabelled += 1;
+          persistShotToDb(next);
+        }
+      }
+      continue;
+    }
     const nextInferred = !shot.confirmedClub && r.source === 'inferred' ? r.club : null;
     if (!shot.confirmedClub && (shot.inferredClub || null) !== nextInferred) {
       const next = reanalyzeRuntimeShot(i, { inferredClub: nextInferred });
-      if (next) {
+      if (next && nextInferred && next.isShort) {
+        runtime.shots[i] = shot; // the label would turn it into a short shot: leave it as it was
+      } else if (next) {
         shot = next;
         relabelled += 1;
         persistShotToDb(next);
@@ -1536,7 +1659,8 @@ function getSnapshot() {
   const current = runtime.shots.find((s) => s.id === runtime.selectedShotId) || runtime.shots[0] || null;
   const rawDrills = runtime.drillsHub?.drills || [];
   const adultDrills = rawDrills.filter((d) => !d.isKidsZone);
-  const sessionShots = runtime.shots.filter((s) => !s.isPreviewSeed && !s.isPutt && s.activeClub !== 'PT');
+  // a chip must neither break nor start a full-swing fault streak
+  const sessionShots = runtime.shots.filter((s) => !s.isPreviewSeed && !s.isPutt && !s.isShort && s.activeClub !== 'PT');
   const streak = engine.detectFaultStreak(sessionShots, adultDrills, {
     practiceMode: runtime.settings.practiceMode,
     club: current?.activeClub,
@@ -1605,6 +1729,7 @@ function getSnapshot() {
     calibration: runtime.calibration,
     calibrationStats: engine.getCalibrationStats(runtime.calibration),
     currentShot: current,
+    historyWarning: runtime.historyWarning || null,
     shots: runtime.shots.slice(0, 60),
     demoArchetypes: DEMO_SHOTS.map((d) => ({ id: d.id, label: d.label, actualClub: d.actualClub })),
     watchedCsvPath: runtime.watchedCsvPath,
@@ -1667,7 +1792,7 @@ function buildObsPayload(snap) {
     }
     if (!dispersion || (dispersion.n || 0) < 2) {
       const matching = runtime.shots
-        .filter((s) => !s.isPreviewSeed && !s.isPutt && (s.practiceMode || 'real') !== 'almost' && s.activeClub === activeClub)
+        .filter((s) => !s.isPreviewSeed && !s.isPutt && !s.isShort && (s.practiceMode || 'real') !== 'almost' && s.activeClub === activeClub)
         .map(toDispersionShot);
       if (matching.length > 0) {
         dispersion = engine.computeDispersionStats(matching, { club: activeClub });
@@ -1921,6 +2046,7 @@ function ingestRawShot(
     tierId: runtime.settings.tierId,
     handedness: runtime.settings.handedness,
     altitudeFt: flightAltitudeFt(),
+    rollGround: runtime.settings.rollGround,
     clubOverride: prev ? prev.confirmedClub : null,
     recentClubs,
     practiceMode: effectivePracticeMode,
@@ -1928,6 +2054,7 @@ function ingestRawShot(
     drillId: rawShot.drill_id ?? (prev ? prev.drillId : undefined) ?? runtime.settings.activeDrillId,
     drills: runtime.drillsHub?.drills || [],
     matType: runtime.settings.studio?.matType || 'fiberbuilt',
+    ...shortGameOptions(prev),
   });
   if (!analyzed) return null;
   let existedInDb = false;
@@ -1945,7 +2072,10 @@ function ingestRawShot(
         const dbMode = rawShot.practice_mode || dbRow.practice_mode || effectivePracticeMode;
         const dbFeel = rawShot.feel_id ?? dbRow.feel_id ?? runtime.settings.activeFeelId;
         const dbDrill = rawShot.drill_id ?? dbRow.drill_id ?? runtime.settings.activeDrillId;
-        if ((dbConfirmed && dbConfirmed !== analyzed.confirmedClub) || dbMode !== effectivePracticeMode) {
+        const choicesDiffer = (dbRow.loft_deg ?? null) !== analyzed.loft
+          || (dbRow.target_yds ?? null) !== analyzed.targetYds
+          || (dbRow.shot_type_source === 'user' && dbRow.shot_type !== analyzed.shotType);
+        if ((dbConfirmed && dbConfirmed !== analyzed.confirmedClub) || dbMode !== effectivePracticeMode || choicesDiffer) {
           const reanalyzed = engine.analyzeShot(
             { ...enrichedRaw, confirmed_club: dbConfirmed || enrichedRaw.confirmed_club },
             {
@@ -1953,6 +2083,7 @@ function ingestRawShot(
               tierId: runtime.settings.tierId,
               handedness: runtime.settings.handedness,
               altitudeFt: flightAltitudeFt(),
+              rollGround: runtime.settings.rollGround,
               clubOverride: dbConfirmed,
               recentClubs,
               practiceMode: dbMode,
@@ -1960,6 +2091,7 @@ function ingestRawShot(
               drillId: dbDrill,
               drills: runtime.drillsHub?.drills || [],
               matType: runtime.settings.studio?.matType || 'fiberbuilt',
+              ...shortGameOptions(storedChoices(dbRow)),
             }
           );
           if (reanalyzed) analyzed = reanalyzed;
@@ -2147,6 +2279,7 @@ function reanalyzeAllShots() {
       tierId: runtime.settings.tierId,
       handedness: runtime.settings.handedness,
       altitudeFt: flightAltitudeFt(),
+      rollGround: runtime.settings.rollGround,
       clubOverride: s.confirmedClub,
       inferredClub: s.confirmedClub ? null : (s.inferredClub || null),
       recentClubs,
@@ -2155,6 +2288,7 @@ function reanalyzeAllShots() {
       drillId: s.drillId,
       drills: runtime.drillsHub?.drills || [],
       matType: runtime.settings.studio?.matType || 'fiberbuilt',
+      ...shortGameOptions(s),
     });
     if (!next) continue;
     next.isDemo = isDemo;
@@ -3225,6 +3359,7 @@ function formatVideoCompareItem(item) {
     shotShape: isAnalyzed ? (item.shotShape?.name ?? null) : (item.shot_shape ?? null),
     deliveryName: isAnalyzed ? (item.delivery?.name ?? null) : (item.delivery_name ?? null),
     sgShot: isAnalyzed ? (item.strokesGained?.sg ?? null) : (item.sg_shot ?? null),
+    shotType: (isAnalyzed ? item.shotType : item.shot_type) ?? null,
     isGoTo: isAnalyzed ? Boolean(item.isGoTo) : Boolean(item.is_goto),
     tags,
     autoContactTag,
@@ -3439,7 +3574,8 @@ function setupIpc() {
           runtime.calibration,
           raw,
           normClub,
-          { predictedClub: dbRow.predicted_club, confidencePct: dbRow.confidence }
+          { predictedClub: dbRow.predicted_club, confidencePct: dbRow.confidence },
+          { typed: { shotType: dbRow.shot_type, source: dbRow.shot_type_source } } // a shot marked short does not train
         );
         savePersistedState();
       }
@@ -3471,7 +3607,9 @@ function setupIpc() {
     const shot = runtime.shots[idx];
 
     // Prevent double-counting if user clicks Confirm repeatedly on the same shot
-    if (shot.confirmedClub === normClub) {
+    // The one exception: a shot that trained nothing and was since set to Full may be confirmed again.
+    const retrain = !shot.calibrationRecorded && shot.shotTypeSource === 'user' && shot.shotType === 'full';
+    if (shot.confirmedClub === normClub && !retrain) {
       return {
         ok: true,
         alreadyConfirmed: true,
@@ -3484,18 +3622,6 @@ function setupIpc() {
 
     const isDemoShot = Boolean(shot.isDemo || shot.isPreviewSeed);
     let recordedNow = false;
-    // Never pollute personal calibration with synthetic demo shots, and never double-record a re-edited shot
-    if (!isDemoShot && !shot.calibrationRecorded) {
-      runtime.calibration = engine.recordConfirmation(
-        runtime.calibration,
-        shot.raw,
-        normClub,
-        shot.clubDetection
-      );
-      savePersistedState();
-      recordedNow = true;
-    }
-
     // Re-analyze this shot with the confirmed club so all R/Y/G targets, dynamic loft, and miss-hit math match!
     const recentClubs = isDemoShot
       ? []
@@ -3505,11 +3631,12 @@ function setupIpc() {
           .slice(0, 6)
           .map((s) => s.activeClub);
     const updatedRaw = { ...shot.raw, confirmed_club: normClub };
-    const reanalyzed = engine.analyzeShot(updatedRaw, {
+    const analyzeConfirmed = () => engine.analyzeShot(updatedRaw, {
       calibration: runtime.calibration,
       tierId: runtime.settings.tierId,
       handedness: runtime.settings.handedness,
       altitudeFt: flightAltitudeFt(),
+      rollGround: runtime.settings.rollGround,
       clubOverride: normClub,
       recentClubs,
       practiceMode: shot.practiceMode || 'real',
@@ -3517,7 +3644,25 @@ function setupIpc() {
       drillId: shot.drillId,
       drills: runtime.drillsHub?.drills || [],
       matType: runtime.settings.studio?.matType || 'fiberbuilt',
+      ...shortGameOptions(shot),
+      // a new club has its own loft tag
+      loftTags: normClub !== shot.activeClub ? runtime.settings.activeLofts : null,
     });
+    // Never pollute personal calibration with synthetic demo shots, and never double-record a re-edited shot
+    if (!isDemoShot && !shot.calibrationRecorded) {
+      const trainedBefore = runtime.calibration.clubs?.[normClub]?.n || 0;
+      runtime.calibration = engine.recordConfirmation(
+        runtime.calibration,
+        { ...shot.raw, ts: shot.ts }, // ts identifies the shot, so it is only ever counted once
+        normClub,
+        shot.clubDetection,
+        { typed: { shotType: shot.shotType, source: shot.shotTypeSource } } // a shot the user marked short does not train
+      );
+      savePersistedState();
+      recordedNow = (runtime.calibration.clubs?.[normClub]?.n || 0) > trainedBefore;
+    }
+
+    const reanalyzed = analyzeConfirmed();
     if (reanalyzed) {
       reanalyzed.isDemo = Boolean(shot.isDemo);
       reanalyzed.isPreviewSeed = Boolean(shot.isPreviewSeed);
@@ -3589,8 +3734,9 @@ function setupIpc() {
     if (!prevClub) return { ok: true, alreadyUnconfirmed: true, shotId };
     const isDemoShot = Boolean(shot.isDemo || shot.isPreviewSeed);
     const revertedCount = countInferredFrom(shotId);
-    if (!isDemoShot && shot.calibrationRecorded) {
-      runtime.calibration = engine.removeConfirmation(runtime.calibration, shot.raw, prevClub);
+    if (!isDemoShot) {
+      // also drops the history entry of a confirmation that trained nothing; no entry for this shot = no change
+      runtime.calibration = engine.removeConfirmation(runtime.calibration, { ...shot.raw, ts: shot.ts }, prevClub);
       savePersistedState();
     }
     const reanalyzed = reanalyzeRuntimeShot(idx, {});
@@ -3610,6 +3756,60 @@ function setupIpc() {
       revertedCount,
       calibrationStats: engine.getCalibrationStats(runtime.calibration),
     };
+  });
+
+  // Chip / Pitch / Partial / Full / Auto for one shot. A choice is stored with the shot and never recomputed.
+  ipcMain.handle('shotlab:set-shot-type', (_e, payload = {}) => {
+    const { shotId, type } = isPlainObj(payload) ? payload : {};
+    const idx = runtime.shots.findIndex((s) => s.id === shotId);
+    if (idx < 0) return { ok: false, reason: 'shot_not_found' };
+    if (type !== 'auto' && !engine.USER_SHOT_TYPES.includes(type)) return { ok: false, reason: 'invalid_type' };
+    const shot = runtime.shots[idx];
+    const next = engine.analyzeShot(shot.raw, {
+      calibration: runtime.calibration,
+      tierId: runtime.settings.tierId,
+      handedness: runtime.settings.handedness,
+      altitudeFt: flightAltitudeFt(),
+      rollGround: runtime.settings.rollGround,
+      clubOverride: shot.confirmedClub || null,
+      inferredClub: shot.confirmedClub ? null : (shot.inferredClub || null),
+      recentClubs: recentClubsBefore(idx),
+      practiceMode: shot.practiceMode || 'real',
+      feelId: shot.feelId,
+      drillId: shot.drillId,
+      drills: runtime.drillsHub?.drills || [],
+      matType: runtime.settings.studio?.matType || 'fiberbuilt',
+      ...shortGameOptions(shot),
+      shotType: type === 'auto' ? null : type,
+      shortGame: false, // "Auto" means let ShotLab decide, switch or no switch
+    });
+    if (!next) return { ok: false, reason: 'not_analyzable' };
+    for (const key of ['isDemo', 'isPreviewSeed', 'calibrationRecorded', 'isGoTo']) next[key] = Boolean(shot[key]);
+    next.clipDtl = shot.clipDtl || next.clipDtl || null;
+    next.clipFo = shot.clipFo || next.clipFo || null;
+    next.sessionId = shot.sessionId || null;
+    if (shot.tags) next.tags = sanitizeShotTags(shot.tags);
+    shotVideo.decorateShot(next, shot);
+    runtime.shots[idx] = next;
+    runtime.selectedShotId = next.id;
+    if (!next.isDemo && !next.isPreviewSeed && swingDb) {
+      try {
+        swingDb.setShotType(next.id, next.shotType, next.shotTypeSource);
+      } catch (err) {
+        console.warn('[ShotLab] Failed to save shot type:', err.message);
+      }
+      persistShotToDb(next);
+    }
+    applyClubSequence();
+    notifyAll('state');
+    return { ok: true, shotType: next.shotType, source: next.shotTypeSource };
+  });
+
+  // The short-game combine's current target, so the next short shot is graded on distance too.
+  ipcMain.handle('shotlab:set-short-target', (_e, yds) => {
+    const n = toFiniteNumOrNull(yds);
+    runtime.shortTargetYds = n !== null && n >= 5 && n <= 130 ? n : null;
+    return { ok: true, targetYds: runtime.shortTargetYds };
   });
 
   ipcMain.handle('shotlab:update-settings', (_e, patch) => {
@@ -3638,6 +3838,17 @@ function setupIpc() {
           needsReanalyze = true;
         }
       }
+      if (typeof patch.rollGround === 'string') {
+        const nextGround = resolveGround(patch.rollGround);
+        if (nextGround === patch.rollGround && nextGround !== runtime.settings.rollGround) {
+          runtime.settings.rollGround = nextGround;
+          needsReanalyze = true;
+          void refreshRollHistory();
+        }
+      }
+      // Loft tag and "Short game" apply to the shots hit from now on.
+      if (patch.activeLofts && typeof patch.activeLofts === 'object') runtime.settings.activeLofts = sanitizeLoftTags(patch.activeLofts);
+      if (typeof patch.shortGameMode === 'boolean') runtime.settings.shortGameMode = patch.shortGameMode;
       if (typeof patch.obsAutoHideSec === 'number' && Number.isFinite(patch.obsAutoHideSec)) {
         runtime.settings.obsAutoHideSec = Math.max(0, Math.min(300, Math.round(patch.obsAutoHideSec)));
       }
@@ -5052,6 +5263,8 @@ if (!gotSingleInstanceLock) {
     try {
       swingDb = new engine.SwingDatabase(DB_PATH);
       syncHistoricalSessions();
+      void refreshRollHistory();
+      void refreshShotTypes(); // waits for the totals pass before it writes
       const openSes = typeof swingDb.getActiveSession === 'function' ? swingDb.getActiveSession() : null;
       if (openSes && openSes.status === 'open') {
         runtime.activeSessionId = openSes.id;

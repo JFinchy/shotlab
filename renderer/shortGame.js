@@ -178,6 +178,9 @@
   function analyzeShortGameShot(shotOrRaw, { matType = 'fiberbuilt', targetYds = null } = {}) {
     const f = extractFields(shotOrRaw);
     const { carryYds, totalYds, rollYds, vla, hla, backSpin, offlineYds, smash, aoa } = f;
+    // On a chip or pitch one launch-monitor read is a hint, not a failure; only line and target distance can fail.
+    const short = Boolean(shotOrRaw && shotOrRaw.isShort);
+    const fail = short ? 'yellow' : 'red';
 
     let win = 'stock_pitch';
     let windowLabel = 'Stock Mid Pitch (27–34°)';
@@ -212,7 +215,7 @@
     );
 
     const absHla = hla !== null ? Math.abs(hla) : null;
-    const hlaGrade = absHla === null ? 'neutral' : absHla <= 1.5 ? 'green' : absHla <= 3.0 ? 'yellow' : 'red';
+    const hlaGrade = absHla === null ? 'neutral' : absHla <= 1.5 ? 'green' : absHla <= 3.0 ? 'yellow' : fail;
     const carryErrYds = (targetYds !== null && Number.isFinite(Number(targetYds)))
       ? Math.round((carryYds - Number(targetYds)) * 10) / 10
       : null;
@@ -222,14 +225,14 @@
     let cue = 'Hold soft chest pivot & keep bounce gliding.';
 
     if (matFatLikely) {
-      grade = 'red';
+      grade = fail;
       verdict = `Mat-Fat Bounce Warning (${matType})`;
       cue = 'High VLA + low spin: place folded towel 2–3" behind ball so trailing turf grabs before cheating contact.';
     } else if (win === 'thin_skull') {
-      grade = 'red';
+      grade = fail;
       verdict = 'Low Thin / Groove Strike';
       cue = 'Feel soft arms & let the trailing bounce thump the mat under the ball.';
-    } else if (hlaGrade === 'red') {
+    } else if (absHla !== null && absHla > 3.0) {
       grade = 'yellow';
       verdict = 'Start Line Off Corridor';
       cue = `Start line ${absHla.toFixed(1)}° ${hla > 0 ? 'R' : 'L'} — aim chest & clubface together.`;

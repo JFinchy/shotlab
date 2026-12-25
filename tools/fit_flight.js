@@ -18,6 +18,8 @@
  *            --prior <n>             dimple form: pull toward dimple's published constants (a coefficient 10 %
  *                                    away costs n yd^2 of mean error; default 0 = off)
  *            --sweep                 dimple form: compare anchor/prior set-ups on held-out + leave-one-club-out
+ *            --fit-roll              refit the Premier roll law (physics.js GROUND_PRESETS.premier: a, b, c, e) to
+ *                                    the export's total - carry, with leave-one-out error, and exit
  *            --fixture               print 2 representative full shots per club (launch + Premier result) as JS,
  *                                    for shotlab/tests/premier_fit.test.js, and exit
  *
@@ -26,6 +28,11 @@
  *   leave-one-club-out: for each club with 5+ shots, fit on the other clubs and predict it (the honest test
  *   of how the fit extrapolates to clubs and speeds it has not seen).
  * The final coefficients are refit on all full shots.
+ *
+ * Roll (total - carry) is reported per club next to the carry table, and by --check: ShotLab's roll law on
+ * ShotLab's own flown landing state against Premier's, plus the error of ShotLab's total (its own carry + roll).
+ * Chips (carry < 30 yds) are left out of the flight fit but included for roll, on their own row. Shots whose
+ * modelled roll misses by more than 5 yds are listed (a mishit or a bad record is the usual cause).
  */
 'use strict';
 
@@ -37,6 +44,7 @@ const VALUE_OPTS = ['--alt', '--temp', '--form', '--anchor-weight', '--anchor-mo
 const checkOnly = args.includes('--check');
 const sweep = args.includes('--sweep');
 const fixtureOnly = args.includes('--fixture');
+const fitRoll = args.includes('--fit-roll');
 const opt = (name, def) => {
   const i = args.indexOf(name);
   return i >= 0 && i + 1 < args.length ? args[i + 1] : def;
@@ -150,6 +158,7 @@ const FORM_KEYS = {
 const BOUNDS = {
   cd0Mid: [0.15, 0.32], cd0Slope: [0, 0.004], cd0Floor: [0.08, 0.3], cdSpin: [0, 0.8], clMax: [0.15, 0.6], clK: [2, 20],
   clSpeed: [-0.02, 0.03], spinTau: [8, 80],
+  rollA: [-8, 6], rollB: [-3, 0], rollC: [0, 3], rollE: [-1.5, 0.2],
   dCdBase: [0.04, 0.3], dCdSpin: [0.3, 3], dSrSat: [0.05, 1], dClMax: [0.2, 0.6], dSrScale: [0.05, 0.4],
 };
 // github.com/divotmaker/dimple's published constants (fitted to ~1,200 launch-monitor shots); spin decay 4 %/s.
@@ -296,6 +305,90 @@ function printStats(title, by) {
   }
 }
 
+// ------------------------------------------------------------------ roll
+const CHIP_CARRY = 30;
+const ROLL_OUTLIER_YDS = 5;
+
+// Shots with a Premier total: ShotLab's own flown landing state + carry, and Premier's roll.
+function rollSamples(list) {
+  const out = [];
+  for (const s of list) {
+    if (s.total === null) continue;
+    const f = fly(s, physics.DEFAULT_AERO);
+    const land = f.landingState;
+    out.push({
+      s,
+      carryYds: f.exact ? f.exact.carryYds : f.carryYds,
+      roll: s.total - s.carry,
+      landing: land
+        ? { speedMph: land.speedMps / 0.44704, descentDeg: f.descentAngleDeg, backSpinRpm: land.backSpinRpm }
+        : null, // did not fly (no launch): no roll
+    });
+  }
+  return out;
+}
+
+const mean = (list, f) => list.reduce((t, x) => t + f(x), 0) / list.length;
+const lawRoll = (x, ground) => physics.rollLawYds(x.landing, ground);
+const rollName = (x) => `${x.s.club}${x.s.shot === null ? '' : ` shot ${x.s.shot}`}`;
+
+function printRoll(samples) {
+  if (!samples.length) { console.log('\nROLL: no "Total" column in the export, nothing to compare'); return; }
+  console.log('\nROLL vs Premier (total - carry), ground "premier"; total error = (ShotLab carry + roll) - Premier total');
+  console.log('club        n   roll bias   roll err  total err');
+  const by = new Map();
+  for (const x of samples) {
+    const key = x.s.carry < CHIP_CARRY ? 'chips' : x.s.club;
+    if (!by.has(key)) by.set(key, []);
+    by.get(key).push(x);
+  }
+  by.set('ALL', samples);
+  for (const [club, list] of by) {
+    const bias = mean(list, (x) => lawRoll(x, 'premier') - x.roll);
+    const err = mean(list, (x) => Math.abs(lawRoll(x, 'premier') - x.roll));
+    const total = mean(list, (x) => Math.abs(x.carryYds + lawRoll(x, 'premier') - x.s.total));
+    console.log(`${club.padEnd(10)} ${String(list.length).padStart(3)}   ${bias.toFixed(2).padStart(9)}  ${err.toFixed(2).padStart(9)}  ${total.toFixed(2).padStart(9)}`);
+  }
+  for (const x of samples) {
+    const miss = lawRoll(x, 'premier') - x.roll;
+    if (Math.abs(miss) > ROLL_OUTLIER_YDS) console.log(`  outlier: ${rollName(x)}: Premier rolled ${x.roll.toFixed(1)}, ShotLab ${lawRoll(x, 'premier').toFixed(1)}`);
+  }
+}
+
+// Huber loss (square up to 1 yd, linear beyond), so one odd shot cannot bend the law.
+function fitRollLaw(samples) {
+  const keys = ['rollA', 'rollB', 'rollC', 'rollE'];
+  const toLaw = ([a, b, c, e]) => ({ ...physics.GROUND_PRESETS.premier, a, b, c, e });
+  const f = (v) => {
+    const k = toLaw(v);
+    return mean(samples, (x) => {
+      const d = Math.abs(lawRoll(x, k) - x.roll);
+      return d <= 1 ? 0.5 * d * d : d - 0.5;
+    });
+  };
+  let r = nelderMead(f, [0, -1, 0.5, -0.1], keys, 800); // a neutral start, not today's constants
+  for (let i = 0; i < 3; i++) r = nelderMead(f, r.x, keys, 800);
+  return toLaw(r.x);
+}
+
+function runFitRoll(samples) {
+  if (samples.length < 6) { console.error('Need at least 6 shots with a Total to fit roll.'); process.exit(1); }
+  const fitted = fitRollLaw(samples);
+  const loo = samples.map((x, i) => Math.abs(lawRoll(x, fitRollLaw(samples.filter((_, j) => j !== i))) - x.roll));
+  const clean = loo.filter((_, i) => Math.abs(lawRoll(samples[i], fitted) - samples[i].roll) <= ROLL_OUTLIER_YDS);
+  console.log(`\nFIT ROLL (Premier law, ${samples.length} shots, chips included)`);
+  console.log(`  roll error vs Premier: current ${mean(samples, (x) => Math.abs(lawRoll(x, 'premier') - x.roll)).toFixed(2)} yds, `
+    + `fitted ${mean(samples, (x) => Math.abs(lawRoll(x, fitted) - x.roll)).toFixed(2)} yds`);
+  console.log(`  leave-one-out: ${mean(loo, (v) => v).toFixed(2)} yds (${clean.length ? mean(clean, (v) => v).toFixed(2) : '-'} without the `
+    + `${loo.length - clean.length} outlier(s))`);
+  for (const x of samples) {
+    if (Math.abs(lawRoll(x, fitted) - x.roll) > ROLL_OUTLIER_YDS) console.log(`  outlier: ${rollName(x)}: Premier rolled ${x.roll.toFixed(1)}, fit ${lawRoll(x, fitted).toFixed(1)}`);
+  }
+  const { a, b, c, e } = fitted;
+  console.log('  fitted constants (paste into physics.js GROUND_PRESETS.premier):');
+  console.log(`  ${JSON.stringify(Object.fromEntries(Object.entries({ a, b, c, e }).map(([key, v]) => [key, Math.round(v * 1e4) / 1e4])))}`);
+}
+
 const parsed = parsePremierCsv(fs.readFileSync(file, 'utf8'));
 const all = parsed.shots;
 const shots = all.filter((s) => s.carry >= 30);  // chips/putts fly in a different drag regime; report them, don't fit them
@@ -305,6 +398,7 @@ if (sk.hiddenOrDeleted + sk.summaryRow + sk.noLaunchData) {
   console.log(`skipped rows: ${sk.hiddenOrDeleted} hidden/deleted, ${sk.summaryRow} summary/no shot number, ${sk.noLaunchData} without launch data`);
 }
 for (const w of parsed.warnings) console.log(`warning: ${w}`);
+if (fitRoll) { runFitRoll(rollSamples(all)); process.exit(0); }
 if (shots.length < 6) { console.error('Need at least 6 full shots to fit.'); process.exit(1); }
 
 if (fixtureOnly) {
@@ -331,6 +425,7 @@ console.log(`offline sign: ${offSign === 1 ? '+ = right (same as ShotLab)' : '+ 
 
 printStats(`CURRENT ShotLab model (${base.form}) vs Premier (all shots, chips included)`, stats(all, base, offSign));
 printStats(`CURRENT ShotLab model (${base.form}) vs Premier (full shots only)`, stats(shots, base, offSign));
+printRoll(rollSamples(all));
 printAnchors('CURRENT model vs TrackMan tour averages (sanity anchors)', base);
 if (checkOnly) process.exit(0);
 

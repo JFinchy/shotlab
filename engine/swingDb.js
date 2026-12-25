@@ -19,6 +19,8 @@ const path = require('node:path');
 const { CLUB_ORDER, CLUB_CATEGORY_GROUPS, CLUB_SPECS } = require('./constants');
 const { computeDispersionStats, NON_FAULT_DELIVERY_IDS } = require('./strokesGained');
 const { isKidsZoneRawShot } = require('./kids');
+const { isShortType } = require('./shotType');
+const { BASELINE_WINDOW } = require('./shortGrade');
 
 let DatabaseSync = null;
 try {
@@ -74,7 +76,11 @@ const SCHEMA_SQL = `
     tags_json TEXT,
     session_id TEXT,
     club_source TEXT DEFAULT 'guess',
-    raw_json TEXT
+    raw_json TEXT,
+    shot_type TEXT,
+    shot_type_source TEXT,
+    loft_deg REAL,
+    target_yds REAL
   );
   CREATE INDEX IF NOT EXISTS idx_shots_ts ON shots(ts DESC);
   CREATE INDEX IF NOT EXISTS idx_shots_club_ts ON shots(club, ts DESC);
@@ -91,7 +97,15 @@ const SCHEMA_SQL = `
     ended_at TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at DESC);
+  CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 `;
+
+// Putts, chips, pitches and partial wedges stay out of full-swing averages. Unclassified rows count as full.
+const NOT_FULL_TYPES = new Set(['putt', 'chip', 'pitch', 'partial']);
+const FULL_SQL = "COALESCE(shot_type, 'full') NOT IN ('putt', 'chip', 'pitch', 'partial')";
+const SHORT_SQL = "shot_type IN ('chip', 'pitch', 'partial')";
+const isFullRow = (r) => !NOT_FULL_TYPES.has(r.shot_type);
+const isShortRow = (r) => isShortType(r.shot_type);
 
 const VALID_CONTACT_TAGS = new Set(['crisp_nipper', 'mat_fat', 'thin_skull', 'stock']);
 
@@ -220,6 +234,10 @@ function rowFromAnalyzed(analyzed, extra = {}) {
     tags_json: serializeShotTags(extra.tags !== undefined ? extra.tags : analyzed.tags),
     session_id: extra.sessionId ?? analyzed.sessionId ?? null,
     raw_json: JSON.stringify(raw),
+    shot_type: analyzed.shotType || null,
+    shot_type_source: analyzed.shotTypeSource || null,
+    loft_deg: toNumOrNull(analyzed.loft),
+    target_yds: toNumOrNull(analyzed.targetYds),
   };
 }
 
@@ -269,6 +287,10 @@ class SwingDatabase {
       }
       this.db.exec('CREATE INDEX IF NOT EXISTS idx_shots_deleted ON shots(deleted);');
       this.db.exec('CREATE INDEX IF NOT EXISTS idx_shots_session ON shots(session_id, ts DESC);');
+      for (const [col, type] of [['shot_type', 'TEXT'], ['shot_type_source', 'TEXT'], ['loft_deg', 'REAL'], ['target_yds', 'REAL'], ['roll_mark', 'TEXT']]) {
+        if (!cols.some((c) => c && c.name === col)) this.db.exec(`ALTER TABLE shots ADD COLUMN ${col} ${type};`);
+      }
+      this.db.exec('CREATE INDEX IF NOT EXISTS idx_shots_short ON shots(club, shot_type, ts DESC);');
     } else {
       this.backend = 'json-fallback';
       if (dbPath && dbPath !== ':memory:') {
@@ -295,12 +317,16 @@ class SwingDatabase {
     }
   }
 
-  _saveFallback() {
+  _writeFallback() {
     if (!this._fallbackFile) return;
+    const tmp = `${this._fallbackFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify([...this._fallbackRows.values()]), 'utf8');
+    fs.renameSync(tmp, this._fallbackFile);
+  }
+
+  _saveFallback() {
     try {
-      const tmp = `${this._fallbackFile}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify([...this._fallbackRows.values()]), 'utf8');
-      fs.renameSync(tmp, this._fallbackFile);
+      this._writeFallback();
     } catch {
       // ignore write errors
     }
@@ -339,6 +365,248 @@ class SwingDatabase {
     }
   }
 
+  /** A copy of the store as it was before history was first rewritten. Made once; throws if it cannot be. */
+  _backupOnce(suffix = 'pre-roll-model') {
+    const file = this.db ? this.dbPath : this._fallbackFile;
+    if (!file || file === ':memory:' || !fs.existsSync(file)) return null;
+    const backup = `${file}.${suffix}.bak`;
+    if (fs.existsSync(backup)) return null;
+    const tmp = `${backup}.tmp`;
+    fs.rmSync(tmp, { force: true });
+    try {
+      if (this.db) this.db.prepare('VACUUM INTO ?').run(tmp); // includes what is still in the WAL
+      else fs.copyFileSync(file, tmp);
+      fs.renameSync(tmp, backup);
+    } catch (err) {
+      try { fs.rmSync(tmp, { force: true }); } catch {} // do not leave a partial copy behind
+      throw err;
+    }
+    return backup;
+  }
+
+  /** Record that a row's stored total is the one roll model `key` stands for. */
+  _markRoll(id, key) {
+    if (this.db) {
+      this.db.prepare("UPDATE shots SET roll_mark = ? || '|' || COALESCE(total_yds, '') WHERE id = ?").run(key, id);
+    } else {
+      const r = this._fallbackRows.get(id);
+      if (r) this._fallbackRows.set(id, { ...r, roll_mark: `${key}|${r.total_yds ?? ''}` });
+    }
+  }
+
+  /**
+   * Rewrite total_yds / sg_shot of every row not yet on roll model `key` (see engine/rollHistory.js). roll_mark
+   * holds the model and the total it left, so a row added or re-totalled by a build that does not know the column
+   * (after going back a version) is picked up again. Rows are computed in chunks that yield to the event loop,
+   * then written in one transaction. Never throws: on any failure nothing is rewritten, and the next call tries again.
+   */
+  retotalShots(job) {
+    this._retotalRun = this._retotalShots(job);
+    return this._retotalRun;
+  }
+
+  async _retotalShots({ key, compute, shouldAbort = () => false, chunkSize = 200 }) {
+    const out = { status: 'current', updated: 0, reported: 0, unusable: 0, kids: 0, backup: null };
+    const open = () => this.backend !== 'sqlite' || this.db !== null;
+    try {
+      if (!open()) return out;
+      this._rollKey = key; // rows saved from now on are computed on this model
+      const rows = this.db
+        ? this.db.prepare(`SELECT id, club, practice_mode, drill_id, carry_yds, total_yds, sg_shot, offline_yds, raw_json
+            FROM shots WHERE roll_mark IS NOT (? || '|' || COALESCE(total_yds, ''))`).all(key)
+        : [...this._fallbackRows.values()].filter((r) => r.roll_mark !== `${key}|${r.total_yds ?? ''}`).map((r) => ({ ...r }));
+      if (!rows.length) return out;
+      out.backup = this._backupOnce();
+
+      const changes = [];
+      const kept = []; // monitor-reported, unusable, kids or already right: marked, not changed
+      for (let i = 0; i < rows.length; i += 1) {
+        if (i && i % chunkSize === 0) {
+          await new Promise((resolve) => setImmediate(resolve));
+          if (!open() || shouldAbort()) return { ...out, status: 'aborted' };
+        }
+        const row = rows[i];
+        const r = compute(row);
+        if (r.status !== 'update') out[r.status] += 1;
+        if (r.status === 'update' && (r.total_yds !== row.total_yds || r.sg_shot !== row.sg_shot)) changes.push({ row, next: r });
+        else kept.push(row.id);
+      }
+      if (!open() || shouldAbort()) return { ...out, status: 'aborted' };
+
+      if (this.db) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+          // a row rewritten while we were computing already has the current model: leave it
+          const stmt = this.db.prepare('UPDATE shots SET total_yds = ?, sg_shot = ? WHERE id = ? AND total_yds IS ? AND sg_shot IS ?');
+          for (const { row, next } of changes) {
+            const done = Number(stmt.run(next.total_yds, next.sg_shot, row.id, row.total_yds, row.sg_shot).changes || 0);
+            out.updated += done;
+            if (done) this._markRoll(row.id, key);
+          }
+          for (const id of kept) this._markRoll(id, key);
+          this.db.exec('COMMIT');
+        } catch (err) {
+          try { this.db.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
+      } else {
+        const before = new Map(this._fallbackRows);
+        try {
+          for (const { row, next } of changes) {
+            const cur = this._fallbackRows.get(row.id);
+            if (!cur || cur.total_yds !== row.total_yds || cur.sg_shot !== row.sg_shot) continue;
+            this._fallbackRows.set(row.id, { ...cur, total_yds: next.total_yds, sg_shot: next.sg_shot });
+            this._markRoll(row.id, key);
+            out.updated += 1;
+          }
+          for (const id of kept) this._markRoll(id, key);
+          this._writeFallback();
+        } catch (err) {
+          this._fallbackRows = before;
+          throw err;
+        }
+      }
+      return { ...out, status: 'done' };
+    } catch (err) {
+      return { ...out, updated: 0, status: 'failed', error: err.message };
+    }
+  }
+
+  _shotTypeKey() {
+    if (this.db) return this.db.prepare("SELECT value FROM meta WHERE key = 'shot_type_model'").get()?.value ?? null;
+    if (!this._fallbackFile) return this._fallbackTypeKey ?? null;
+    try { return fs.readFileSync(`${this._fallbackFile}.types`, 'utf8'); } catch { return null; }
+  }
+
+  _setShotTypeKey(key) {
+    if (this.db) {
+      this.db.prepare("INSERT INTO meta (key, value) VALUES ('shot_type_model', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key);
+    } else if (this._fallbackFile) {
+      fs.writeFileSync(`${this._fallbackFile}.types`, key, 'utf8');
+    } else {
+      this._fallbackTypeKey = key;
+    }
+  }
+
+  /**
+   * Classify stored history (see engine/shotTypeHistory.js): every row when the rule version changes, otherwise only
+   * rows without a type (added by a build that does not know the column). Rows that cannot be classified are marked
+   * 'skip'. Same rules as retotalShots: computed in chunks that yield to the event loop, backed up once, written in
+   * one transaction, never throws, user choices are kept.
+   */
+  async retypeShots({ key, compute, shouldAbort = () => false, chunkSize = 50 }) {
+    const out = { status: 'current', updated: 0, user: 0, unusable: 0, kids: 0, backup: null };
+    const open = () => this.backend !== 'sqlite' || this.db !== null;
+    try {
+      // let a totals pass finish first: both write sg_shot, and it must not lose a row to us
+      let totals = null;
+      for (let seen = null; this._retotalRun && seen !== this._retotalRun;) {
+        seen = this._retotalRun;
+        totals = await seen;
+      }
+      // if totals could not be backed up or written, leave the whole history as it was
+      if (totals?.status === 'failed') return { ...out, status: 'failed', error: totals.error };
+      if (!open()) return out;
+      const all = this._shotTypeKey() !== key;
+      let rows;
+      if (this.db) {
+        rows = this.db.prepare(`SELECT * FROM shots ${all ? '' : "WHERE shot_type IS NULL AND shot_type_source IS NOT 'skip'"} ORDER BY ts`).all();
+      } else {
+        rows = [...this._fallbackRows.values()]
+          .filter((r) => all || ((r.shot_type ?? null) === null && r.shot_type_source !== 'skip'))
+          .map((r) => ({ ...r }));
+      }
+      if (!all && !rows.length) return out;
+      if (rows.length) out.backup = this._backupOnce('pre-shot-types');
+
+      const changes = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        if (i && i % chunkSize === 0) {
+          await new Promise((resolve) => setImmediate(resolve));
+          if (!open() || shouldAbort()) return { ...out, status: 'aborted' };
+        }
+        const row = rows[i];
+        const r = compute(row);
+        if (r.status !== 'update') {
+          out[r.status] += 1;
+          if (r.status !== 'user' && row.shot_type_source !== 'skip') changes.push({ row, fields: { shot_type_source: 'skip' }, skip: true });
+        } else if (Object.entries(r.fields).some(([k, v]) => (row[k] ?? null) !== (v ?? null))) changes.push({ row, fields: r.fields });
+      }
+      if (!open() || shouldAbort()) return { ...out, status: 'aborted' };
+
+      if (this.db) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const { row, fields, skip } of changes) {
+            const cols = Object.keys(fields);
+            // skip a row whose type changed while we were computing, and never touch a user's choice
+            const done = Number(this.db.prepare(
+              `UPDATE shots SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ? AND shot_type IS ? AND COALESCE(shot_type_source, '') != 'user'`
+            ).run(...cols.map((c) => fields[c] ?? null), row.id, row.shot_type ?? null).changes || 0);
+            if (!skip) out.updated += done;
+          }
+          this._setShotTypeKey(key);
+          this.db.exec('COMMIT');
+        } catch (err) {
+          try { this.db.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
+      } else {
+        const before = new Map(this._fallbackRows);
+        try {
+          for (const { row, fields, skip } of changes) {
+            const cur = this._fallbackRows.get(row.id);
+            if (!cur || (cur.shot_type ?? null) !== (row.shot_type ?? null) || cur.shot_type_source === 'user') continue;
+            this._fallbackRows.set(row.id, { ...cur, ...fields });
+            if (!skip) out.updated += 1;
+          }
+          this._writeFallback();
+          this._setShotTypeKey(key);
+        } catch (err) {
+          this._fallbackRows = before;
+          throw err;
+        }
+      }
+      return { ...out, status: 'done' };
+    } catch (err) {
+      return { ...out, updated: 0, status: 'failed', error: err.message };
+    }
+  }
+
+  /** Overwrite a row's shot type (including a user's earlier choice, when they pick again). */
+  setShotType(id, type, source) {
+    if (!id) return false;
+    if (this.db) {
+      return Number(this.db.prepare('UPDATE shots SET shot_type = ?, shot_type_source = ? WHERE id = ?').run(type ?? null, source ?? null, id).changes || 0) > 0;
+    }
+    const r = this._fallbackRows.get(id);
+    if (!r) return false;
+    Object.assign(r, { shot_type: type ?? null, shot_type_source: source ?? null });
+    this._saveFallback();
+    return true;
+  }
+
+  /** The player's earlier unflagged short shots of one club + loft tag + type, newest first (for "your usual"). */
+  getShortBaselineRows({ club, loft = null, type, beforeTs = null, excludeId = null, limit = BASELINE_WINDOW } = {}) {
+    if (!club || !isShortType(type)) return [];
+    const isLob = (r) => r.vla >= 40 && r.smash !== null && r.smash < 0.85;
+    const usable = (r) => !r.deleted && r.practice_mode !== 'almost' && r.strike_location !== 'thin' && r.strike_location !== 'fat' && !isLob(r);
+    let rows;
+    if (this.db) {
+      // over-fetch: flagged shots and lobs are dropped afterwards
+      rows = this.db.prepare(`
+        SELECT vla, back_spin, descent_deg, smash, carry_yds, total_yds, strike_location, practice_mode, deleted
+        FROM shots WHERE club = ? AND shot_type = ? AND loft_deg IS ? AND (? IS NULL OR ts < ?) AND id IS NOT ?
+        ORDER BY ts DESC LIMIT ?
+      `).all(club, type, loft, beforeTs, beforeTs, excludeId, limit * 3);
+    } else {
+      rows = [...this._fallbackRows.values()]
+        .filter((r) => r.club === club && r.shot_type === type && (r.loft_deg ?? null) === loft && (!beforeTs || r.ts < beforeTs) && r.id !== excludeId)
+        .sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+    }
+    return rows.filter(usable).slice(0, limit);
+  }
+
   setGameLabQuarantineIds(ids) {
     this._gameLabQuarantineIds = ids instanceof Set
       ? new Set(ids)
@@ -372,7 +640,8 @@ class SwingDatabase {
           aoa, path, face_to_target, face_to_path, est_dyn_loft, est_shaft_lean,
           carry_yds, total_yds, apex_ft, descent_deg, curve_yds, offline_yds,
           shot_shape, delivery_id, delivery_name, strike_location,
-          score, sg_shot, left_on_table_yds, clip_dtl, clip_fo, is_goto, tags_json, session_id, club_source, raw_json
+          score, sg_shot, left_on_table_yds, clip_dtl, clip_fo, is_goto, tags_json, session_id, club_source, raw_json,
+          shot_type, shot_type_source, loft_deg, target_yds
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
@@ -380,7 +649,8 @@ class SwingDatabase {
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
           club = CASE WHEN excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL THEN shots.club ELSE excluded.club END,
@@ -414,7 +684,11 @@ class SwingDatabase {
           tags_json = COALESCE(excluded.tags_json, shots.tags_json),
           session_id = COALESCE(shots.session_id, excluded.session_id),
           club_source = CASE WHEN excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL THEN 'confirmed' ELSE excluded.club_source END,
-          raw_json = CASE WHEN excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL THEN shots.raw_json ELSE excluded.raw_json END
+          raw_json = CASE WHEN excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL THEN shots.raw_json ELSE excluded.raw_json END,
+          shot_type = CASE WHEN shots.shot_type_source = 'user' AND COALESCE(excluded.shot_type_source, '') != 'user' THEN shots.shot_type ELSE excluded.shot_type END,
+          shot_type_source = CASE WHEN shots.shot_type_source = 'user' THEN shots.shot_type_source ELSE excluded.shot_type_source END,
+          loft_deg = CASE WHEN excluded.club != shots.club AND NOT (excluded.confirmed_club IS NULL AND shots.confirmed_club IS NOT NULL) THEN excluded.loft_deg ELSE COALESCE(shots.loft_deg, excluded.loft_deg) END,
+          target_yds = COALESCE(excluded.target_yds, shots.target_yds)
       `);
       stmt.run(
         row.id, row.ts, row.session_date, row.club, row.predicted_club, row.confirmed_club, row.confidence,
@@ -423,8 +697,10 @@ class SwingDatabase {
         row.aoa, row.path, row.face_to_target, row.face_to_path, row.est_dyn_loft, row.est_shaft_lean,
         row.carry_yds, row.total_yds, row.apex_ft, row.descent_deg, row.curve_yds, row.offline_yds,
         row.shot_shape, row.delivery_id, row.delivery_name, row.strike_location,
-        row.score, row.sg_shot, row.left_on_table_yds, row.clip_dtl, row.clip_fo, row.is_goto, row.tags_json, row.session_id, row.club_source, row.raw_json
+        row.score, row.sg_shot, row.left_on_table_yds, row.clip_dtl, row.clip_fo, row.is_goto, row.tags_json, row.session_id, row.club_source, row.raw_json,
+        row.shot_type, row.shot_type_source, row.loft_deg, row.target_yds
       );
+      if (this._rollKey) this._markRoll(row.id, this._rollKey);
     } else {
       const prev = this._fallbackRows.get(row.id);
       const keepConfirmed = Boolean(prev && !row.confirmed_club && prev.confirmed_club);
@@ -460,7 +736,12 @@ class SwingDatabase {
         tags_json: row.tags_json || prev.tags_json || null,
         session_id: prev.session_id || row.session_id || null,
         deleted: prev.deleted ? 1 : 0,
+        shot_type: prev.shot_type_source === 'user' && row.shot_type_source !== 'user' ? prev.shot_type : row.shot_type,
+        shot_type_source: prev.shot_type_source === 'user' ? 'user' : row.shot_type_source,
+        loft_deg: row.club !== prev.club && !(!row.confirmed_club && prev.confirmed_club) ? row.loft_deg : (prev.loft_deg ?? row.loft_deg),
+        target_yds: row.target_yds ?? prev.target_yds ?? null,
       } : row);
+      if (this._rollKey) this._markRoll(row.id, this._rollKey);
       if (!extra._deferSave) {
         this._saveFallback();
       }
@@ -563,7 +844,7 @@ class SwingDatabase {
     return merged;
   }
 
-  _queryShots({ club = null, mode = null, days = null, feelId = null, quality = 'all', includeDeleted = false, limit = 2000 } = {}) {
+  _queryShots({ club = null, mode = null, days = null, feelId = null, quality = 'all', includeDeleted = false, limit = 2000, scope = 'full' } = {}) {
     let cutoffDate = null;
     if (Number.isFinite(days) && days > 0) {
       const d = new Date(Date.now() - days * 86400 * 1000);
@@ -575,6 +856,9 @@ class SwingDatabase {
       const where = [];
       const params = [];
       if (!includeDeleted) where.push('COALESCE(deleted, 0) = 0');
+      where.push("COALESCE(shot_type, '') != 'putt'"); // retyped to putt: treated like a live putt, never listed
+      if (scope === 'full') where.push(FULL_SQL);
+      else if (scope === 'short') where.push(SHORT_SQL);
       if (club && club !== 'ALL') { where.push('club = ?'); params.push(club); }
       if (mode && mode !== 'all') { where.push('practice_mode = ?'); params.push(mode); }
       if (cutoffDate) { where.push('session_date >= ?'); params.push(cutoffDate); }
@@ -591,6 +875,7 @@ class SwingDatabase {
 
     return [...this._fallbackRows.values()]
       .filter((r) => (includeDeleted || !r.deleted))
+      .filter((r) => r.shot_type !== 'putt' && (scope === 'full' ? isFullRow(r) : scope === 'short' ? isShortRow(r) : true))
       .filter((r) => (!club || club === 'ALL' || r.club === club))
       .filter((r) => (!mode || mode === 'all' || r.practice_mode === mode))
       .filter((r) => (!cutoffDate || r.session_date >= cutoffDate))
@@ -691,11 +976,12 @@ class SwingDatabase {
     let shots = [];
     if (this.db) {
       shots = this.db.prepare(
-        'SELECT club, carry_yds, score, sg_shot FROM shots WHERE session_id = ? AND COALESCE(deleted, 0) = 0'
+        "SELECT club, carry_yds, score, sg_shot, shot_type FROM shots WHERE session_id = ? AND COALESCE(deleted, 0) = 0 AND COALESCE(shot_type, '') != 'putt'"
       ).all(sesRow.id);
     } else {
-      shots = [...this._fallbackRows.values()].filter((r) => !r.deleted && r.session_id === sesRow.id);
+      shots = [...this._fallbackRows.values()].filter((r) => !r.deleted && r.shot_type !== 'putt' && r.session_id === sesRow.id);
     }
+    const full = shots.filter(isFullRow); // chips and pitches are counted, not averaged
     const avgOf = (vals, d = 1) => {
       const nums = vals.filter((v) => typeof v === 'number' && Number.isFinite(v));
       if (!nums.length) return null;
@@ -725,11 +1011,12 @@ class SwingDatabase {
       startedAt: sesRow.started_at,
       endedAt: sesRow.ended_at || null,
       shotCount: shots.length,
-      avgScore: avgOf(shots.map((r) => r.score), 0),
-      avgCarry: avgOf(shots.map((r) => r.carry_yds), 1),
-      avgSg: avgOf(shots.map((r) => r.sg_shot), 2),
-      bestScore: maxOf(shots.map((r) => r.score), 0),
-      bestCarry: maxOf(shots.map((r) => r.carry_yds), 1),
+      shortGame: shots.length - full.length,
+      avgScore: avgOf(full.map((r) => r.score), 0),
+      avgCarry: avgOf(full.map((r) => r.carry_yds), 1),
+      avgSg: avgOf(full.map((r) => r.sg_shot), 2),
+      bestScore: maxOf(full.map((r) => r.score), 0),
+      bestCarry: maxOf(full.map((r) => r.carry_yds), 1),
       clubs: clubSet,
     };
   }
@@ -851,7 +1138,7 @@ class SwingDatabase {
     if (!sessionId) return [];
     const safeLimit = Math.max(1, Math.min(10000, Number(limit) || 2000));
     if (this.db) {
-      const where = ['session_id = ?'];
+      const where = ['session_id = ?', "COALESCE(shot_type, '') != 'putt'"];
       const params = [sessionId];
       if (!includeDeleted) where.push('COALESCE(deleted, 0) = 0');
       if (club && club !== 'ALL') {
@@ -862,7 +1149,7 @@ class SwingDatabase {
       return this.db.prepare(`SELECT * FROM shots WHERE ${where.join(' AND ')} ORDER BY ts DESC LIMIT ?`).all(...params);
     }
     return [...this._fallbackRows.values()]
-      .filter((r) => r.session_id === sessionId)
+      .filter((r) => r.session_id === sessionId && r.shot_type !== 'putt')
       .filter((r) => includeDeleted || !r.deleted)
       .filter((r) => !club || club === 'ALL' || r.club === club)
       .sort((a, b) => String(b.ts).localeCompare(String(a.ts)))
@@ -874,7 +1161,7 @@ class SwingDatabase {
     const reqPage = Math.max(1, Math.round(Number(page) || 1));
 
     if (this.db) {
-      const where = [];
+      const where = ["COALESCE(shot_type, '') != 'putt'"];
       const params = [];
       if (!includeDeleted) where.push('COALESCE(deleted, 0) = 0');
       if (sessionId) { where.push('session_id = ?'); params.push(sessionId); }
@@ -900,7 +1187,7 @@ class SwingDatabase {
     }
 
     const filtered = [...this._fallbackRows.values()]
-      .filter((r) => (includeDeleted || !r.deleted))
+      .filter((r) => (includeDeleted || !r.deleted) && r.shot_type !== 'putt')
       .filter((r) => (!sessionId || r.session_id === sessionId))
       .filter((r) => (!club || club === 'ALL' || r.club === club))
       .filter((r) => (!mode || mode === 'all' || r.practice_mode === mode))
@@ -920,7 +1207,7 @@ class SwingDatabase {
   }
 
   getClubShots({ club = 'ALL', mode = 'real', days = 90, quality = 'all', limit = 200 } = {}) {
-    return this._queryShots({ club, mode, days, quality, limit });
+    return this._queryShots({ club, mode, days, quality, limit, scope: 'all' });
   }
 
   getSummary() {
@@ -932,13 +1219,14 @@ class SwingDatabase {
           COUNT(DISTINCT club) AS clubsTracked,
           MIN(session_date) AS firstDate,
           MAX(session_date) AS lastDate,
-          COALESCE(SUM(CASE WHEN clip_dtl IS NOT NULL OR clip_fo IS NOT NULL THEN 1 ELSE 0 END), 0) AS clipsLinked
+          COALESCE(SUM(CASE WHEN clip_dtl IS NOT NULL OR clip_fo IS NOT NULL THEN 1 ELSE 0 END), 0) AS clipsLinked,
+          COALESCE(SUM(CASE WHEN ${SHORT_SQL} THEN 1 ELSE 0 END), 0) AS shortGameShots
         FROM shots
-        WHERE COALESCE(deleted, 0) = 0
+        WHERE COALESCE(deleted, 0) = 0 AND COALESCE(shot_type, '') != 'putt'
       `).get();
       return { backend: this.backend, ...row };
     }
-    const rows = [...this._fallbackRows.values()].filter((r) => !r.deleted);
+    const rows = [...this._fallbackRows.values()].filter((r) => !r.deleted && r.shot_type !== 'putt');
     const dates = new Set(rows.map((r) => r.session_date));
     const clubs = new Set(rows.map((r) => r.club));
     const sorted = [...dates].sort();
@@ -950,6 +1238,7 @@ class SwingDatabase {
       firstDate: sorted[0] || null,
       lastDate: sorted[sorted.length - 1] || null,
       clipsLinked: rows.filter((r) => r.clip_dtl || r.clip_fo).length,
+      shortGameShots: rows.filter(isShortRow).length,
     };
   }
 
@@ -967,6 +1256,7 @@ class SwingDatabase {
       club,
       mode,
       days,
+      shortGameCount: this._queryShots({ club, mode, days, limit: 5000, scope: 'short' }).length,
       ...dispersion,
       averages: {
         ballSpeed: avg(rows.map((r) => r.ball_speed)),
@@ -1069,7 +1359,7 @@ class SwingDatabase {
    * Warmup & Fatigue Curve — buckets shots by within-session shot index (1-10, 11-25, 26-45, 46-70, 71+).
    */
   getFatigueCurve({ mode = 'real', days = 90 } = {}) {
-    const rows = this._queryShots({ mode, days, limit: 5000 });
+    const rows = this._queryShots({ mode, days, limit: 5000, scope: 'all' }); // every swing counts toward fatigue
     const byDate = new Map();
     for (const r of rows) {
       if (!byDate.has(r.session_date)) byDate.set(r.session_date, []);
@@ -1089,7 +1379,7 @@ class SwingDatabase {
       list.forEach((shot, i) => {
         const num = i + 1;
         const b = buckets.find((x) => num >= x.min && num <= x.max);
-        if (b) b.rows.push(shot);
+        if (b && isFullRow(shot)) b.rows.push(shot);
       });
     }
 
@@ -1228,7 +1518,7 @@ class SwingDatabase {
    */
   getPracticeHeatmap({ days = 91 } = {}) {
     const safeDays = Math.max(7, Math.min(365, Math.round(Number(days) || 91)));
-    const rows = this._queryShots({ days: safeDays, limit: 10000 });
+    const rows = this._queryShots({ days: safeDays, limit: 10000, scope: 'all' });
     const byDate = new Map();
     for (const r of rows) {
       if (!byDate.has(r.session_date)) byDate.set(r.session_date, []);
@@ -1239,7 +1529,7 @@ class SwingDatabase {
     for (let i = safeDays - 1; i >= 0; i -= 1) {
       const dateStr = new Date(now - i * 86400 * 1000).toISOString().slice(0, 10);
       const list = byDate.get(dateStr) || [];
-      const scores = list.map((r) => r.score).filter((v) => typeof v === 'number' && Number.isFinite(v));
+      const scores = list.filter(isFullRow).map((r) => r.score).filter((v) => typeof v === 'number' && Number.isFinite(v));
       const avgScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
       out.push({ date: dateStr, count: list.length, avgScore });
     }
@@ -1291,7 +1581,7 @@ class SwingDatabase {
   getBestShotForClub(club, { excludeId = null, preferClip = true } = {}) {
     const preferClipInt = preferClip ? 1 : 0;
     if (this.db) {
-      const where = ["COALESCE(deleted, 0) = 0", "practice_mode = 'real'"];
+      const where = ["COALESCE(deleted, 0) = 0", "practice_mode = 'real'", FULL_SQL];
       const params = [];
       if (club && club !== 'ALL') {
         where.push('club = ?');
@@ -1315,7 +1605,7 @@ class SwingDatabase {
     }
 
     const rows = [...this._fallbackRows.values()]
-      .filter((r) => !r.deleted && r.practice_mode === 'real')
+      .filter((r) => !r.deleted && r.practice_mode === 'real' && isFullRow(r))
       .filter((r) => !club || club === 'ALL' || r.club === club)
       .filter((r) => !excludeId || r.id !== excludeId);
     if (!rows.length) return null;
@@ -1335,7 +1625,7 @@ class SwingDatabase {
    * Return recent shots that have linked Kinovea DTL/FO clips (for the Video Compare tab).
    */
   getRecentShotsWithClips({ club = 'ALL', limit = 40 } = {}) {
-    return this._queryShots({ club, limit: 400 })
+    return this._queryShots({ club, limit: 400, scope: 'all' })
       .filter((r) => r.clip_dtl || r.clip_fo)
       .slice(0, limit);
   }

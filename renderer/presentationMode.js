@@ -383,8 +383,15 @@
       const off = fl.offlineYds;
       const offStr = typeof off === 'number' ? `${Math.abs(off).toFixed(1)}y ${off < 0 ? 'L' : 'R'}` : '—';
       const spinVal = m.backSpin ?? m.totalSpin;
+      // the same numbers as the practice header: monitor carry and total when reported, rounded to agree
+      const carryNum = m.effectiveCarry ?? fl.carryYds;
+      const totalNum = m.totalYds ?? fl.totalYds;
+      const shown = {
+        carry: carryNum != null ? Math.round(carryNum) : null,
+        total: totalNum != null ? Math.round(totalNum) : null,
+      };
       const cards = [
-        { k: 'CARRY', v: fl.carryYds != null ? `${Math.round(fl.carryYds)}y` : '—', sub: fl.totalYds != null ? `Total ${Math.round(fl.totalYds)}y` : '' },
+        { k: 'CARRY', v: shown.carry != null ? `${shown.carry}y` : '—', sub: shown.total != null ? `Total ${shown.total}y` : '' },
         { k: 'OFFLINE', v: offStr, sub: shape.name || '' },
         { k: 'SMASH', v: m.smash != null ? m.smash.toFixed(2) : '—', sub: shot.strike?.label || '' },
         { k: 'BALL / CLUB', v: m.ballSpeed != null ? `${m.ballSpeed.toFixed(1)} mph` : '—', sub: m.clubSpeed != null ? `Club ${m.clubSpeed.toFixed(1)} mph` : 'Ball-only read' },
@@ -466,9 +473,10 @@
       const rev = getReviewData();
       const pat = rev?.patterns;
       const realShots = (snap?.shots || []).filter((s) => !s.isPreviewSeed && !s.isPutt);
+      const fullShots = realShots.filter((s) => !s.isShort); // chips and pitches stay out of dispersion
       const dispData = pat && pat.n ? pat : {
-        n: realShots.length,
-        points: realShots.map((s) => ({
+        n: fullShots.length,
+        points: fullShots.map((s) => ({
           id: s.id,
           carryYds: s.metrics?.effectiveCarry ?? s.flight?.carryYds,
           offlineYds: s.flight?.offlineYds,

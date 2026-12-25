@@ -341,6 +341,26 @@ function getClubSpec(code, customLofts = null) {
   return base;
 }
 
+/**
+ * A wedge spec for a tagged loft: every full-swing window moves with the loft, along the line between the stock
+ * PW (45), GW (50), SW (54) and LW (58) specs, extended past 58. A tag equal to the stock loft is that spec.
+ */
+function taggedWedgeSpec(code, loft) {
+  const base = CLUB_SPECS[code];
+  if (loft === base.staticLoft) return base;
+  const anchors = ['PW', 'GW', 'SW', 'LW'].map((c) => CLUB_SPECS[c]);
+  let i = 1;
+  while (i < anchors.length - 1 && loft > anchors[i].staticLoft) i += 1;
+  const [a, b] = [anchors[i - 1], anchors[i]];
+  const t = (loft - a.staticLoft) / (b.staticLoft - a.staticLoft);
+  const mix = (x, y) => Math.round((x + (y - x) * t) * 1000) / 1000;
+  const spec = { ...base, staticLoft: loft, label: base.label.replace(/\(\d+°\)/, `(${loft}°)`), speedRatio: mix(a.speedRatio, b.speedRatio) };
+  for (const key of ['smash', 'vla', 'spin', 'aoa', 'descent', 'shaftLean']) {
+    spec[key] = Object.fromEntries(Object.keys(base[key]).map((k) => [k, mix(a[key][k], b[key][k])]));
+  }
+  return spec;
+}
+
 function clubDistance(codeA, codeB) {
   const a = CLUB_ORDER.indexOf(normalizeClubCode(codeA));
   const b = CLUB_ORDER.indexOf(normalizeClubCode(codeB));
@@ -364,5 +384,6 @@ module.exports = {
   normalizeClubCode,
   normalizeGsproClubCode,
   getClubSpec,
+  taggedWedgeSpec,
   clubDistance,
 };

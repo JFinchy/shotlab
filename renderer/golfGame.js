@@ -23,6 +23,11 @@
     const n = (t === null || t === undefined || t === '') ? NaN : Number(t);
     _airTempF = Number.isFinite(n) ? n : null;
   }
+  // Roll preset for course play (physics.js GROUND_PRESETS); null = the physics default.
+  let _rollGround = null;
+  function setRollGround(name) {
+    _rollGround = typeof name === 'string' && name ? name : null;
+  }
   function courseAirTempF(Physics) {
     if (_airTempF !== null) return _airTempF;
     const cal = Physics && Physics.AERO_CALIBRATION;
@@ -2272,6 +2277,7 @@
           sideSpinRpm: parsed.sideSpin,
           altitudeFt: toNum(hole.altitudeFt) ?? 0,
           airTempF: courseAirTempF(Physics),
+          ground: _rollGround,
           windMph: runFullRk4 ? (hole.windMph || 0) : 0,
           windDirDeg: relWindDirDeg,
           terrainHeightFn,
@@ -2300,6 +2306,7 @@
             const bounce = Physics.simulateBounceAndRollout(simFlight.landingState, {
               surface: carrySurf,
               stimp: hole.stimp || 10,
+              ground: _rollGround,
               slopeX: shotSlopeX,
               slopeZ: shotSlopeZ,
             });
@@ -2314,6 +2321,7 @@
             const bRes = Physics.simulateBounceAndRollout(simFlight.landingState, {
               surface: bSurf === 'water' ? 'fairway' : bSurf,
               stimp: hole.stimp || 10,
+              ground: _rollGround,
             });
             simBouncePoints = bRes.bouncePoints;
           }
@@ -3750,6 +3758,7 @@
     createGolfGameStore,
     renderGolfHoleCanvas,
     setAirTempF,
+    setRollGround,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

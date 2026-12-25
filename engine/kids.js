@@ -137,6 +137,7 @@ function analyzeKidsShot(rawShot) {
       totalSpinRpm: Math.max(200, Math.min(12000, totalSpin)),
       spinAxisDeg: Math.max(-45, Math.min(45, spinAxis)),
       altitudeFt: 0,
+      ground: 'classic', // Kids totals are compared with stored history and star thresholds: keep the old roll
       includePoints: false,
     });
     carryYds = reportedCarry !== null && reportedCarry > 0
