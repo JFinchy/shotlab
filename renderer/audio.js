@@ -255,6 +255,7 @@
    * Build concise eyes-free spoken summary for a shot.
    */
   function buildShotSpeechText(shot, opts = {}) {
+    if (shot?.isTap) return ''; // a tap has no faults to call
     if (!shot || typeof shot !== 'object') return '';
     const mode = opts.practiceMode || shot.practiceMode || 'real';
     const handedness = opts.handedness === 'LH' ? 'LH' : 'RH';

@@ -21,6 +21,9 @@ The badge under the club picker shows the decision. **Chip / Pitch / Partial / F
 is kept; **Auto** hands it back. **Short game mode: on** treats new shots under 80 yd as short. Foam-ball mode and Kids
 Zone are unchanged.
 
+A shot carrying under 3 yd is a tap: shown like a putt but not saved, unless a wedge is selected, reported or confirmed (an auto-detected one does not count), Short game mode is on, you set the shot type, or the club was read at 40% of its full speed or more (or the ball looks topped). Kids Zone and foam-ball shots are not affected.
+Taps already in history are hidden once, after a backup (`swings.sqlite.pre-tap-hide.bak`); **Shots > Restore Deleted** brings them back for good.
+
 ## What is graded
 
 | Value | Grade |

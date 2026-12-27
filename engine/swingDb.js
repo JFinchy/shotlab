@@ -573,6 +573,54 @@ class SwingDatabase {
     }
   }
 
+  /**
+   * Soft-delete stored taps (see engine/shotTypeHistory.js tapRowMatcher), once per `key`, so a row the user
+   * restores stays restored. Rows marked go-to or tagged by the user are left alone (tags_json only ever holds
+   * the user's tags: the automatic contact tag is worked out for display). Clips stay linked. Backed up first,
+   * written in one transaction, never throws.
+   */
+  hideTapShots({ key, matches }) {
+    const out = { status: 'current', hidden: 0, ids: [], backup: null };
+    const keyFile = this._fallbackFile ? `${this._fallbackFile}.taps` : null;
+    const untouched = (r) => !r.deleted && !r.is_goto && !r.tags_json;
+    try {
+      if (this.backend === 'sqlite' && !this.db) return out;
+      let done = null;
+      if (this.db) done = this.db.prepare("SELECT value FROM meta WHERE key = 'tap_hide'").get()?.value;
+      else if (keyFile && fs.existsSync(keyFile)) done = fs.readFileSync(keyFile, 'utf8');
+      if (done === key) return out;
+      const rows = this.db ? this.db.prepare('SELECT * FROM shots WHERE carry_yds < 3.05').all() : [...this._fallbackRows.values()];
+      const ids = rows.filter((r) => untouched(r) && matches(r)).map((r) => r.id);
+      if (ids.length) out.backup = this._backupOnce('pre-tap-hide');
+
+      if (this.db) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+          const stmt = this.db.prepare('UPDATE shots SET deleted = 1 WHERE id = ?');
+          for (const id of ids) stmt.run(id);
+          this.db.prepare("INSERT INTO meta (key, value) VALUES ('tap_hide', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key);
+          this.db.exec('COMMIT');
+        } catch (err) {
+          try { this.db.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
+      } else {
+        const before = new Map(this._fallbackRows);
+        try {
+          for (const id of ids) this._fallbackRows.set(id, { ...this._fallbackRows.get(id), deleted: 1 });
+          this._writeFallback();
+          if (keyFile) fs.writeFileSync(keyFile, key, 'utf8');
+        } catch (err) {
+          this._fallbackRows = before;
+          throw err;
+        }
+      }
+      return { ...out, status: 'done', hidden: ids.length, ids };
+    } catch (err) {
+      return { ...out, status: 'failed', error: err.message };
+    }
+  }
+
   /** Overwrite a row's shot type (including a user's earlier choice, when they pick again). */
   setShotType(id, type, source) {
     if (!id) return false;

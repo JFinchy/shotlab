@@ -211,6 +211,14 @@
    * coords: x (-1 heel .. +1 toe), y (-1 low/thin .. +1 high).
    * Mirrors hosel + HEEL/TOE sides automatically for Left-Handed golfers.
    */
+  // Wedges drawn with the iron look instead of the wedge design; add 'PW' to move it over
+  const IRON_LOOK_WEDGES = [];
+
+  function usesWedgeDesign(clubSpec, ironLook = IRON_LOOK_WEDGES) {
+    const cat = clubSpec && clubSpec.category ? String(clubSpec.category).toLowerCase() : '';
+    return cat === 'wedge' && !ironLook.includes(String(clubSpec.code || '').toUpperCase());
+  }
+
   function renderClubfaceMap(strike, clubSpec, handedness = 'RH') {
     const w = 216;
     const h = 136;
@@ -218,7 +226,7 @@
     const cat = clubSpec && clubSpec.category ? clubSpec.category : 'mid_iron';
     const kind = cat === 'driver' ? 'driver'
       : (cat === 'wood' || cat === 'hybrid') ? 'hybrid'
-      : cat === 'wedge' ? 'wedge'
+      : usesWedgeDesign(clubSpec) ? 'wedge'
       : 'iron';
     const isWood = kind === 'driver' || kind === 'hybrid';
     const isUnknown = Boolean(strike && strike.location === 'unknown');
@@ -287,28 +295,33 @@
       `;
     } else if (kind === 'wedge') {
       headSvg = `
-        <!-- Brushed Satin Hosel + Twin-Ring Ferrule -->
-        <path d="M 27 2 L 38 2 L 45 78 L 32 80 Z" fill="url(#${uid}_chrome)" stroke="#64748b" stroke-width="0.9"/>
-        <rect x="28.5" y="18" width="12" height="10" rx="1.2" fill="#090d16" transform="rotate(-6 34 23)"/>
-        <line x1="29" y1="25" x2="40" y2="24" stroke="#e2e8f0" stroke-width="1.2"/>
-        <line x1="29.5" y1="27.5" x2="40.5" y2="26.5" stroke="#38bdf8" stroke-width="1"/>
-        <ellipse cx="${cx}" cy="${h - 14}" rx="64" ry="5.5" fill="#020617" opacity="0.65"/>
-        <!-- Tour High-Toe Milled Wedge Body -->
-        <path d="M 36 101 L 42 50 C 45 39, 56 37, 74 35 C 118 32, 165 17, 180 21 C 192 24, 196 41, 192 66 L 186 97 C 182 110, 168 114, 140 114 L 54 114 C 40 114, 35 109, 36 101 Z"
-              fill="url(#${uid}_wedge_steel)" stroke="url(#${uid}_chrome_rim)" stroke-width="2.1" filter="url(#${uid}_shadow)"/>
+        <!-- Satin Hosel flowing into the heel + Ferrule -->
+        <path d="M 27 2 L 38 2 L 52 54 C 55 63, 62 58, 72 49 L 62 98 L 42 96 L 41 74 Z" fill="url(#${uid}_chrome)" stroke="#64748b" stroke-width="0.9"/>
+        <rect x="28.5" y="18" width="12" height="10" rx="1.2" fill="#090d16" transform="rotate(-13 34 23)"/>
+        <line x1="30" y1="26" x2="41" y2="23.5" stroke="#e2e8f0" stroke-width="1.2"/>
+        <ellipse cx="${cx}" cy="${h - 12}" rx="60" ry="4.5" fill="#020617" opacity="0.65"/>
+        <!-- Teardrop sand-wedge head: tall round toe, curved leading edge -->
+        <path d="M 42 96 L 44 68 C 55 63, 68 53, 83 40 C 106 21, 137 9, 160 12 C 180 15, 189 35, 189 58 C 189 90, 160 120, 112 120 C 80 120, 54 110, 42 96 Z"
+              fill="url(#${uid}_wedge_steel)" stroke="url(#${uid}_chrome_rim)" stroke-width="1.8" filter="url(#${uid}_shadow)"/>
         <!-- Specular Topline Glint -->
-        <path d="M 58 37 C 102 33, 152 20, 178 22" fill="none" stroke="#ffffff" stroke-width="1.4" opacity="0.55" stroke-linecap="round"/>
-        <!-- Bead-Blasted Milled Hitting Zone -->
-        <path d="M 52 104 L 56 46 C 98 41, 148 28, 176 31 L 173 104 Z" fill="url(#${uid}_beadblast)" opacity="0.88"/>
-        ${[36, 43, 50, 57, 64, 71, 78, 85, 92, 99].map((gy) => {
-          const x1 = gy < 50 ? 102 : 56;
-          return `
-            <line x1="${x1}" y1="${gy - 0.8}" x2="174" y2="${gy - 0.8}" stroke="#f8fafc" stroke-width="0.6" opacity="0.38"/>
-            <line x1="${x1}" y1="${gy}" x2="174" y2="${gy}" stroke="#1e293b" stroke-width="1.3"/>
-          `;
-        }).join('')}
-        <!-- White Tour Alignment Bottom Groove -->
-        <line x1="54" y1="105.5" x2="171" y2="105.5" stroke="#f8fafc" stroke-width="1.7" opacity="0.85" stroke-linecap="round"/>
+        <path d="M 84 42 C 107 23, 137 12, 160 14.5 C 175 17, 183 29, 185 44" fill="none" stroke="#ffffff" stroke-width="1.3" opacity="0.55" stroke-linecap="round"/>
+        <!-- Milled face with 16 tight scorelines -->
+        <clipPath id="${uid}_wedge_face">
+          <path d="M 50 95 L 51 69 C 62 63, 72 54, 85 44 C 108 25, 137 14, 159 16 C 165 17, 168 20, 170 24 L 170 98 C 152 108, 132 112, 112 112 C 88 112, 66 106, 50 95 Z"/>
+        </clipPath>
+        <g clip-path="url(#${uid}_wedge_face)">
+          <rect x="44" y="10" width="130" height="106" fill="url(#${uid}_beadblast)" opacity="0.88"/>
+          ${Array.from({ length: 15 }, (_, i) => 24 + i * 5.4).map((gy) => `
+          <line x1="58" y1="${(gy - 0.7).toFixed(1)}" x2="164" y2="${(gy - 0.7).toFixed(1)}" stroke="#f8fafc" stroke-width="0.5" opacity="0.38"/>
+          <line class="wedge-groove" x1="58" y1="${gy.toFixed(1)}" x2="164" y2="${gy.toFixed(1)}" stroke="#1e293b" stroke-width="1.15" stroke-linecap="round"/>
+          `).join('')}
+          <!-- Highlighted lowest scoreline -->
+          <line class="wedge-groove" x1="60" y1="105.5" x2="162" y2="105.5" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round"/>
+        </g>
+        <!-- Wide cambered sole with bounce: tapers into the outline at heel and toe -->
+        <path d="M 178.8 89.7 C 166.4 107.3, 143.2 120, 112 120 C 80 120, 54 110, 42 96 C 56 106.5, 84 111.5, 112 111.5 C 142 111.5, 165 104, 178.8 89.7 Z"
+              fill="url(#${uid}_sole)"/>
+        <path d="M 46 99 C 60 107, 85 111.8, 112 111.8 C 141 111.8, 163 105, 176 93" fill="none" stroke="#f8fafc" stroke-width="1.2" opacity="0.45" stroke-linecap="round"/>
       `;
     } else {
       headSvg = `
@@ -335,6 +348,7 @@
       `;
     }
 
+    const captionY = kind === 'wedge' ? h - 5 : h - 22; // the wedge face and sole run deeper
     const faceGroupOpen = isLH ? `<g transform="translate(${w}, 0) scale(-1, 1)">` : '<g>';
 
     return `
@@ -387,6 +401,12 @@
             <stop offset="80%" stop-color="#bfc5cf"/>
             <stop offset="100%" stop-color="#6b7280"/>
           </linearGradient>
+          ${kind !== 'wedge' ? '' : `
+          <linearGradient id="${uid}_sole" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#64748b"/>
+            <stop offset="55%" stop-color="#e2e8f0"/>
+            <stop offset="100%" stop-color="#7c8798"/>
+          </linearGradient>`}
           <linearGradient id="${uid}_beadblast" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#94a3b8"/>
             <stop offset="55%" stop-color="#7c8798"/>
@@ -415,9 +435,9 @@
           <circle cx="${hitX.toFixed(1)}" cy="${hitY.toFixed(1)}" r="4.4" fill="${color}" stroke="#f8fafc" stroke-width="1.4"/>`}
         </g>
         ${isUnknown ? `<text x="${labelX}" y="${cy + 6}" text-anchor="middle" fill="#e2e8f0" font-size="18" font-weight="800">?</text>
-        <text x="${labelX}" y="${h - 22}" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-weight="700">${strike.note || 'no club read'}</text>` : ''}
+        <text x="${labelX}" y="${captionY}" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-weight="700">${strike.note || 'no club read'}</text>` : ''}
         ${isFoam ? `<text x="${labelX}" y="${cy + 4}" text-anchor="middle" fill="#c084fc" font-size="9.5" font-weight="800">QUIET</text>
-        <text x="${labelX}" y="${h - 22}" text-anchor="middle" fill="#cbd5e1" font-size="8.5">foam paused</text>` : ''}
+        <text x="${labelX}" y="${captionY}" text-anchor="middle" fill="#cbd5e1" font-size="8.5">foam paused</text>` : ''}
         <!-- Labels -->
         <text x="12" y="${h - 5}" fill="#94a3b8" font-size="8.5" font-weight="800">${isLH ? 'TOE' : 'HEEL'}</text>
         <text x="${w - 12}" y="${h - 5}" text-anchor="end" fill="#94a3b8" font-size="8.5" font-weight="800">${isLH ? 'HEEL' : 'TOE'}</text>
@@ -879,6 +899,7 @@
     renderShotShapeIcon,
     renderSideTrajectory,
     renderClubfaceMap,
+    usesWedgeDesign,
     renderDPlaneDiagram,
     renderDispersionPlot,
     renderTrendSparkline,
