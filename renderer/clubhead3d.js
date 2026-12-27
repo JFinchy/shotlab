@@ -198,7 +198,10 @@
     if (cat === 'driver') return 'driver';
     if (cat === 'wood') return 'wood';
     if (cat === 'hybrid') return 'hybrid';
-    if (cat === 'wedge') return 'wedge';
+    if (cat === 'wedge') {
+      const lib = (root && root.ShotLabSVG) || (typeof require === 'function' ? require('./svg') : null);
+      return lib && !lib.usesWedgeDesign(clubSpec) ? 'iron' : 'wedge';
+    }
     return 'iron';
   }
 
@@ -209,6 +212,8 @@
       : kind === 'hybrid' ? 'RESCUE TI'
       : kind === 'wedge' ? 'MILLED TOUR'
       : 'FORGED BLADE';
+    const loft = clubSpec && clubSpec.loftTag;
+    if (kind === 'wedge' && Number.isFinite(loft) && loft > 0) return `${loft}° · ${style}`;
     return code ? `${code} · ${style}` : style;
   }
 
@@ -329,6 +334,21 @@
   }
 
   /**
+   * Left end of a wedge scoreline (0..1 across the face texture) at height v (0 = top of the
+   * toe), following the top line and heel of the blade outline.
+   */
+  function wedgeGrooveStart(v) {
+    const table = [[0.08, 0.66], [0.18, 0.47], [0.28, 0.34], [0.38, 0.24], [0.5, 0.17], [0.7, 0.14], [0.9, 0.19]];
+    if (v <= table[0][0]) return table[0][1];
+    for (let i = 1; i < table.length; i++) {
+      const [v0, u0] = table[i - 1];
+      const [v1, u1] = table[i];
+      if (v <= v1) return u0 + (u1 - u0) * ((v - v0) / (v1 - v0));
+    }
+    return table[table.length - 1][1];
+  }
+
+  /**
    * High-resolution CNC-milled Iron / Wedge hitting-zone textures (albedo + bump + roughness).
    * Features horizontal satin brushing, darker bead-blasted central zone, CNC U/V grooves with
    * top-lip highlight bevels, micro-milling laser crosshatch, and white tour alignment bottom groove.
@@ -349,9 +369,9 @@
     // 1. Base brushed satin steel gradient
     const baseGrad = ctx.createLinearGradient(0, 0, W, H);
     if (isWedge) {
-      baseGrad.addColorStop(0, '#dde2ea');
-      baseGrad.addColorStop(0.5, '#ccd3de');
-      baseGrad.addColorStop(1, '#b4bcc9');
+      baseGrad.addColorStop(0, '#b9bfc9');
+      baseGrad.addColorStop(0.5, '#9ea5b0');
+      baseGrad.addColorStop(1, '#848c98');
     } else {
       baseGrad.addColorStop(0, '#e6ecf5');
       baseGrad.addColorStop(0.45, '#d2dae6');
@@ -368,16 +388,17 @@
     rCtx.fillRect(0, 0, W, H);
 
     // 2. Bead-blasted Tour hitting zone rectangle (bright satin contrast vs mirror chrome toe/heel)
-    const padX = isWedge ? 46 : 62;
-    const padTop = isWedge ? 46 : 64;
-    const padBot = 58;
+    // Wedges mill the whole face (no inset rectangle), so the plate blends into the head
+    const padX = isWedge ? 0 : 62;
+    const padTop = isWedge ? 0 : 64;
+    const padBot = isWedge ? 0 : 58;
     const zoneW = W - padX * 2;
     const zoneH = H - padTop - padBot;
 
     const hitGrad = ctx.createLinearGradient(0, padTop, 0, H - padBot);
-    hitGrad.addColorStop(0, isWedge ? '#c8cfd9' : '#c6d0de');
-    hitGrad.addColorStop(0.5, isWedge ? '#b4bcc8' : '#b2bccb');
-    hitGrad.addColorStop(1, isWedge ? '#a3acb9' : '#a4afbe');
+    hitGrad.addColorStop(0, isWedge ? '#a6adb8' : '#c6d0de');
+    hitGrad.addColorStop(0.5, isWedge ? '#8b929e' : '#b2bccb');
+    hitGrad.addColorStop(1, isWedge ? '#767e8a' : '#a4afbe');
     ctx.fillStyle = hitGrad;
     ctx.fillRect(padX, padTop, zoneW, zoneH);
 
@@ -417,24 +438,26 @@
     bCtx.restore();
 
     // 5. Crisp CNC-milled horizontal scorelines
-    const numGrooves = isWedge ? 13 : 11;
-    const grooveStartY = padTop + 18;
-    const grooveEndY = H - padBot - 16;
+    const numGrooves = isWedge ? 16 : 11;
+    const grooveStartY = isWedge ? 58 : padTop + 18;
+    const grooveEndY = isWedge ? H - 70 : H - padBot - 16;
     const gStep = (grooveEndY - grooveStartY) / (numGrooves - 1);
 
     for (let i = 0; i < numGrooves; i++) {
       const gy = grooveStartY + i * gStep;
       const isBottom = i === numGrooves - 1;
-      const gx1 = padX + (isWedge && i < 2 ? 42 : 10);
-      const gx2 = W - padX - 10;
+      // wedge scorelines start just inside the heel/top-line curve and stop short of the toe
+      const gx1 = isWedge ? wedgeGrooveStart(gy / H) * W : padX + 10;
+      const gx2 = isWedge ? W * 0.82 : W - padX - 10;
 
       // Top machined specular lip
       ctx.fillStyle = 'rgba(255,255,255,0.52)';
       ctx.fillRect(gx1, gy - 2.6, gx2 - gx1, 1.3);
 
       // Deep dark CNC trough (or white paint-fill alignment groove on bottom scoreline!)
-      ctx.fillStyle = isBottom ? 'rgba(241, 245, 249, 0.88)' : '#232c3a';
-      ctx.fillRect(gx1, gy - 1.2, gx2 - gx1, isBottom ? 3.2 : 3.0);
+      ctx.fillStyle = isBottom ? 'rgba(241, 245, 249, 0.88)' : (isWedge ? '#0b111c' : '#232c3a');
+      // wedge grooves are cut deeper so all sixteen read at card size
+      ctx.fillRect(gx1, gy - 1.2, gx2 - gx1, isWedge ? (isBottom ? 8 : 6.6) : (isBottom ? 3.2 : 3.0));
 
       // Subtle inner shadow at bottom edge of groove
       ctx.fillStyle = 'rgba(15,23,42,0.45)';
@@ -1088,6 +1111,75 @@
     return group;
   }
 
+  // Sand-wedge leading edge (heel to toe) as bezier control points, shared by blade outline and sole
+  const WEDGE_LEADING_EDGE = [-0.70, -0.76, 0.50, -0.80, 0.98, -0.54];
+  const WEDGE_LOFT_TILT = 0.08; // radians the wedge head leans back
+
+  /**
+   * Wide cambered wedge sole: a cross-section swept along the blade outline from low heel,
+   * under the leading edge and up into the toe. It is widest mid-face and tapers to nothing
+   * at both ends, so it flows out of the outline with no step; the trailing side hangs below
+   * the leading edge (bounce).
+   */
+  function buildWedgeSoleGeometry(THREE) {
+    const curves = [
+      // [start, control, control, end], [t from, t to]
+      [[-1.20, -0.14, -1.19, -0.30, -1.16, -0.40, -1.10, -0.46], 0, 1],
+      [[-1.10, -0.46, ...WEDGE_LEADING_EDGE], 0, 1],
+      [[0.98, -0.54, 1.30, -0.36, 1.44, 0.08, 1.38, 0.56], 0, 0.6],
+    ];
+    const path = [];
+    for (const [c, from, to] of curves) {
+      for (let i = path.length ? 1 : 0; i <= 16; i++) {
+        const t = from + (to - from) * (i / 16);
+        const m = 1 - t;
+        const k = [m * m * m, 3 * m * m * t, 3 * m * t * t, t * t * t];
+        path.push([
+          k[0] * c[0] + k[1] * c[2] + k[2] * c[4] + k[3] * c[6],
+          k[0] * c[1] + k[1] * c[3] + k[2] * c[5] + k[3] * c[7],
+        ]);
+      }
+    }
+    const lengths = [0];
+    for (let i = 1; i < path.length; i++) {
+      lengths.push(lengths[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
+    }
+
+    // [depth back from the face, drop outward from the outline], as fractions of width / bounce
+    const profile = [[0, 0], [0.08, 0.50], [0.30, 0.90], [0.58, 1.00], [0.84, 0.80], [1.00, 0.30], [0.80, -0.20], [0.34, -0.30]];
+    const n = profile.length;
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    path.forEach(([x, y], iu) => {
+      const prev = path[Math.max(0, iu - 1)];
+      const next = path[Math.min(path.length - 1, iu + 1)];
+      const len = Math.hypot(next[0] - prev[0], next[1] - prev[1]) || 1;
+      const nx = (next[1] - prev[1]) / len; // outward normal of a heel-to-toe path
+      const ny = -(next[0] - prev[0]) / len;
+      const s = lengths[iu] / lengths[lengths.length - 1];
+      const fill = Math.pow(Math.max(0, Math.sin(Math.PI * s)), 1.3);
+      profile.forEach(([d, drop], iv) => {
+        const out = 0.05 + drop * 0.3 * fill; // 0.05 sits flush on the extruded bevel
+        positions.push(x + nx * out, y + ny * out, -0.03 - d * (0.04 + 0.72 * fill));
+        uvs.push(s, iv / (n - 1));
+      });
+    });
+    for (let iu = 0; iu < path.length - 1; iu++) {
+      for (let iv = 0; iv < n - 1; iv++) {
+        const a = iu * n + iv;
+        const b = a + n;
+        indices.push(a, b + 1, b, a, a + 1, b + 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   /**
    * Builds a complete, anatomically accurate 3D PBR clubhead for any of the 4 club types:
    * 'driver' | 'wood' | 'hybrid' | 'iron' | 'wedge'.
@@ -1248,14 +1340,14 @@
     const bladeShape = new THREE.Shape();
 
     if (isWedge) {
-      // Classic Vokey / Tour High-Toe Teardrop Wedge Silhouette
-      bladeShape.moveTo(-1.14, -0.54);
-      bladeShape.bezierCurveTo(-0.78, -0.74, 0.56, -0.76, 1.12, -0.54);
-      bladeShape.bezierCurveTo(1.36, -0.44, 1.44, -0.02, 1.38, 0.46);
-      bladeShape.bezierCurveTo(1.33, 0.84, 1.08, 0.96, 0.68, 0.90);
-      bladeShape.bezierCurveTo(0.16, 0.82, -0.52, 0.62, -0.92, 0.46);
-      bladeShape.bezierCurveTo(-1.16, 0.36, -1.24, 0.12, -1.22, -0.22);
-      bladeShape.bezierCurveTo(-1.21, -0.38, -1.18, -0.48, -1.14, -0.54);
+      // Sand-wedge teardrop: tall round toe, high rounded top line, curved leading edge
+      bladeShape.moveTo(-1.10, -0.46);
+      bladeShape.bezierCurveTo(...WEDGE_LEADING_EDGE);
+      bladeShape.bezierCurveTo(1.30, -0.36, 1.44, 0.08, 1.38, 0.56);
+      bladeShape.bezierCurveTo(1.32, 0.98, 1.00, 1.17, 0.60, 1.09);
+      bladeShape.bezierCurveTo(0.10, 0.98, -0.52, 0.66, -0.90, 0.44);
+      bladeShape.bezierCurveTo(-1.12, 0.32, -1.22, 0.10, -1.20, -0.14);
+      bladeShape.bezierCurveTo(-1.19, -0.30, -1.16, -0.40, -1.10, -0.46);
     } else {
       // Tour Players Forged Cavity/Blade Iron Silhouette
       bladeShape.moveTo(-1.18, -0.56);
@@ -1281,8 +1373,16 @@
     bodyGeo.translate(0, 0, -(bodyDepth + bevelThick));
     bodyGeo.computeVertexNormals();
 
+    // Wedges lean their head back to show loft; irons add straight into the club group
+    const head = isWedge ? new THREE.Group() : group;
+    if (isWedge) {
+      head.rotation.x = -WEDGE_LOFT_TILT;
+      group.add(head);
+      head.add(new THREE.Mesh(buildWedgeSoleGeometry(THREE), chromeMat));
+    }
+
     const bodyMesh = new THREE.Mesh(bodyGeo, chromeMat);
-    group.add(bodyMesh);
+    head.add(bodyMesh);
 
     // Sculpted Forged Rear Muscleback / Cavity Back Contour (-Z side)
     const muscleShape = new THREE.Shape();
@@ -1302,7 +1402,7 @@
     });
     muscleGeo.translate(0, 0, -(bodyDepth + bevelThick * 2 + 0.11));
     const muscleMesh = new THREE.Mesh(muscleGeo, isWedge ? chromeMat : satinTitaniumMat);
-    group.add(muscleMesh);
+    head.add(muscleMesh);
 
     // Dark CNC cavity badge inset on irons
     if (!isWedge) {
@@ -1351,9 +1451,12 @@
       clearcoatRoughness: 0.26,
     });
 
+    // the leaning wedge face would otherwise wash out under the studio key light
+    if (isWedge) faceMat.envMapIntensity = 0.6;
+
     const facePlate = new THREE.Mesh(faceGeo, faceMat);
     facePlate.position.z = 0.006;
-    group.add(facePlate);
+    head.add(facePlate);
 
     // Hosel + Twin-Ring Ferrule + Brushed Chrome Shaft
     const hosel = buildHoselAndShaft(THREE, {
@@ -1373,12 +1476,13 @@
     return {
       group,
       faceBounds: {
-        xSpan: 0.92,
-        ySpan: isWedge ? 0.58 : 0.52,
+        xSpan: isWedge ? 0.88 : 0.92,
+        ySpan: isWedge ? 0.60 : 0.52,
         centerX: 0.10,
-        centerY: isWedge ? -0.02 : -0.04,
-        faceZ: () => 0.014,
-        normalAngleX: () => 0,
+        centerY: isWedge ? 0.02 : -0.04,
+        tiltX: isWedge ? WEDGE_LOFT_TILT : 0,
+        faceZ: isWedge ? (x, y) => 0.014 - y * Math.tan(WEDGE_LOFT_TILT) : () => 0.014,
+        normalAngleX: () => (isWedge ? WEDGE_LOFT_TILT : 0),
         normalAngleY: () => 0,
         ballRadius: 0.46,
       },
@@ -1409,6 +1513,11 @@
     const vBar = new THREE.Mesh(new THREE.PlaneGeometry(0.016, 0.32), mat);
     vBar.position.set(faceBounds.centerX, faceBounds.centerY, z0);
     g.add(vBar);
+
+    // Lay the reticle flat on a tilted (wedge) face
+    if (faceBounds.tiltX) {
+      for (const m of g.children) m.rotation.x = -faceBounds.tiltX;
+    }
 
     return g;
   }

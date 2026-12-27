@@ -5935,7 +5935,7 @@
     }
     if (!newest || !id || id === lastKnownNewestShotId) return;
     lastKnownNewestShotId = id;
-    if (snap.eventType !== 'shot' || newest.isPreviewSeed) return;
+    if (snap.eventType !== 'shot' || newest.isPreviewSeed || newest.isTap) return;
     const audio = window.ShotLabAudio;
     if (!audio) return;
     const fc = snap.settings?.studio?.flowConfig || {};
@@ -5963,7 +5963,7 @@
     const batchCfg = snap.settings?.studio?.flowConfig || {};
     if (snap.eventType === 'shot' && snap.currentShot && snap.currentShot.id !== flowSession.lastBatchShotId) {
       flowSession.lastBatchShotId = snap.currentShot.id;
-      if (activeLabMode === 'flow' && batchCfg.batchEnabled && !snap.currentShot.isPreviewSeed) {
+      if (activeLabMode === 'flow' && batchCfg.batchEnabled && !snap.currentShot.isPreviewSeed && !snap.currentShot.isTap) {
         if (flowSession.batchRevealed) {
           if (flowSession.batchShots.length >= (batchCfg.batchSize || 5)) flowSession.batchShots = [];
           flowSession.batchRevealed = false;
@@ -5990,7 +5990,7 @@
     }
     if (snap.eventType === 'shot' && snap.currentShot && !snap.currentShot.isPreviewSeed && snap.currentShot.id !== lastShortGameShotId && shortGameStore) {
       lastShortGameShotId = snap.currentShot.id;
-      if (activeMode === 'practice' && activePracticeSub === 'shortgame') {
+      if (activeMode === 'practice' && activePracticeSub === 'shortgame' && (!snap.currentShot.isTap || shortGameStore.state.subTab === 'putt')) {
         shortGameStore.recordShot(snap.currentShot, {
           matrix: snap.settings?.studio?.wedgeMatrix || [],
           matType: snap.settings?.studio?.matType || 'fiberbuilt',

@@ -466,6 +466,7 @@ function analyzeShot(rawShot, options = {}) {
     clubConfirmed: Boolean(overrideClub),
     selectedClub: overrideClub || (reportedIsPutter ? 'PT' : reportedFullClub),
     loft,
+    keepTap: Boolean(options.keepTap) || practiceMode === 'kids' || isKidsZoneRawShot(norm.raw),
   });
   const isPutt = typed.type === 'putt';
   const isShort = isShortType(typed.type) && practiceMode !== 'almost'; // foam-ball grading is left as it was
@@ -624,6 +625,7 @@ function analyzeShot(rawShot, options = {}) {
     shotNum: norm.shotNum,
     practiceMode,
     isPutt,
+    ...(typed.tap ? { isTap: true } : {}),
     shotType: typed.type,
     shotTypeSource: typed.source,
     shotTypeInfo: { labelSuspect: typed.labelSuspect, lob: typed.lob, thin: typed.thin, fat: typed.fat, suspectAoa: typed.suspectAoa, askFull: typed.askFull, reasons: typed.reasons },

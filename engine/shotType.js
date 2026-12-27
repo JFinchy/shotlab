@@ -37,12 +37,39 @@ function isPuttLaunch(ballSpeed, vla) {
   return (vla < 8 && ballSpeed < 35) || (vla < 4 && ballSpeed < 55);
 }
 
+/** A shot carrying less than this is a tap, not a chip, unless it was a full-speed swing or a wedge is in hand. */
+const TAP_CARRY_YDS = 3;
+/** A club read at this share of the club's full speed is a real swing, however little the ball moved. */
+const TAP_CLUB_SPEED = 0.4;
+
+/**
+ * A tap is not a swing worth keeping. `selectedClub` is the wedge exception: only a club the user selected,
+ * confirmed or GSPro reported counts, never `club` when that was auto-detected.
+ */
+function isTap(metrics, club, calibration, { selectedClub = null, carryYds = null } = {}) {
+  const selected = CLUB_SPECS[selectedClub] ? selectedClub : null;
+  const ballSpeed = num(metrics.ballSpeed);
+  const carry = num(carryYds);
+  if (WEDGES.has(selected) || ballSpeed === null || carry === null) return false;
+  if (Math.round(carry * 10) / 10 >= TAP_CARRY_YDS) return false; // as shown and stored
+  // a real swing that barely moved the ball, or a topped one, is not a tap
+  const spec = CLUB_SPECS[selected] || CLUB_SPECS[club] || CLUB_SPECS['7I'];
+  const clubSpeed = num(metrics.smash) > 1.6 ? null : num(metrics.clubSpeed); // misread sticker
+  const fullClubSpeed = ((calibration && calibration.driverSpeedMph) || 98) * spec.speedRatio;
+  if (clubSpeed !== null && clubSpeed >= TAP_CLUB_SPEED * fullClubSpeed) return false;
+  const vla = num(metrics.vla);
+  if (vla !== null && vla < 10 && ballSpeed >= 28) return false; // topped: see the putt rule
+  const { posteriorForClub } = require('./classifier');
+  return ballSpeed <= 1.25 * posteriorForClub(spec.code, calibration).dist.ballSpeed.mean;
+}
+
 /**
  * @param {object} metrics      ballSpeed, vla, clubSpeed, smash, aoa, totalSpin
  * @param {string} club         resolved club code
  * @param {object} calibration  player calibration (expected full-swing speeds)
  * @param {object} [opts]       override (user's type), shortGame (sticky toggle), practiceMode, carryYds,
- *                              reportedPutter, clubConfirmed, selectedClub (confirmed, else the one in GSPro), loft
+ *                              reportedPutter, clubConfirmed, selectedClub (confirmed, else the one in GSPro), loft,
+ *                              keepTap (a shot already in history, or a kids shot, is never re-read as a tap)
  * @returns {{type, source, labelSuspect, lob, thin, fat, strikeJudged, suspectAoa, noClubSpeed, askFull, reasons}}
  */
 function classifyShotType(metrics = {}, club = '7I', calibration = null, opts = {}) {
@@ -98,6 +125,11 @@ function classifyShotType(metrics = {}, club = '7I', calibration = null, opts = 
   const spec = CLUB_SPECS[selected] || CLUB_SPECS[club] || CLUB_SPECS['7I'];
   const carry = num(opts.carryYds);
   if (ballSpeed === null || carry === null) return done('full', 'not enough data');
+  // Typed as a putt, so it is handled like a live putt: shown, never saved or counted.
+  // with "Short game" on, the user has said these are chips
+  if (!opts.keepTap && !opts.shortGame && isTap(metrics, club, calibration, { selectedClub: selected, carryYds: carry })) {
+    return { ...done('putt', 'tap: carried under 3 yd'), tap: true };
+  }
   const { posteriorForClub } = require('./classifier'); // late: classifier uses isPuttLaunch from here
   const ratio = ballSpeed / posteriorForClub(spec.code, calibration).dist.ballSpeed.mean;
   const fullClubSpeed = ((calibration && calibration.driverSpeedMph) || 98) * spec.speedRatio;
@@ -133,5 +165,8 @@ module.exports = {
   isShortType,
   isPuttLaunch,
   FULL_CLUB_SPEED,
+  TAP_CARRY_YDS,
+  TAP_CLUB_SPEED,
+  isTap,
   classifyShotType,
 };

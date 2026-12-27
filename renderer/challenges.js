@@ -155,7 +155,7 @@
     }
 
     function recordShot(shot) {
-      if (!shot || !shot.metrics) return { recorded: false, bestsChanged: false };
+      if (!shot || !shot.metrics || shot.isTap) return { recorded: false, bestsChanged: false }; // a tap is not an attempt
       const rawCarry = shot.metrics.effectiveCarry ?? shot.flight?.carryYds;
       const rawOffline = shot.flight?.offlineYds;
       const carry = (rawCarry === null || rawCarry === undefined || rawCarry === '') ? NaN : Number(rawCarry);

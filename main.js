@@ -34,7 +34,7 @@ function flightAltitudeFt() {
 }
 const { sanitizeShotTags, parseShotTags, isQuarantinedGameLabShot } = require('./engine/swingDb');
 const { rowRetotaler } = require('./engine/rollHistory');
-const { rowClassifier } = require('./engine/shotTypeHistory');
+const { rowClassifier, tapRowMatcher } = require('./engine/shotTypeHistory');
 const { DEMO_SHOTS, makeDemoShot } = require('./engine/demo_shots');
 const { defaultPracticeLayout, sanitizePracticeLayout } = require('./engine/practiceLayout');
 const { createReplayOverlay } = require('./replayOverlay');
@@ -941,6 +941,7 @@ function handleGameLabArcadeShot(rawDoc) {
       drills: runtime.drillsHub?.drills || [],
       matType: runtime.settings.studio?.matType || 'fiberbuilt',
       ...shortGameOptions(),
+      keepTap: true,
     });
   } catch {
     shot = null;
@@ -1086,10 +1087,12 @@ function shortGameOptions(stored = null) {
     shortGame: stored.shotTypeSource === 'switch', // it was hit with the "Short game" switch on
     loft: stored.loft ?? null,
     targetYds: stored.targetYds ?? null,
+    // already in history (or accepted as a swing): the tap rule does not take it back
+    keepTap: Boolean(stored.saved || (stored.shotType && stored.shotType !== 'putt')),
   };
 }
 
-const storedChoices = (row) => ({ shotType: row.shot_type, shotTypeSource: row.shot_type_source, loft: row.loft_deg, targetYds: row.target_yds });
+const storedChoices = (row) => ({ saved: true, shotType: row.shot_type, shotTypeSource: row.shot_type_source, loft: row.loft_deg, targetYds: row.target_yds });
 
 function sanitizeLoftTags(raw) {
   const out = {};
@@ -1127,6 +1130,23 @@ async function refreshShotTypes() {
     if (res.updated) notifyAll('state');
   }
   return res;
+}
+
+// Hide taps saved by earlier versions, once. Shots -> Restore Deleted brings them back.
+function hideStoredTaps() {
+  if (!swingDb || shuttingDown) return;
+  const quarantineIds = new Set([...(runtime.kidsState?.quarantineIds || []), ...getGameLabQuarantineSet()]);
+  const res = swingDb.hideTapShots(tapRowMatcher({ calibration: runtime.calibration, quarantineIds }));
+  if (res.status === 'failed') {
+    console.warn('[ShotLab] Could not hide taps in history; history unchanged:', res.error);
+    warnHistoryNotUpdated();
+  } else if (res.hidden) {
+    console.log(`[ShotLab] Hid ${res.hidden} taps in history${res.backup ? `; backup at ${res.backup}` : ''}`);
+    const hidden = new Set(res.ids);
+    runtime.shots = runtime.shots.filter((s) => !hidden.has(s.id));
+    runtime.historyWarning = `Hid ${res.hidden} tap${res.hidden === 1 ? '' : 's'} (under 3 yd) from history. To bring them back: Shots, then Restore Deleted (this also restores shots you deleted by hand).`;
+    notifyAll('state');
+  }
 }
 
 // Bring stored history onto the current roll law and ground (no-op when it already is).
@@ -1537,6 +1557,12 @@ function reanalyzeDbRowWithClub(row, clubOverride) {
 // shots near a confirmed club get relabelled "inferred <club>" (re-analyzed with that club, never recorded as
 // confirmed, never fed to recordConfirmation). Labels are recomputed from the confirmations on every call, so
 // unconfirming or deleting a confirmed shot reverts what was inferred from it.
+/** A tap was never saved, so it has no session: give one to a shot the user rescues. */
+function joinSession(shot) {
+  if (!swingDb || shot.isPutt || shot.isDemo || shot.isPreviewSeed || shot.sessionId) return;
+  shot.sessionId = ensureActiveSession(shot.practiceMode || runtime.settings.practiceMode)?.id || null;
+}
+
 function persistShotToDb(shot) {
   if (!swingDb || !shot || shot.isDemo || shot.isPreviewSeed) return;
   try {
@@ -2074,7 +2100,8 @@ function ingestRawShot(
         const dbDrill = rawShot.drill_id ?? dbRow.drill_id ?? runtime.settings.activeDrillId;
         const choicesDiffer = (dbRow.loft_deg ?? null) !== analyzed.loft
           || (dbRow.target_yds ?? null) !== analyzed.targetYds
-          || (dbRow.shot_type_source === 'user' && dbRow.shot_type !== analyzed.shotType);
+          || (dbRow.shot_type_source === 'user' && dbRow.shot_type !== analyzed.shotType)
+          || analyzed.isTap; // it is in history (restored): keep it as it was saved
         if ((dbConfirmed && dbConfirmed !== analyzed.confirmedClub) || dbMode !== effectivePracticeMode || choicesDiffer) {
           const reanalyzed = engine.analyzeShot(
             { ...enrichedRaw, confirmed_club: dbConfirmed || enrichedRaw.confirmed_club },
@@ -3670,6 +3697,7 @@ function setupIpc() {
       reanalyzed.clipDtl = shot.clipDtl || reanalyzed.clipDtl || null;
       reanalyzed.clipFo = shot.clipFo || reanalyzed.clipFo || null;
       reanalyzed.sessionId = shot.sessionId || null;
+      if (shot.isTap) joinSession(reanalyzed);
       if (shot.isGoTo) reanalyzed.isGoTo = true;
       if (shot.tags) reanalyzed.tags = sanitizeShotTags(shot.tags);
       shotVideo.decorateShot(reanalyzed, shot);
@@ -3788,6 +3816,7 @@ function setupIpc() {
     next.clipDtl = shot.clipDtl || next.clipDtl || null;
     next.clipFo = shot.clipFo || next.clipFo || null;
     next.sessionId = shot.sessionId || null;
+    if (shot.isTap) joinSession(next);
     if (shot.tags) next.tags = sanitizeShotTags(shot.tags);
     shotVideo.decorateShot(next, shot);
     runtime.shots[idx] = next;
@@ -5264,7 +5293,7 @@ if (!gotSingleInstanceLock) {
       swingDb = new engine.SwingDatabase(DB_PATH);
       syncHistoricalSessions();
       void refreshRollHistory();
-      void refreshShotTypes(); // waits for the totals pass before it writes
+      void refreshShotTypes().then(hideStoredTaps); // waits for the totals pass before it writes
       const openSes = typeof swingDb.getActiveSession === 'function' ? swingDb.getActiveSession() : null;
       if (openSes && openSes.status === 'open') {
         runtime.activeSessionId = openSes.id;
