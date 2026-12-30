@@ -706,8 +706,34 @@ function createRigUpdater(opts = {}) {
   };
 }
 
+/** Stands in for the updater in a packaged build, which is replaced by downloading a newer release. */
+function createPackagedUpdater() {
+  const error = 'Installed from a release: download newer versions from GitHub Releases.';
+  const status = () => ({
+    ok: false,
+    packaged: true,
+    fetched: false,
+    error,
+    targets: [],
+    totalBehind: 0,
+    anyUpdateAvailable: false,
+  });
+  return {
+    checkUpdates: async () => status(),
+    applyUpdate: async () => ({
+      ok: false,
+      error,
+      updatedTargets: [],
+      needsRestart: false,
+      simwatchUpdated: false,
+      results: [],
+    }),
+  };
+}
+
 module.exports = {
   createRigUpdater,
+  createPackagedUpdater,
   isValidGitRef,
   splitUpstreamRef,
 };

@@ -41,6 +41,22 @@ shots from any launch monitor connector.
 
 ---
 
+## Download
+
+Get the latest build from **[Releases](https://github.com/JFinchy/shotlab/releases/latest)**. No Node.js or terminal needed.
+
+The builds are not code-signed, so the first launch is blocked:
+
+- **Windows:** if SmartScreen appears, click **More info**, then **Run anyway**.
+- **macOS:** open ShotLab once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+- **Linux:** run `chmod +x ShotLab-*.AppImage`, then open it.
+
+A downloaded build keeps your history in the `shotlab/data` folder of your application data (`%APPDATA%` on Windows,
+`~/Library/Application Support` on macOS, `~/.config` on Linux). It does not update itself: download a newer release
+and install over the old one. To run from source instead, follow Quick start.
+
+---
+
 ## Quick start
 
 You need [Node.js](https://nodejs.org/) 20 or newer (the tests are run on Node 22).
@@ -298,6 +314,10 @@ Click **FSX CSV** in the top bar to:
 </details>
 
 ---
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), and come say hello in [Discussions](https://github.com/JFinchy/shotlab/discussions).
 
 ## Credits and licenses
 

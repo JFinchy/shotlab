@@ -42,7 +42,7 @@ const { createShotVideoService } = require('./shotVideoService');
 const { APP_USER_MODEL_ID, WINDOW_TITLE, isDevMode, menuPolicy } = require('./windowPolicy');
 const { DEFAULT_REPLAY_SETTINGS, sanitizeReplaySettings, shouldFocusOnSecondInstance } = require('./replay');
 const { checkIngestHeaders, parseIngestBody, ingestBallSpeed, MAX_INGEST_BYTES } = require('./ingest');
-const { createRigUpdater } = require('./engine/rigUpdater');
+const { createRigUpdater, createPackagedUpdater } = require('./engine/rigUpdater');
 
 const SIMWATCH_HOST = '127.0.0.1';
 // Optional host action token for the generic "Rig controls" panel (docs/RIG_ACTIONS.md). The host publishes it in a
@@ -64,10 +64,14 @@ const OBS_PORT = Number.isFinite(ENV_OBS_PORT) && ENV_OBS_PORT > 0 ? ENV_OBS_POR
 
 const { resolveCompanionRoot } = require('./companionRoot');
 const REPO_ROOT = resolveCompanionRoot();
-const SWINGS_DIR = path.join(REPO_ROOT, 'Swings');
+// A packaged build's own folder (app.asar) is read-only, so what a checkout keeps next to its code
+// goes in the user's profile instead.
+const PACKAGED = Boolean(app && app.isPackaged);
+const MEDIA_ROOT = PACKAGED && !process.env.SHOTLAB_COMPANION_ROOT ? app.getPath('userData') : REPO_ROOT;
+const SWINGS_DIR = path.join(MEDIA_ROOT, 'Swings');
 const SESSIONS_DIR = path.join(SWINGS_DIR, 'Sessions');
 const GOTO_DIR = path.join(SWINGS_DIR, 'My-Go-To');
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = PACKAGED ? path.join(app.getPath('userData'), 'data') : path.join(__dirname, 'data');
 const STATE_PATH = path.join(DATA_DIR, 'state.json');
 const KIDS_STATE_PATH = path.join(DATA_DIR, 'kids_state.json');
 const GAMELAB_ROUNDS_PATH = path.join(DATA_DIR, 'gamelab_rounds.json');
@@ -122,10 +126,10 @@ let lastUpdateStatus = null;
 let updateCheckTimer = null;
 const sseClients = new Set();
 
-const rigUpdater = createRigUpdater({
-  shotlabDir: __dirname,
-  companionRoot: REPO_ROOT,
-});
+// The updater pulls a git checkout; a packaged build has none.
+const rigUpdater = PACKAGED
+  ? createPackagedUpdater()
+  : createRigUpdater({ shotlabDir: __dirname, companionRoot: REPO_ROOT });
 
 function broadcastUpdateStatus(status) {
   if (status && typeof status === 'object') {
@@ -5199,7 +5203,8 @@ function createWindow() {
 
   // Taskbar identity: a pinned/relaunched ShotLab window runs the wscript launcher with the ShotLab icon
   // instead of falling back to the stock electron.exe.
-  if (process.platform === 'win32' && typeof mainWindow.setAppDetails === 'function') {
+  // A packaged build has its own executable and icon, and the launcher script cannot run from app.asar.
+  if (!PACKAGED && process.platform === 'win32' && typeof mainWindow.setAppDetails === 'function') {
     try {
       const launcher = path.join(__dirname, 'launch_shotlab.vbs');
       mainWindow.setAppDetails({

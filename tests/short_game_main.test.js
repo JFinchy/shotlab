@@ -28,7 +28,7 @@ function loadMain() {
     dialog: {}, shell: {}, clipboard: {}, screen: {},
   };
   const src = fs.readFileSync(file, 'utf8')
-    .replace("const DATA_DIR = path.join(__dirname, 'data');", `const DATA_DIR = ${JSON.stringify(dir)};`);
+    .replace("const DATA_DIR = PACKAGED ? path.join(app.getPath('userData'), 'data') : path.join(__dirname, 'data');", `const DATA_DIR = ${JSON.stringify(dir)};`);
   assert.ok(src.includes(JSON.stringify(dir)), 'data folder redirected');
   const load = Module._load;
   Module._load = function stub(request, ...rest) { return request === 'electron' ? electron : load.call(this, request, ...rest); };
