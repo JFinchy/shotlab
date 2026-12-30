@@ -4882,6 +4882,12 @@
     const settingsBtn = $('btn-settings-open-updates');
     const hasUpd = Boolean(status && status.anyUpdateAvailable);
     const count = Number(status?.totalBehind) || 0;
+    // A packaged build cannot update itself, so it offers no button that would.
+    if (status?.packaged) {
+      btn?.classList.add('hidden');
+      settingsBtn?.classList.add('hidden');
+      return;
+    }
     if (btn) {
       btn.classList.remove('has-update', 'is-busy');
       btn.disabled = Boolean(updateUiState.applying);
