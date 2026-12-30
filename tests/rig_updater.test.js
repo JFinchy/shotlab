@@ -12,6 +12,13 @@ const execFileNode = promisify(execFile);
 const ROOT = path.resolve(__dirname, '..');
 const { createRigUpdater, isValidGitRef, splitUpstreamRef } = require('../engine/rigUpdater');
 
+/** The npm arguments of a call, however the platform spells it (Windows goes through cmd.exe). */
+function npmArgs(cmd, args) {
+  if (cmd === 'npm' || cmd === 'npm.cmd') return args;
+  const line = args[args.length - 1];
+  return typeof line === 'string' && line.startsWith('npm.cmd ') ? line.split(' ').slice(1) : null;
+}
+
 function runGitSync(cwd, args) {
   return execFileSync('git', args, {
     cwd,
@@ -97,8 +104,9 @@ test('rigUpdater detects up-to-date, incoming commits, pulls cleanly and preserv
   const updater = createRigUpdater({
     shotlabDir: rigDir,
     execFileAsync: async (cmd, args, opts) => {
-      if (cmd === 'npm' || cmd === 'npm.cmd') {
-        npmCalls.push({ cmd, args, cwd: opts.cwd });
+      const npm = npmArgs(cmd, args);
+      if (npm) {
+        npmCalls.push({ cmd: 'npm', args: npm, cwd: opts.cwd });
         return { stdout: 'mock npm ok', stderr: '' };
       }
       return execFileNode(cmd, args, opts);
@@ -367,8 +375,9 @@ test('rigUpdater handles detached HEAD, no_upstream, non-main branches, npm EBUS
     shotlabDir: nestedShotlab,
     companionRoot: shared.rigDir,
     execFileAsync: async (cmd, args, opts) => {
-      if (cmd === 'npm' || cmd === venvPy || cmd === 'node') {
-        depCalls.push({ cmd, args, cwd: opts.cwd });
+      const npm = npmArgs(cmd, args);
+      if (npm || cmd === venvPy || cmd === 'node') {
+        depCalls.push({ cmd: npm ? 'npm' : cmd, args: npm || args, cwd: opts.cwd });
         return { stdout: 'ok', stderr: '' };
       }
       return execFileNode(cmd, args, opts);
