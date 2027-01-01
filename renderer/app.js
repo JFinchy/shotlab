@@ -5530,6 +5530,7 @@
       ['1–5', 'Switch Plan / Practice / Review / My Bag / Game Lab'],
       ['R', 'Reset 3D Camera in ShotLab Links'],
       ['I', 'Replay Last Shot in ShotLab Links (I or Esc stops)'],
+      ['E', 'Expand / Shrink the Last Shot Card'],
       ['Esc', 'Close Popover / Drawer / Mat Glance / Kids Zone'],
     ];
     const simRows = lastHotkeys.map((h) => [h.keys, h.label]);

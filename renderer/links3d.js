@@ -269,6 +269,10 @@
     let replayRafId = null;
     let replayTimer = null;
     let camTransDest = null;
+    let dwellSig = null; // the turn as it stood when the hold began
+    let replayTubes = null; // replay tracer tubes, slimmed near the camera each frame
+    let onViewChangeCb = null;
+    let lastViewSig = '';
 
     let onContextLost = null;
     let onContextRestored = null;
@@ -302,6 +306,7 @@
       dwellTimer = null;
       dwellFlightRef = null;
       dwellSettleCb = null;
+      dwellSig = null;
     }
 
     function cancelAllAnimations() {
@@ -324,8 +329,114 @@
       if (controls && typeof controls.update === 'function') {
         controls.update();
       }
+      fitReplayTracer();
       renderer.render(scene, camera);
+      notifyViewChange();
       return true;
+    }
+
+    /** Tell the overlay when the resting view (camera, ball, aim) has changed, so it can stay out of the way. */
+    function notifyViewChange() {
+      if (!onViewChangeCb || replay || flightAnimActive || camTransRafId !== null || flyoverActive) return;
+      const c = camera.position || {};
+      const t = controls?.target || {};
+      const b = ballMesh?.position || {};
+      const sig = [c.x, c.y, c.z, t.x, t.y, t.z, b.x, b.z, camera.aspect].map((n) => Math.round((Number(n) || 0) * 10)).join()
+        + (aimLine?.geometry?.uuid || '');
+      if (sig === lastViewSig) return;
+      lastViewSig = sig;
+      onViewChangeCb();
+    }
+
+    /**
+     * Screen positions (0..1 of the canvas) of what an overlay must not cover: the ball, the flag, the aim
+     * line and the aim target. Uses the destination view while the camera is still turning.
+     */
+    function getSightPoints() {
+      const THREE = getTHREE();
+      if (!mounted || disposed || !camera || !currentHole || !THREE?.Vector3) return [];
+      let cam = camera;
+      if (camTransRafId !== null && camTransDest && typeof camera.clone === 'function') {
+        cam = camera.clone();
+        cam.position.set(camTransDest.camPos.x, camTransDest.camPos.y, camTransDest.camPos.z);
+        cam.lookAt(camTransDest.targetPos.x, camTransDest.targetPos.y, camTransDest.targetPos.z);
+      }
+      cam.updateMatrixWorld?.();
+      const out = [];
+      const add = (kind, x, y, z) => {
+        const v = new THREE.Vector3(x, y, z);
+        if (v.clone().applyMatrix4(cam.matrixWorldInverse).z > -0.1) return; // behind the camera
+        v.project(cam);
+        if (Number.isFinite(v.x) && Number.isFinite(v.y)) out.push({ kind, x: (v.x + 1) / 2, y: (1 - v.y) / 2 });
+      };
+      const ball = ballMesh?.visible ? ballMesh.position : null;
+      if (ball) add('ball', ball.x, ball.y, ball.z);
+      const pinX = currentHole.green?.cx ?? 0;
+      const pinY = currentHole.green?.cy ?? currentHole.yds ?? 137;
+      const pin = toThreeSceneCoords(pinY, sampleHeightFt(currentHole, pinX, pinY), pinX);
+      for (const lift of [0, 1.7, 3.4]) add('pin', pin.x, pin.y + lift, pin.z);
+      const line = aimLine?.visible ? aimLine.geometry?.attributes?.position : null;
+      for (let i = 0; line && i < line.count - 1; i += 1) {
+        for (let k = 0; k < 4; k += 1) {
+          const u = k / 4;
+          add('aim', line.getX(i) + (line.getX(i + 1) - line.getX(i)) * u, line.getY(i) + (line.getY(i + 1) - line.getY(i)) * u, line.getZ(i) + (line.getZ(i + 1) - line.getZ(i)) * u);
+        }
+      }
+      const end = line ? line.count - 1 : -1;
+      const target = aimReticleGroup?.position || (end >= 0 ? { x: line.getX(end), y: line.getY(end), z: line.getZ(end) } : null);
+      if (target) add('target', target.x, target.y, target.z);
+      if (aimReticleGroup) for (const lift of [3, 6]) add('aim', target.x, target.y + lift, target.z);
+      return out;
+    }
+
+    /** Keep the replay tracer a steady, slim width on screen however close the camera passes. */
+    function fitReplayTracer() {
+      if (!replayTubes || !camera?.position) return;
+      const spread = 2 * Math.tan(((Number(camera.fov) || 45) * Math.PI) / 360);
+      const c = camera.position;
+      for (const tube of replayTubes) {
+        const { attr, centers, offsets, radius, frac, radial } = tube;
+        for (let i = 0; i < centers.length; i += 1) {
+          const p = centers[i];
+          const r = Math.min(radius, frac * spread * Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z));
+          for (let j = 0; j <= radial; j += 1) {
+            const v = i * (radial + 1) + j;
+            attr.setXYZ(v, p.x + offsets[v * 3] * r, p.y + offsets[v * 3 + 1] * r, p.z + offsets[v * 3 + 2] * r);
+          }
+        }
+        attr.needsUpdate = true;
+      }
+    }
+
+    /** `frac` is the largest half-width allowed, as a share of the viewport height. */
+    function slimmableTubes(ribbon) {
+      if (!ribbon) return null;
+      const out = [];
+      const add = (geo, curve, segs, radius, frac) => {
+        const attr = geo?.attributes?.position;
+        const radial = ribbon.radialSegs;
+        if (!attr?.setXYZ || !curve?.getPointAt || attr.count !== (segs + 1) * (radial + 1)) return;
+        const centers = [];
+        const offsets = new Float32Array(attr.count * 3);
+        for (let i = 0; i <= segs; i += 1) {
+          const p = curve.getPointAt(i / segs);
+          centers.push(p);
+          for (let j = 0; j <= radial; j += 1) {
+            const v = i * (radial + 1) + j;
+            offsets[v * 3] = (attr.getX(v) - p.x) / radius;
+            offsets[v * 3 + 1] = (attr.getY(v) - p.y) / radius;
+            offsets[v * 3 + 2] = (attr.getZ(v) - p.z) / radius;
+          }
+        }
+        geo.boundingSphere = null;
+        out.push({ attr, centers, offsets, radius, frac, radial });
+      };
+      const radiusOf = (geo, fallback) => geo?.parameters?.radius || fallback;
+      add(ribbon.coreGeo, ribbon.airCurve, ribbon.coreSegs, radiusOf(ribbon.coreGeo, 0.115), 0.0028);
+      add(ribbon.haloGeo, ribbon.airCurve, ribbon.haloSegs, radiusOf(ribbon.haloGeo, 0.27), 0.006);
+      add(ribbon.tailCoreGeo, ribbon.tailCurve, ribbon.tailCoreSegs, radiusOf(ribbon.tailCoreGeo, 0.045), 0.002);
+      add(ribbon.tailHaloGeo, ribbon.tailCurve, ribbon.tailHaloSegs, radiusOf(ribbon.tailHaloGeo, 0.095), 0.004);
+      return out.length ? out : null;
     }
 
     function requestRender() {
@@ -2929,6 +3040,7 @@
     }
 
     function clearFlightMeshes() {
+      replayTubes = null;
       if (!flightGroup) return;
       while (flightGroup.children && flightGroup.children.length > 0) {
         const ch = flightGroup.children[flightGroup.children.length - 1];
@@ -3879,14 +3991,16 @@
         rebuildGimmeTorus(gameState.gimmeFt);
       }
       // While the result is on screen, leave the ball where it landed. Anything the player does next
-      // (a new aim, a drop, a reset) moves on at once.
+      // (a new aim, a drop, a tee or player change) moves on at once.
       if (dwellTimer !== null) {
-        const aimNow = `${Number(gameState.aimOffsetDeg) || 0}|${gameState.aimTarget?.x ?? ''}|${gameState.aimTarget?.y ?? ''}`;
         if (gameState.lastFlight !== dwellFlightRef) clearDwell();
-        else if (aimNow !== lastAimFramingSig && gameState.aimTarget) settleDwell(false);
         else {
-          renderFrame();
-          return true;
+          if (dwellSig === null) dwellSig = turnSig(gameState);
+          if (dwellSig === turnSig(gameState)) {
+            renderFrame();
+            return true;
+          }
+          settleDwell(true);
         }
       }
       greenGridAutoVisible = Boolean(cameraMode === 'pin' || gameState.lie === 'green');
@@ -4033,8 +4147,15 @@
       return true;
     }
 
+    function turnSig(gs) {
+      return [gs.holeIdx, gs.strokeNum, gs.lie, gs.activePlayerIdx, gs.ballPos?.x, gs.ballPos?.y, gs.teePreset,
+        gs.aimOffsetDeg, gs.aimTarget?.x, gs.aimTarget?.y].join('|');
+    }
+
     function startDwell(flight, ms, done) {
       clearDwell();
+      // Under reduced motion the new turn may not have been synced yet; it is then read on the first sync.
+      if (lastGameState?.lastFlight === flight) dwellSig = turnSig(lastGameState);
       dwellFlightRef = flight;
       dwellSettleCb = done;
       dwellTimer = setTimeout(() => settleDwell(true), ms);
@@ -4159,7 +4280,8 @@
       const THREE = getTHREE();
       if (!mounted || disposed || !scene || !THREE || !flight || !hole || !currentHole) return false;
       cancelReplay();
-      settleDwell(false);
+      // Skipping the hold: the view to come back to is the next turn's, not the result's.
+      settleDwell(true);
       const pose = camTransRafId !== null && camTransDest ? camTransDest : readPose();
       cancelAllAnimations();
       const sameHole = currentHole.id === hole.id && currentCourseId === record.courseId
@@ -4261,6 +4383,7 @@
       const isPutt = Boolean(flight.isPutt);
       ensureDynamicMarkers(THREE);
       const ribbon = buildTrajectoryRibbon(THREE, fullPts, isWater, isPutt, flight);
+      if (isReplay) replayTubes = slimmableTubes(ribbon);
       const startPt0 = fullPts[0];
       const noMotion = prefersReducedMotion();
       if (fxManager && startPt0 && !isPutt && !noMotion) {
@@ -4685,6 +4808,8 @@
       onPointerCancel = null;
       ptrDownPos = null;
       onCourseClickCb = null;
+      onViewChangeCb = null;
+      replayTubes = null;
 
       if (controls) {
         if (onControlsChange && typeof controls.removeEventListener === 'function') {
@@ -4772,6 +4897,11 @@
       cancelReplay,
       isReplaying: () => replay !== null,
       isDwelling: () => dwellTimer !== null,
+      isFlightActive: () => flightAnimActive,
+      getSightPoints,
+      setOnViewChange(fn) {
+        onViewChangeCb = typeof fn === 'function' ? fn : null;
+      },
       startFlyover,
       isFlyoverActive: () => flyoverActive,
       setGreenGridVisible,

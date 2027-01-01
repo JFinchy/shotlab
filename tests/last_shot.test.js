@@ -11,6 +11,7 @@ const lastShot = require('../renderer/lastShot');
 const golf = require('../renderer/golfGame');
 const links3d = require('../renderer/links3d');
 const gameLab = require('../renderer/gameLabController');
+const cardModule = require('../renderer/lastShotCard');
 
 const PLAYERS = [
   { id: 'p1', name: 'Player 1', color: '#22d3ee', teePreset: 'back' },
@@ -167,7 +168,7 @@ function with3d(t, run) {
       constructor(opts) { this.domElement = opts.canvas; this.shadowMap = {}; }
       setPixelRatio() {}
       setSize() {}
-      render(_scene, camera) { seen.camera = camera; }
+      render(scene, camera) { seen.scene = scene; seen.camera = camera; }
       dispose() {}
     },
     OrbitControls: class {
@@ -206,7 +207,7 @@ function with3d(t, run) {
   const renderer = links3d.createLinks3DRenderer(canvas);
   try {
     assert.equal(renderer.mount(), true);
-    run({ renderer, step, runUntil, pose });
+    run({ renderer, step, runUntil, pose, seen });
   } finally {
     renderer.dispose();
     for (const [n, d] of prev) {
@@ -307,6 +308,240 @@ test('3D replay works from another hole and puts the view back exactly; a real s
   });
 });
 
+/* ------------------------------------------------------------------ keeping out of the way */
+
+const BOXES = [
+  { size: 'full', w: 340 },
+  { size: 'compact', w: 250, h: 270 },
+  { size: 'mini', w: 250, h: 170 },
+];
+const place = (points, boxes = BOXES, current = null) => lastShot.choosePlacement({ points, width: 1088, height: 613, boxes, current });
+const covers = (pick, points) => lastShot.coverCost(pick.rect, points, 1088, 613) > 0;
+
+test('the card takes the side away from the aim and never sits on the ball, flag or aim line', () => {
+  const line = (x) => [
+    { kind: 'ball', x: 0.5, y: 0.9 },
+    { kind: 'pin', x, y: 0.4 },
+    { kind: 'target', x, y: 0.4 },
+    ...[0.25, 0.5, 0.75].map((u) => ({ kind: 'aim', x: 0.5 + (x - 0.5) * u, y: 0.9 - 0.5 * u })),
+  ];
+  assert.equal(place(line(0.8)).side, 'left');
+  assert.equal(place(line(0.2)).side, 'right');
+  assert.equal(place(line(0.5), BOXES, { side: 'left' }).side, 'left', 'dead ahead keeps the side it had');
+  for (const x of [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95]) {
+    const pick = place(line(x));
+    assert.equal(covers(pick, line(x)), false, `clear with the aim at ${x}`);
+    assert.equal(pick.size, 'full');
+  }
+});
+
+test('the card shrinks, and moves to a lower corner, before it covers anything', () => {
+  // A dogleg aim line crossing both sides at two heights, so only a short card fits between.
+  const across = [0.1, 0.25, 0.75, 0.9].flatMap((x) => [{ kind: 'aim', x, y: 0.45 }, { kind: 'aim', x, y: 0.75 }]);
+  const pick = place(across);
+  assert.equal(pick.size, 'mini', 'neither the full card nor the map fits');
+  assert.equal(covers(pick, across), false);
+  // Things near the top of both sides push it to the bottom.
+  const high = [0.1, 0.9].map((x) => ({ kind: 'pin', x, y: 0.2 }));
+  const low = place(high, BOXES.slice(1));
+  assert.equal(low.vert, 'bottom');
+  assert.equal(covers(low, high), false);
+});
+
+/** Just enough DOM for the card. */
+function cardHarness(points = []) {
+  const doc = {};
+  const element = (tag) => {
+    const classes = new Set();
+    const handlers = {};
+    const el = {
+      tag, children: [], dataset: {}, style: {}, hidden: false, textContent: '', className: '', ownerDocument: doc,
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (...c) => c.forEach((x) => classes.delete(x)),
+        toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+        contains: (c) => classes.has(c),
+      },
+      appendChild: (child) => { el.children.push(child); return child; },
+      setAttribute() {},
+      addEventListener: (name, fn) => { handlers[name] = fn; },
+      fire: (name) => handlers[name]?.({ stopPropagation() {} }),
+      remove() {},
+      get offsetWidth() { return el.dataset.size === 'full' ? 340 : 250; },
+      get offsetHeight() { return el.dataset.size === 'mini' ? 170 : 270; },
+    };
+    return el;
+  };
+  doc.createElement = element;
+  const container = element('div');
+  container.clientWidth = 1088;
+  container.clientHeight = 613;
+  const prev = globalThis.ShotLabLastShot;
+  globalThis.ShotLabLastShot = lastShot;
+  const card = cardModule.createLastShotCard({ container, env: { sightPoints: () => points } });
+  globalThis.ShotLabLastShot = prev;
+  const button = card.element.children.at(-1);
+  return { card, el: card.element, button, container };
+}
+
+const view = (phase, extra = {}) => ({
+  shot: { seq: 1 },
+  phase,
+  replaying: false,
+  model: { title: 'Player 1', color: '', club: '9 Iron', stats: [], finish: { key: 'green', label: 'Green', detail: '8 ft to pin' }, note: '', next: { label: '', value: '', color: '' } },
+  ...extra,
+});
+
+test('card: full for 6 s of the next turn, then compact; a click or [E] toggles; replay is a strip', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { card, el } = cardHarness();
+  card.render(view('dwell'));
+  t.mock.timers.tick(20000);
+  assert.equal(el.dataset.size, 'full', 'the count starts with the next turn, not during the hold');
+  card.render(view('ready'));
+  t.mock.timers.tick(lastShot.COMPACT_AFTER_MS - 1);
+  card.render(view('ready'));
+  assert.equal(el.dataset.size, 'full');
+  t.mock.timers.tick(1);
+  assert.equal(el.dataset.size, 'compact', 'a redraw does not restart the count');
+
+  el.fire('click');
+  assert.equal(el.dataset.size, 'full');
+  card.render(view('ready'));
+  t.mock.timers.tick(20000);
+  assert.equal(el.dataset.size, 'full', 'what the player chose stays');
+  assert.equal(card.toggleSize(), true);
+  assert.equal(el.dataset.size, 'compact');
+
+  card.render(view('ready', { replaying: true }));
+  assert.equal(el.dataset.size, 'strip');
+  assert.equal(card.toggleSize(), false);
+  card.render(view('ready'));
+  assert.equal(el.dataset.size, 'compact');
+
+  card.render(view('flight', { shot: { seq: 2 } }));
+  assert.equal(el.dataset.size, 'compact', 'small while the next ball is in the air');
+  card.render(view('ready', { shot: { seq: 2 } }));
+  assert.equal(el.dataset.size, 'full');
+  card.dispose();
+  t.mock.timers.tick(20000);
+  assert.equal(el.dataset.size, 'full', 'no timer outlives the card');
+});
+
+test('card: moves off the aim, and takes the minimap with it only when it would sit on it', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { card, el, container } = cardHarness([{ kind: 'target', x: 0.8, y: 0.4 }]);
+  container.querySelector = () => ({ offsetWidth: 136, offsetHeight: 216 });
+  card.render(view('ready'));
+  assert.equal(el.style.left, '10px');
+  assert.equal(container.classList.contains('ls-minimap-right'), true, 'the full card reaches the bottom left');
+  t.mock.timers.tick(lastShot.COMPACT_AFTER_MS);
+  assert.equal(container.classList.contains('ls-minimap-right'), false);
+  card.dispose();
+});
+
+/* ------------------------------------------------------------------ yards from a moved tee */
+
+test('a tee moved out of the water reports the distance it really plays', () => {
+  const store = scrambleStore();
+  store.setPlayers([{ id: 'p1', name: 'A', teePreset: 'kid' }, { id: 'p2', name: 'B', teePreset: 'back' }]);
+  const island = golf.LINKS_HOLES[0];
+  assert.equal(golf.getHoleYardage(island, 'kid'), 55, 'the card yardage is unchanged');
+  assert.equal(golf.getPlayedYardage(island, 'kid'), store.state.remainingYds);
+  assert.equal(golf.getPlayedYardage(island, 'back'), 137);
+  const dry = golf.LINKS_HOLES[3];
+  assert.equal(golf.getPlayedYardage(dry, 'kid'), golf.getHoleYardage(dry, 'kid'));
+});
+
+/* ------------------------------------------------------------------ 3D: after the hold */
+
+function landed3d(t, run, opts = {}) {
+  with3d(t, (h) => {
+    const store = scrambleStore();
+    h.renderer.loadHole(golf.LINKS_HOLES[0], store.state);
+    let done = false;
+    let settled = 0;
+    hitAndShow(h.renderer, store, opts.shot || iron(120), () => { done = true; }, { dwellMs: 3500, onSettle: () => { settled += 1; } });
+    h.runUntil(() => done);
+    run({ ...h, store, settled: () => settled });
+  });
+}
+
+test('3D: a drop, tee or player change ends the hold at once', (t) => {
+  landed3d(t, ({ renderer, store }) => {
+    store.useDropZone();
+    renderer.syncState(store.state);
+    assert.equal(renderer.isDwelling(), false);
+  }, { shot: iron(60) });
+});
+
+test('3D: a player\'s tee change during the hold moves the ball now, not seconds later', (t) => {
+  landed3d(t, ({ renderer, store, settled }) => {
+    store.setPlayers([PLAYERS[0], { ...PLAYERS[1], teePreset: 'back' }]);
+    renderer.syncState(store.state);
+    assert.equal(renderer.isDwelling(), false);
+    assert.equal(settled(), 1);
+  });
+});
+
+test('3D: a replay asked for during the hold comes back to the next turn, not the old result', (t) => {
+  let expected = null;
+  landed3d(t, ({ step, pose }) => {
+    t.mock.timers.tick(3500);
+    for (let i = 0; i < 60; i += 1) step();
+    expected = pose();
+  });
+  t.mock.timers.reset();
+  landed3d(t, ({ renderer, store, step, pose }) => {
+    let result = null;
+    assert.equal(renderer.replayFlight(store.state.lastShot, (completed) => { result = completed; }), true);
+    for (let i = 0; i < 400 && result === null; i += 1) {
+      step();
+      t.mock.timers.tick(100);
+    }
+    assert.equal(result, true);
+    assert.deepEqual(pose(), expected);
+  });
+});
+
+test('3D: the replay tracer stays slim near the camera and the overlay gets the sight points', (t) => {
+  with3d(t, ({ renderer, step, runUntil, seen }) => {
+    const store = scrambleStore();
+    let views = 0;
+    renderer.setOnViewChange(() => { views += 1; });
+    renderer.loadHole(golf.LINKS_HOLES[0], store.state);
+    renderer.syncState(store.state);
+    assert.ok(views > 0);
+    const points = renderer.getSightPoints();
+    for (const kind of ['ball', 'pin', 'aim', 'target']) assert.ok(points.some((p) => p.kind === kind), kind);
+    assert.ok(points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)));
+
+    let done = false;
+    hitAndShow(renderer, store, iron(120), () => { done = true; });
+    runUntil(() => done);
+    assert.equal(renderer.replayFlight(store.state.lastShot, () => {}), true);
+    const spread = 2 * Math.tan((seen.camera.fov * Math.PI) / 360);
+    for (let i = 0; i < 6; i += 1) {
+      step();
+      const tubes = [];
+      seen.scene.traverse((o) => { if (o.geometry?.type === 'TubeGeometry' && o.geometry.parameters.radius > 0.09) tubes.push(o.geometry); });
+      assert.ok(tubes.length >= 2);
+      for (const geo of tubes) {
+        const { path: curve, tubularSegments: segs, radialSegments: radial, radius } = geo.parameters;
+        for (let ring = 0; ring <= segs; ring += 1) {
+          const c = curve.getPointAt(ring / segs);
+          const v = ring * (radial + 1);
+          const pos = geo.attributes.position;
+          const r = Math.hypot(pos.getX(v) - c.x, pos.getY(v) - c.y, pos.getZ(v) - c.z);
+          const dist = seen.camera.position.distanceTo(c);
+          assert.ok(r <= Math.min(radius, 0.0061 * spread * dist) + 1e-3, `ring ${ring} is ${r} wide at ${dist}`);
+        }
+      }
+    }
+    renderer.cancelReplay();
+  });
+});
+
 /* ------------------------------------------------------------------ controller */
 
 function makeEl(id) {
@@ -344,11 +579,12 @@ function withController(run) {
         syncState: () => true,
         animateFlight: (flight, done) => { dwelling = false; replayDone = null; log.flights.push({ flight, done }); return true; },
         isDwelling: () => dwelling,
+        isFlightActive: () => !log.dropped,
         replayFlight: (_rec, done) => { log.replays += 1; replayDone = done; return true; },
         cancelReplay: () => { if (replayDone) { log.cancels += 1; replayDone = null; } return true; },
         cancelAnimations() {},
         setGreenGridVisible: (v) => v,
-        startFlyover: () => false,
+        startFlyover: () => { log.dropped = true; return true; },
         isFlyoverActive: () => false,
         setCameraMode: (m) => m,
         getCameraMode: () => 'tee',
@@ -492,6 +728,41 @@ test('controller: a second Closest-to-Pin shot during the hold is not cut off by
     else globalThis.requestAnimationFrame = prevRaf;
     t.mock.timers.reset();
   }
+});
+
+test('controller: a re-sent shot (club data arriving late) is never scored twice', () => {
+  withController(({ store, log, hit }) => {
+    assert.equal(hit({ ...iron(120), id: 'a' }), true);
+    assert.equal(hit({ ...iron(90), id: 'b' }), true);
+    const strokes = store.state.shotLog.length;
+    assert.equal(hit({ ...iron(120), id: 'a', club_data: { speed: 80 } }), false);
+    assert.equal(hit({ ...iron(90), id: 'b' }), false);
+    assert.equal(store.state.shotLog.length, strokes);
+    assert.equal(log.flights.length, 2);
+    assert.equal(store.state.lastShot.player.name, 'Player 2');
+  });
+});
+
+test('controller: a re-send during a replay leaves the replay running', () => {
+  withController(({ ctrl, log, press, hit }) => {
+    hit({ ...iron(120), id: 'a' });
+    log.flights[0].done();
+    press('i');
+    assert.equal(hit({ ...iron(120), id: 'a' }), false);
+    assert.equal(ctrl.isReplaying(), true);
+  });
+});
+
+test('controller: a flyover that drops the flight does not leave the card or presentation stuck', () => {
+  withController(({ ctrl, log, press, hit, dom }) => {
+    hit(iron(120));
+    assert.equal(ctrl.isFlightAnimating(), true);
+    press('f');
+    assert.equal(ctrl.isFlightAnimating(), false);
+    assert.equal(log.card.shot.player.name, 'Player 1', 'the shot reaches the card');
+    press('i');
+    assert.equal(log.replays, 1);
+  });
 });
 
 /* ------------------------------------------------------------------ wiring */

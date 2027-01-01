@@ -46,12 +46,88 @@
     });
     const banner = make('div', 'ls-replay-banner');
     banner.hidden = true;
+    banner.textContent = 'REPLAY';
     container.appendChild(card);
     container.appendChild(banner);
 
     let shotRef = null;
     let drawnSig = '';
     let observer = null;
+    let view = { replaying: false, phase: 'ready' };
+    let seq = null;
+    let userSize = null; // chosen by a click or [E]; lasts until the next shot
+    let compacted = false;
+    let compactTimer = null;
+    let placement = null;
+
+    function clearCompactTimer() {
+      if (compactTimer !== null) clearTimeout(compactTimer);
+      compactTimer = null;
+    }
+
+    /** Full until the next player has had a moment with it, then out of their way. */
+    function wantedSize() {
+      if (view.replaying) return 'strip';
+      if (view.phase === 'flight') return 'compact';
+      if (userSize) return userSize;
+      return compacted ? 'compact' : 'full';
+    }
+
+    function setPosition(size, side, vert) {
+      const corner = size !== 'strip';
+      card.style.left = corner && side === 'left' ? '10px' : '';
+      card.style.right = corner && side === 'right' ? '10px' : '';
+      card.style.top = corner && (size === 'full' || vert === 'top') ? `${Logic.cardRect({ size: 'full', w: 0 }, side, 'top', 0, 0).y}px` : '';
+      card.style.bottom = corner && (size === 'full' || vert === 'bottom') ? '40px' : '';
+      if (corner && size !== 'full' && vert === 'top') card.style.bottom = 'auto';
+      if (corner && size !== 'full' && vert === 'bottom') card.style.top = 'auto';
+    }
+
+    /** Move the minimap across when the card would sit on it. */
+    function clearMinimap(rect, height) {
+      const map = container.querySelector?.('.gl-minimap');
+      const hit = Boolean(rect && map?.offsetWidth && rect.x < 10 + map.offsetWidth && rect.y + rect.h > height - 10 - map.offsetHeight);
+      container.classList.toggle('ls-minimap-right', hit);
+    }
+
+    function relayout() {
+      if (card.hidden) return;
+      const size = wantedSize();
+      const width = container.clientWidth || 0;
+      const height = container.clientHeight || 0;
+      if (size === 'strip' || !width || !height) {
+        card.dataset.size = size;
+        setPosition(size, 'right', 'top');
+        clearMinimap(null, height);
+      } else if (view.phase !== 'flight' || !placement) {
+        // (While a ball is in the air the camera is moving, so the card stays in the corner it had.)
+        const sizes = size === 'full' ? (userSize ? ['full'] : ['full', 'compact', 'mini']) : ['compact', 'mini'];
+        const boxes = sizes.map((s) => {
+          card.dataset.size = s;
+          setPosition(s, 'right', 'top');
+          return { size: s, w: card.offsetWidth, h: card.offsetHeight };
+        });
+        placement = Logic.choosePlacement({ points: env.sightPoints?.() || [], width, height, boxes, current: placement });
+        card.dataset.size = placement.size;
+        setPosition(placement.size, placement.side, placement.vert);
+        clearMinimap(placement.rect, height);
+      } else {
+        card.dataset.size = size;
+        setPosition(size, placement.side, placement.vert);
+        clearMinimap(Logic.cardRect({ size, w: card.offsetWidth, h: card.offsetHeight }, placement.side, placement.vert, width, height), height);
+      }
+      card.dataset.expandable = String(!view.replaying && view.phase === 'ready');
+      setText(button, view.replaying ? '■ Stop  [I]' : (card.dataset.size === 'full' ? '⟲ Replay last shot  [I]' : '⟲ Replay  [I]'));
+      draw();
+    }
+
+    function toggleSize() {
+      if (card.hidden || view.replaying || view.phase !== 'ready') return false;
+      userSize = card.dataset.size === 'full' ? 'compact' : 'full';
+      relayout();
+      return true;
+    }
+    card.addEventListener('click', () => toggleSize());
 
     function fitCanvas(canvas) {
       const w = canvas.clientWidth;
@@ -79,8 +155,8 @@
     }
 
     if (typeof root.ResizeObserver === 'function') {
-      observer = new root.ResizeObserver(() => draw());
-      observer.observe(pictures);
+      observer = new root.ResizeObserver(() => relayout());
+      observer.observe(container);
     }
 
     function setText(el, text) {
@@ -102,11 +178,15 @@
       }
     }
 
-    /** `view` = `{ shot, model, phase, replaying }`; a null shot hides the card. */
-    function render(view) {
-      const shot = view?.shot || null;
-      const model = view?.model || null;
+    /** `next` = `{ shot, model, phase, replaying }`; a null shot hides the card. */
+    function render(next) {
+      const shot = next?.shot || null;
+      const model = next?.model || null;
       if (!shot || !model) {
+        clearCompactTimer();
+        seq = null;
+        placement = null;
+        container.classList.remove('ls-minimap-right');
         card.hidden = true;
         banner.hidden = true;
         shotRef = null;
@@ -114,11 +194,26 @@
         container.classList.remove('has-last-shot', 'is-replaying');
         return;
       }
+      view = { replaying: Boolean(next.replaying), phase: next.phase || 'ready' };
+      if (shot.seq !== seq) {
+        seq = shot.seq;
+        userSize = null;
+        compacted = false;
+        clearCompactTimer();
+      }
+      if (view.phase !== 'ready' || view.replaying) clearCompactTimer();
+      else if (!compacted && compactTimer === null) {
+        compactTimer = setTimeout(() => {
+          compactTimer = null;
+          compacted = true;
+          relayout();
+        }, Logic.COMPACT_AFTER_MS);
+      }
       shotRef = shot;
       card.hidden = false;
       container.classList.add('has-last-shot');
-      container.classList.toggle('is-replaying', Boolean(view.replaying));
-      card.dataset.phase = view.phase || 'ready';
+      container.classList.toggle('is-replaying', view.replaying);
+      card.dataset.phase = view.phase;
       setText(clubEl, model.club || model.speedText);
       setText(titleEl, model.title);
       titleEl.style.color = model.color || '';
@@ -132,20 +227,19 @@
       setText(nextLabel, model.next.label);
       setText(nextValue, model.next.value);
       nextValue.style.color = model.next.color || '';
-      setText(button, view.replaying ? '■ Stop replay  [I]' : '⟲ Replay last shot  [I]');
       banner.hidden = !view.replaying;
-      setText(banner, view.replaying ? `REPLAY · ${model.title}` : '');
-      draw();
+      relayout();
     }
 
     function dispose() {
+      clearCompactTimer();
       observer?.disconnect();
       card.remove?.();
       banner.remove?.();
-      container.classList?.remove('has-last-shot', 'is-replaying');
+      container.classList?.remove('has-last-shot', 'is-replaying', 'ls-minimap-right');
     }
 
-    return { render, dispose, element: card };
+    return { render, relayout, toggleSize, dispose, element: card };
   }
 
   const api = { createLastShotCard };

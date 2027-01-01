@@ -1,5 +1,7 @@
 /* ===== Last shot card (course view). Sized in container units so it scales from the Game Lab
-   viewport up to a full-screen presentation slide and stays readable from across a room. ===== */
+   viewport up to a full-screen presentation slide and stays readable from across a room.
+   data-size: full (result just landed) | compact | mini (compact without the map) | strip (replay).
+   lastShotCard.js picks the corner. ===== */
 .links-canvas-wrap { container-type: inline-size; }
 
 .ls-card {
@@ -26,6 +28,7 @@
 }
 .ls-card[hidden], .ls-note[hidden], .ls-replay-banner[hidden] { display: none; }
 .ls-card[data-phase="flight"] { opacity: 0.5; }
+.ls-card[data-expandable="true"] { pointer-events: auto; cursor: pointer; }
 
 .ls-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; white-space: nowrap; }
 .ls-kicker { font-size: clamp(11px, 1.45cqw, 28px); font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #9fb3cc; }
@@ -51,7 +54,10 @@
 .ls-lie.lie-bunker { background: #fbbf24; color: #1c1403; }
 .ls-lie.lie-water { background: #e11d48; color: #fff; }
 .ls-lie.lie-rough { background: #4d7c0f; color: #fff; }
-.ls-pin { font-size: clamp(14px, 2.1cqw, 40px); font-weight: 800; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; }
+.ls-pin {
+  font-size: clamp(14px, 2.1cqw, 40px); font-weight: 800; color: #f8fafc; line-height: 1.1; min-width: 0; white-space: normal;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 
 .ls-pictures { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 3px; }
 .ls-map, .ls-side { display: block; width: 100%; min-height: 0; border-radius: 7px; }
@@ -81,11 +87,45 @@
   font-size: clamp(15px, 2.4cqw, 46px); font-weight: 900; letter-spacing: 0.06em;
 }
 
+/* Compact: name, where it finished, carry, a small map and Replay. */
+.ls-card[data-size="compact"], .ls-card[data-size="mini"] {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  width: clamp(220px, 25cqw, 520px); column-gap: clamp(8px, 1cqw, 20px);
+}
+.ls-card:is([data-size="compact"], [data-size="mini"]) :is(.ls-head, .ls-side, .ls-note, .ls-next),
+.ls-card:is([data-size="compact"], [data-size="mini"]) .ls-stat:not(:first-child),
+.ls-card[data-size="mini"] .ls-pictures { display: none; }
+.ls-card:is([data-size="compact"], [data-size="mini"]) :is(.ls-title, .ls-pictures, .ls-replay) { grid-column: 1 / -1; }
+.ls-card:is([data-size="compact"], [data-size="mini"]) .ls-val { font-size: clamp(34px, 5cqw, 96px); }
+.ls-card:is([data-size="compact"], [data-size="mini"]) .ls-finish {
+  flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0;
+}
+.ls-card:is([data-size="compact"], [data-size="mini"]) .ls-pin { max-width: 100%; font-size: clamp(13px, 1.5cqw, 30px); -webkit-line-clamp: 3; }
+.ls-card[data-size="compact"] .ls-map { flex: none; height: auto; aspect-ratio: 5 / 2; }
+.ls-card:is([data-size="compact"], [data-size="mini"]) .ls-replay { padding: clamp(4px, 0.5cqw, 10px) 8px; }
+
+/* Replay: a slim strip along the bottom so the flight is the picture. */
+.ls-card[data-size="strip"] {
+  flex-direction: row; align-items: center; gap: clamp(10px, 1.6cqw, 32px);
+  top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: 8px; width: max-content; max-width: calc(100% - 20px);
+  padding: clamp(5px, 0.5cqw, 10px) clamp(10px, 1.2cqw, 24px); white-space: nowrap;
+}
+.ls-card[data-size="strip"] :is(.ls-head, .ls-pictures, .ls-note, .ls-next),
+.ls-card[data-size="strip"] .ls-stat:not(:first-child) { display: none; }
+.ls-card[data-size="strip"] .ls-title { font-size: clamp(17px, 2.3cqw, 44px); flex: 0 1 auto; min-width: 0; }
+.ls-card[data-size="strip"] .ls-stat { flex-direction: row; align-items: baseline; gap: 0.35em; }
+.ls-card[data-size="strip"] .ls-val { font-size: clamp(20px, 3cqw, 58px); }
+.ls-card[data-size="strip"] .ls-lie { display: none; }
+.ls-card[data-size="strip"] .ls-pin { font-size: clamp(14px, 2cqw, 40px); white-space: nowrap; display: block; text-overflow: ellipsis; }
+.ls-card[data-size="strip"] .ls-replay { padding: clamp(4px, 0.5cqw, 10px) clamp(10px, 1cqw, 20px); font-size: clamp(13px, 1.6cqw, 30px); }
+
 /* The card carries the same numbers as the small result strip; one copy is enough. */
 .links-canvas-wrap.has-last-shot .gl-vp-pill.shot,
 .links-canvas-wrap.has-last-shot .gl-vp-pill.water { display: none; }
+.links-canvas-wrap.ls-minimap-right .gl-minimap { left: auto; right: 10px; }
+.links-canvas-wrap.ls-minimap-right .gl-vp-hint { visibility: hidden; }
 /* During a replay the next turn's map and header would only confuse. */
 .links-canvas-wrap.is-replaying .gl-minimap,
-.links-canvas-wrap.is-replaying .gl-vp-row:first-child { visibility: hidden; }
+.links-canvas-wrap.is-replaying .gl-vp-row { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .ls-card { transition: none; } }
 /* ===== end Last shot card ===== */

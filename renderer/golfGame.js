@@ -1278,6 +1278,24 @@
     return searchOrigin(true) || searchOrigin(false) || { x: 0, y: 0 };
   }
 
+  /**
+   * Yards the hole plays from a tee box. Normally the card yardage; where that spot would be in a hazard
+   * (an island green's short tees) the tee is moved to dry ground, and this is the distance from there.
+   */
+  function getPlayedYardage(hole, teePresetId = 'back') {
+    if (!hole) return 0;
+    if (hole.stadiumArena) return getHoleYardage(hole, 'back'); // every player hits from the same bay
+    const nominal = getHoleYardage(hole, teePresetId);
+    const pinX = hole.green?.cx ?? 0;
+    const pinY = hole.green?.cy ?? hole.yds ?? 0;
+    if (nominal >= Math.max(20, hole.yds || 100) - 0.1) return nominal;
+    const total = Math.max(20, Math.hypot(pinX, pinY) || hole.yds);
+    const ideal = clamp(total - Math.max(18, nominal), 0, total - 16) / total;
+    const origin = computeTeeOrigin(hole, teePresetId);
+    if (Math.hypot(origin.x - pinX * ideal, origin.y - pinY * ideal) <= 5) return nominal;
+    return Math.round(Math.hypot(pinX - origin.x, pinY - origin.y));
+  }
+
   function getAllTeeOrigins(hole) {
     if (!hole) return [];
     const isMultiTee = Boolean(hole.teeYardages && typeof hole.teeYardages === 'object');
@@ -3328,6 +3346,39 @@
     };
   }
 
+  /** World yards to 2.5D canvas pixels, shared by the drawing and the overlay's keep-clear points. */
+  function holeCanvasProjector(hole, w, h) {
+    const maxY = hole.yds + 38;
+    const maxLat = Math.max(46, Math.round(hole.yds * 0.28));
+    const proj = (xYds, yYds, zFt = 0) => {
+      const t = Math.max(-0.08, Math.min(1.12, yYds / maxY));
+      const sy = Math.round(h - 26 - t * (h - 76));
+      const perspScale = 1.0 - t * 0.42;
+      const sx = Math.round(w / 2 + (xYds / maxLat) * (w * 0.43) * perspScale);
+      const liftPx = Math.round((zFt / 110) * (h * 0.28) * (0.65 + 0.35 * (1 - t)));
+      return { x: sx, y: sy - liftPx, groundY: sy, scale: perspScale };
+    };
+    return { proj, maxY, maxLat };
+  }
+
+  /** Ball, flag and aim line on the 2.5D canvas, in 0..1 of its size. */
+  function getHoleSightPoints(gameState, w = 640, h = 360) {
+    const holes = getCourseHoles(gameState?.courseId);
+    const hole = holes[gameState?.holeIdx] || holes[0];
+    if (!hole || !(w > 0) || !(h > 0)) return [];
+    const { proj } = holeCanvasProjector(hole, w, h);
+    const ball = gameState.ballPos || { x: 0, y: 0 };
+    const pin = { x: hole.green?.cx ?? 0, y: hole.green?.cy ?? hole.yds };
+    const target = gameState.aimTarget || pin;
+    const at = (kind, x, y, zFt = 0) => {
+      const p = proj(x, y, zFt);
+      return { kind, x: p.x / w, y: p.y / h };
+    };
+    const out = [at('ball', ball.x, ball.y), at('pin', pin.x, pin.y), at('pin', pin.x, pin.y, 24), at('target', target.x, target.y)];
+    for (let i = 1; i < 24; i += 1) out.push(at('aim', ball.x + (target.x - ball.x) * (i / 24), ball.y + (target.y - ball.y) * (i / 24)));
+    return out;
+  }
+
   /**
    * Draw an angled 2.5D top-down perspective canvas for the current Links hole
    * (used as fallback when WebGL2 is unavailable).
@@ -3358,17 +3409,7 @@
     const h = cssH || 340;
     const holes = getCourseHoles(gameState.courseId);
     const hole = holes[gameState.holeIdx] || holes[0];
-    const maxY = hole.yds + 38;
-    const maxLat = Math.max(46, Math.round(hole.yds * 0.28));
-
-    const proj = (xYds, yYds, zFt = 0) => {
-      const t = Math.max(-0.08, Math.min(1.12, yYds / maxY));
-      const sy = Math.round(h - 26 - t * (h - 76));
-      const perspScale = 1.0 - t * 0.42;
-      const sx = Math.round(w / 2 + (xYds / maxLat) * (w * 0.43) * perspScale);
-      const liftPx = Math.round((zFt / 110) * (h * 0.28) * (0.65 + 0.35 * (1 - t)));
-      return { x: sx, y: sy - liftPx, groundY: sy, scale: perspScale };
-    };
+    const { proj, maxY, maxLat } = holeCanvasProjector(hole, w, h);
 
     const drawEllipseProj = (cx, cy, rx, ry, fill, stroke = null) => {
       ctx.beginPath();
@@ -3782,6 +3823,8 @@
     resolveTeePreset,
     getTeePresets,
     getHoleYardage,
+    getPlayedYardage,
+    getHoleSightPoints,
     getAllTeeOrigins,
     inNativeZone,
     classifyLandingLie,

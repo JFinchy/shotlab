@@ -8,6 +8,13 @@
 
   /** How long the result stays on screen before the view moves to the next turn. */
   const DWELL_MS = 3500;
+  /** How far into the next turn the card shrinks to its compact form. */
+  const COMPACT_AFTER_MS = 6000;
+
+  /** Room left for the course pills above the card and the key hint below it (px). */
+  const CARD_TOP = { left: 70, right: 52 };
+  const CARD_BOTTOM = 40;
+  const CARD_EDGE = 10;
 
   const CLUB_NAMES = {
     DR: 'Driver', PT: 'Putter', PW: 'Pitching Wedge', GW: 'Gap Wedge', AW: 'Gap Wedge', SW: 'Sand Wedge', LW: 'Lob Wedge',
@@ -151,6 +158,57 @@
       s.ballPos?.x, s.ballPos?.y, s.aimOffsetDeg, s.aimTarget?.x, s.aimTarget?.y,
       s.teePreset, s.pinPreset, s.windPreset, s.lastShot?.seq,
     ].join('|');
+  }
+
+  /* ---------------------------------------------------------------- where the card sits */
+
+  function cardRect(box, side, vert, width, height) {
+    const w = box.w;
+    const x = side === 'left' ? CARD_EDGE : width - CARD_EDGE - w;
+    // The full card fills the side; smaller ones sit in a corner.
+    if (box.size === 'full') return { x, y: CARD_TOP[side], w, h: Math.max(0, height - CARD_TOP[side] - CARD_BOTTOM) };
+    return { x, y: vert === 'top' ? CARD_TOP[side] : height - CARD_BOTTOM - box.h, w, h: box.h };
+  }
+
+  /** How much of what matters a rectangle hides: the ball counts most, then the flag, then the aim line. */
+  function coverCost(rect, points, width, height) {
+    const margin = width * 0.015;
+    const weight = { ball: 1000, pin: 100, target: 100 };
+    let cost = 0;
+    for (const p of points || []) {
+      const x = p.x * width;
+      const y = p.y * height;
+      if (x >= rect.x - margin && x <= rect.x + rect.w + margin && y >= rect.y - margin && y <= rect.y + rect.h + margin) {
+        cost += weight[p.kind] || 1;
+      }
+    }
+    return cost;
+  }
+
+  /**
+   * Pick the card's size and corner so it hides none of the ball, flag or aim line. `boxes` lists the sizes
+   * to try, biggest first, as `{ size, w, h }`; `points` are `{ kind, x, y }` in 0..1 of the view.
+   * The side away from where the player is aiming is tried first.
+   */
+  function choosePlacement({ points = [], width, height, boxes = [], current = null }) {
+    const aim = points.find((p) => p.kind === 'target') || points.find((p) => p.kind === 'pin');
+    let first = current?.side || 'right';
+    if (aim && aim.x > 0.53) first = 'left';
+    else if (aim && aim.x < 0.47) first = 'right';
+    const sides = [first, first === 'left' ? 'right' : 'left'];
+    let best = null;
+    for (const box of boxes) {
+      for (const side of sides) {
+        for (const vert of box.size === 'full' ? ['top'] : ['top', 'bottom']) {
+          const rect = cardRect(box, side, vert, width, height);
+          const cost = coverCost(rect, points, width, height);
+          const pick = { size: box.size, side, vert, rect, cost };
+          if (cost === 0) return pick;
+          if (!best || cost < best.cost) best = pick;
+        }
+      }
+    }
+    return best;
   }
 
   /* ---------------------------------------------------------------- mini flight pictures */
@@ -408,6 +466,10 @@
 
   const api = {
     DWELL_MS,
+    COMPACT_AFTER_MS,
+    cardRect,
+    coverCost,
+    choosePlacement,
     clubLabel,
     formatOffline,
     formatToPin,
