@@ -6101,6 +6101,7 @@
 
     $('kz-btn-manual-hit').onclick = () => fireKidsManual('hit');
     $('kz-btn-manual-super').onclick = () => fireKidsManual('super');
+    if (stage) window.ShotLabKidsParent?.tidy(ov);
 
     withKidsStage((s3) => {
       const EV = window.ShotLabKids3DEvents;
