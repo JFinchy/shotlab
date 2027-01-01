@@ -657,85 +657,8 @@ function sanitizeLocalFeelId(val) {
   return s ? s.slice(0, 120) : null;
 }
 
-const VALID_KIDS_GAMES = new Set(['rocket', 'trex', 'monster', 'bowling']);
-
-function defaultKidsState() {
-  return {
-    teamName: 'Team Rocket Dinos',
-    kids: [
-      { id: 'k1', name: 'Player 1', age: 5 },
-      { id: 'k2', name: 'Player 2', age: 4 },
-    ],
-    activeTurnIdx: 0,
-    autoRotate: true,
-    activeGame: 'rocket',
-    stars: 0,
-    trophies: 0,
-    soundOn: true,
-    voiceOn: false,
-    safety: { safeZone: false, parkClub: false, softBalls: false },
-    routineDone: { warmup: false, gameA: false, gameB: false, boss: false },
-    quarantineIds: [],
-  };
-}
-
-function sanitizeKidsState(patch = {}, prev = defaultKidsState()) {
-  const def = defaultKidsState();
-  const base = { ...def, ...(isPlainObj(prev) ? prev : {}) };
-  const p = isPlainObj(patch) ? patch : {};
-  const next = { ...base };
-
-  if (typeof p.teamName === 'string' && p.teamName.trim()) {
-    next.teamName = p.teamName.trim().slice(0, 48);
-  }
-  if (Array.isArray(p.kids) && p.kids.length >= 2) {
-    next.kids = p.kids.slice(0, 4).map((k, idx) => {
-      const fallback = def.kids[idx] || { id: `k${idx + 1}`, name: `Player ${idx + 1}`, age: 5 };
-      const ageNum = toFiniteNumOrNull(k?.age);
-      return {
-        id: String(k?.id || fallback.id).slice(0, 16),
-        name: (typeof k?.name === 'string' && k.name.trim()) ? k.name.trim().slice(0, 28) : fallback.name,
-        age: ageNum !== null ? Math.max(2, Math.min(12, Math.round(ageNum))) : fallback.age,
-      };
-    });
-  }
-  if (p.activeTurnIdx !== undefined) {
-    const idx = toFiniteNumOrNull(p.activeTurnIdx);
-    const len = Math.max(1, (next.kids || def.kids).length);
-    next.activeTurnIdx = idx !== null ? Math.max(0, Math.min(len - 1, Math.round(idx))) : 0;
-  }
-  if (typeof p.autoRotate === 'boolean') next.autoRotate = p.autoRotate;
-  if (typeof p.activeGame === 'string' && VALID_KIDS_GAMES.has(p.activeGame)) next.activeGame = p.activeGame;
-  if (p.stars !== undefined) {
-    const st = toFiniteNumOrNull(p.stars);
-    if (st !== null) next.stars = Math.max(0, Math.min(100000, Math.round(st)));
-  }
-  if (p.trophies !== undefined) {
-    const tr = toFiniteNumOrNull(p.trophies);
-    if (tr !== null) next.trophies = Math.max(0, Math.min(10000, Math.round(tr)));
-  }
-  if (typeof p.soundOn === 'boolean') next.soundOn = p.soundOn;
-  if (typeof p.voiceOn === 'boolean') next.voiceOn = p.voiceOn;
-  if (isPlainObj(p.safety)) {
-    next.safety = {
-      safeZone: typeof p.safety.safeZone === 'boolean' ? p.safety.safeZone : Boolean(base.safety?.safeZone),
-      parkClub: typeof p.safety.parkClub === 'boolean' ? p.safety.parkClub : Boolean(base.safety?.parkClub),
-      softBalls: typeof p.safety.softBalls === 'boolean' ? p.safety.softBalls : Boolean(base.safety?.softBalls),
-    };
-  }
-  if (isPlainObj(p.routineDone)) {
-    next.routineDone = {
-      warmup: typeof p.routineDone.warmup === 'boolean' ? p.routineDone.warmup : Boolean(base.routineDone?.warmup),
-      gameA: typeof p.routineDone.gameA === 'boolean' ? p.routineDone.gameA : Boolean(base.routineDone?.gameA),
-      gameB: typeof p.routineDone.gameB === 'boolean' ? p.routineDone.gameB : Boolean(base.routineDone?.gameB),
-      boss: typeof p.routineDone.boss === 'boolean' ? p.routineDone.boss : Boolean(base.routineDone?.boss),
-    };
-  }
-  if (Array.isArray(p.quarantineIds)) {
-    next.quarantineIds = [...new Set(p.quarantineIds.filter((x) => typeof x === 'string' && x.length > 0))].slice(-500);
-  }
-  return next;
-}
+// Kids Zone defaults + sanitizers live in engine/kids_state.js (pure, unit-tested without Electron).
+const { defaultKidsState, sanitizeKidsState } = require('./engine/kids_state');
 
 function loadKidsState() {
   try {

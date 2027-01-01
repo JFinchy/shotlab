@@ -697,6 +697,36 @@
     return true;
   }
 
+  /** Gentle firework: soft rising whoosh, a pop, then a short crackle. size 1 (small) .. 3 (big). */
+  function playKidsFirework(size = 2) {
+    const ctx = getAudioContext();
+    if (!ctx) return false;
+    const sz = Math.max(1, Math.min(3, Math.round(Number(size) || 2)));
+    scheduleTone(ctx, 300, 0, 0.28, { type: 'sine', peakGain: 0.07, endFreq: 1100 });
+    scheduleTone(ctx, 180 - sz * 20, 0.3, 0.16, { type: 'triangle', peakGain: 0.09 + sz * 0.015, endFreq: 70 });
+    try {
+      const len = Math.floor(ctx.sampleRate * 0.35);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let seed = 12345 + sz;
+      for (let i = 0; i < len; i += 1) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const crackle = (seed % 97) < 3 ? 1 : 0;
+        data[i] = ((seed / 4294967296) * 2 - 1) * crackle * (1 - i / len);
+      }
+      const src = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      src.buffer = buf;
+      gain.gain.value = 0.12;
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(ctx.currentTime + 0.32);
+    } catch {
+      // ignore crackle failures; whoosh + pop already played
+    }
+    return true;
+  }
+
   function speakKidsCheer(text) {
     if (typeof root === 'undefined' || !root.speechSynthesis || typeof root.SpeechSynthesisUtterance !== 'function') {
       return '';
@@ -877,6 +907,7 @@
     playKidsStarChime,
     playKidsFanfare,
     playKidsWhoosh,
+    playKidsFirework,
     speakKidsCheer,
     startTempo,
     stopTempo,

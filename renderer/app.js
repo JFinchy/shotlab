@@ -88,17 +88,25 @@
   let matGlanceOpen = false;
   let kidsZoneOpen = false;
   let kidsSafetyExpanded = true;
+  let coachSwingCount = 0; // Coach Card: swings seen this session (rotates the say-cue)
+  let coachLastTs = null; // last shot object counted (identity)
+  let coachTargetId = null; // Coach Card: kid chosen by tapping a name chip (cleared on the next shot)
+  let kidsPatchPending = 0; // in-flight kids-state patches (keeps optimistic state from being clobbered)
   let kidsArcade = window.ShotLabKids ? window.ShotLabKids.createKidsArcadeState() : null;
   let localKidsFallback = {
     teamName: 'Team Rocket Dinos',
-    kids: [{ id: 'k1', name: 'Player 1', age: 5 }, { id: 'k2', name: 'Player 2', age: 4 }],
+    kids: [{ id: 'k1', name: 'Player 1', age: 4, kind: 'kid' }, { id: 'a1', name: 'Grown-up', kind: 'adult' }],
     activeTurnIdx: 0,
+    adultUpId: null,
     autoRotate: true,
     activeGame: 'rocket',
     stars: 0,
     trophies: 0,
     soundOn: true,
-    voiceOn: false,
+    voiceOn: true,
+    playerBests: {},
+    badges: {},
+    coachSkill: null,
     safety: { safeZone: false, parkClub: false, softBalls: false },
     routineDone: { warmup: false, gameA: false, gameB: false, boss: false },
   };
@@ -5524,7 +5532,9 @@
       ['Z / Ctrl+Z', 'Undo & Remove Last Shot from Logs'],
       ['L', 'Toggle Recent Shots Log Popover (10/pg)'],
       ['M', 'Toggle 10-Ft Mat Glance'],
-      ['K', 'Toggle Kids Zone (Ages 4–5)'],
+      ['K', 'Toggle Kids Zone (Ages 3–6)'],
+      ['Space / Shift+Space', 'Kids Zone: nice hit / super hit for the current player'],
+      ['B', 'Kids Zone: current player did the focus skill (3 = badge)'],
       ['D', 'Toggle Drills Hub Drawer'],
       ['P', 'Capture Thought in Park It Vault'],
       ['1–5', 'Switch Plan / Practice / Review / My Bag / Game Lab'],
@@ -5537,15 +5547,29 @@
 
   // 05 Game Lab UI is mounted via ShotLabGameLab (gameLabController.js)
 
-  // ==================== KIDS ZONE (AGES 4-5) PROJECTOR CONTROLLER ====================
+  // ==================== KIDS ZONE (AGES 3-6) CONTROLLER ====================
   function getKidsStateObj() {
     return (HAS_IPC && state?.kidsState) ? state.kidsState : localKidsFallback;
   }
 
+  // Apply a patch to the in-memory kids state immediately (before the IPC round-trip resolves).
+  function applyKidsLocal(patch) {
+    const merged = { ...getKidsStateObj(), ...patch };
+    if (HAS_IPC && state) state.kidsState = merged;
+    else localKidsFallback = merged;
+  }
+
   async function patchKidsState(patch) {
     if (HAS_IPC && typeof api.updateKidsState === 'function') {
-      const next = await api.updateKidsState(patch);
-      if (state && next) state.kidsState = next;
+      applyKidsLocal(patch);
+      kidsPatchPending += 1;
+      try {
+        const next = await api.updateKidsState(patch);
+        // Only adopt the saved copy when nothing newer is in flight (it would revert optimistic edits).
+        if (kidsPatchPending === 1 && state && next) state.kidsState = next;
+      } finally {
+        kidsPatchPending -= 1;
+      }
     } else {
       localKidsFallback = { ...localKidsFallback, ...patch };
     }
@@ -5554,28 +5578,38 @@
 
   function handleIncomingKidsShot(kidShot) {
     if (!kidsZoneOpen || !kidShot || !window.ShotLabKids) return;
-    if (!kidsArcade) kidsArcade = window.ShotLabKids.createKidsArcadeState();
+    const KZ = window.ShotLabKids;
+    if (!kidsArcade) kidsArcade = KZ.createKidsArcadeState();
     const ks = getKidsStateObj();
     const kidsList = Array.isArray(ks.kids) && ks.kids.length ? ks.kids : localKidsFallback.kids;
-    const curIdx = (ks.activeTurnIdx || 0) % kidsList.length;
-    const swinger = kidsList[curIdx] || kidsList[0];
+    // Auto-detect who hit it: fast (>= 45 mph) = grown-up, slow = the kid whose turn it is,
+    // or the grown-up the parent tapped as "up" (adultUpId) for this one shot.
+    const who = KZ.resolveSwinger(kidsList, ks.activeTurnIdx || 0, kidShot, ks.adultUpId);
+    const swinger = who.player || kidsList[0];
     const gameId = ks.activeGame || 'rocket';
+    const bests = ks.playerBests || {};
 
-    const outcome = window.ShotLabKids.applyKidsShotToGame(kidsArcade, gameId, kidShot, swinger?.name || 'Team');
+    const outcome = KZ.applyKidsShotToGame(kidsArcade, gameId, kidShot, swinger, { playerBest: bests[swinger.id] || 0, players: kidsList });
     const nextStars = (ks.stars || 0) + (outcome.starsEarned || 1);
     const nextTrophies = (ks.trophies || 0) + (outcome.trophyWon ? 1 : 0);
-    const nextTurn = ks.autoRotate ? ((curIdx + 1) % kidsList.length) : curIdx;
+    const nextTurn = KZ.nextTurnIdx(kidsList, who, ks.autoRotate);
+    const patch = { stars: nextStars, trophies: nextTrophies, activeTurnIdx: nextTurn };
+    if (who.clearAdultUp) patch.adultUpId = null;
+    coachTargetId = null;
+    const bestNow = outcome.playerStats ? outcome.playerStats.best : 0;
+    if (swinger.kind !== 'adult' && bestNow > (bests[swinger.id] || 0)) {
+      patch.playerBests = { ...bests, [swinger.id]: bestNow };
+    }
 
     // Optimistically update in-memory state immediately so rapid taps/shots never drop stars
-    const nextSnapshot = { ...ks, stars: nextStars, trophies: nextTrophies, activeTurnIdx: nextTurn };
-    if (HAS_IPC && state) state.kidsState = nextSnapshot;
-    else localKidsFallback = nextSnapshot;
+    applyKidsLocal(patch);
 
     const audio = window.ShotLabAudio;
     if (ks.soundOn && audio) {
       if (outcome.trophyWon) audio.playKidsFanfare?.();
       else {
         if (gameId === 'rocket') audio.playKidsWhoosh?.();
+        if (gameId === 'fireworks') audio.playKidsFirework?.(outcome.score?.effort >= 1.1 ? 3 : outcome.score?.effort >= 0.6 ? 2 : 1);
         audio.playKidsStarChime?.(outcome.starsEarned);
       }
     }
@@ -5584,7 +5618,32 @@
     }
 
     renderKidsZone();
-    patchKidsState({ stars: nextStars, trophies: nextTrophies, activeTurnIdx: nextTurn });
+    patchKidsState(patch);
+  }
+
+  // Manual parent hit (button, Space = nice hit, Shift+Space = super hit).
+  async function fireKidsManual(tier) {
+    const ks = getKidsStateObj();
+    const gameId = ks.activeGame || 'rocket';
+    if (HAS_IPC && typeof api.fireKidsManualHit === 'function') {
+      await api.fireKidsManualHit({ tier, gameId });
+    } else {
+      handleIncomingKidsShot({
+        id: `kids_${Date.now()}_manual`,
+        ts: new Date().toISOString(),
+        source: 'manual',
+        tier,
+        isKids: true,
+        practiceMode: 'kids',
+        ballSpeed: tier === 'super' ? 34 : 18,
+        carryYds: tier === 'super' ? 26 : 11,
+        totalYds: tier === 'super' ? 36 : 18,
+        apexFt: tier === 'super' ? 14 : 5,
+        hla: 0,
+        starsEarned: tier === 'super' ? 2 : 1,
+        cheerLabel: tier === 'super' ? 'SUPER SHOT!!' : 'NICE HIT!',
+      });
+    }
   }
 
   async function openKidsZone() {
@@ -5619,6 +5678,100 @@
     }
   }
 
+  // ---- Coach Card (side panel): focus skill, rotating say-cue, badge shelf ----
+  function kidsPlayerList(ks) {
+    return Array.isArray(ks.kids) && ks.kids.length >= 1 ? ks.kids : localKidsFallback.kids;
+  }
+
+  // The kid whose turn it is (turn order only rotates among kids).
+  function currentKidPlayer(ks, list) {
+    return window.ShotLabKids.resolveSwinger(list, ks.activeTurnIdx || 0, { source: 'manual' }, null).player || list[0];
+  }
+
+  // "B" / "did it!" target: the chip the parent tapped, else the last credited player if a kid,
+  // else the current kid.
+  function coachTargetPlayer() {
+    const ks = getKidsStateObj();
+    const list = kidsPlayerList(ks);
+    const isKid = (p) => p && p.kind !== 'adult';
+    const picked = list.find((p) => p.id === coachTargetId);
+    if (isKid(picked)) return picked;
+    const last = kidsArcade && kidsArcade.lastPlayerId ? list.find((p) => p.id === kidsArcade.lastPlayerId) : null;
+    return isKid(last) ? last : currentKidPlayer(ks, list);
+  }
+
+  function coachFocusSkill(ks) {
+    const SK = window.ShotLabKidsSkills;
+    const game = window.ShotLabKids?.getGame(ks.activeGame);
+    return SK.resolveFocusSkill(ks.coachSkill, game?.skillId);
+  }
+
+  function renderCoachCardHtml(KZ, ks, kidsList, gameDef) {
+    const SK = window.ShotLabKidsSkills;
+    if (!SK) return '';
+    const skill = SK.resolveFocusSkill(ks.coachSkill, gameDef?.skillId);
+    const who = coachTargetPlayer();
+    const badges = ks.badges || {};
+    const cnt = SK.getSkillCount(badges, who.id, skill.id);
+    return `
+      <div class="kz-card kz-coach" id="kz-coach-card">
+        <span class="kicker" style="color:#fde047;">COACH CARD &middot; SAY IT OUT LOUD</span>
+        <div class="kz-coach-head">
+          <h4 style="margin:2px 0 6px;">${esc(skill.icon)} ${esc(skill.name)}</h4>
+          <select id="kz-coach-skill" class="kz-coach-pick" aria-label="Focus skill">
+            <option value="">Auto (this game)</option>
+            ${SK.KIDS_SKILLS.map((s) => `<option value="${esc(s.id)}" ${ks.coachSkill === s.id ? 'selected' : ''}>${esc(s.icon)} ${esc(s.name)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="kz-coach-say" id="kz-coach-say">&ldquo;${esc(SK.cueForSwing(skill, coachSwingCount))}&rdquo;</div>
+        <div class="muted kz-coach-line"><strong>Skip:</strong> ${esc(skill.skip)}</div>
+        <div class="muted kz-coach-line"><strong>Show:</strong> ${esc(skill.show)}</div>
+        <div class="muted kz-coach-line"><strong>Success:</strong> ${esc(skill.successLooksLike)}</div>
+        <button type="button" class="kz-hit-btn kz-did-it" id="kz-btn-did-it">${esc(who.name)} did it! &#9733; [B] <span class="muted">(${Math.min(cnt, SK.BADGE_THRESHOLD)}/${SK.BADGE_THRESHOLD})</span></button>
+        ${kidsList.filter((k) => k.kind !== 'adult').length > 1 ? `
+          <div class="kz-coach-chips" role="group" aria-label="Who did it">
+            ${kidsList.filter((k) => k.kind !== 'adult').map((k) => `<button type="button" class="kz-chip ${k.id === who.id ? 'on' : ''}" data-kz-coach-target="${esc(k.id)}">${esc(k.name)}</button>`).join('')}
+          </div>` : ''}
+        <div class="kz-shelf-title muted">Badge shelf</div>
+        ${kidsList.map((k) => `
+          <div class="kz-shelf-row">
+            <span class="kz-shelf-name">${esc(k.name)}</span>
+            ${SK.KIDS_SKILLS.map((s) => {
+              const earned = SK.isBadgeEarned(badges, k.id, s.id);
+              return `<span class="kz-sticker ${earned ? 'earned' : 'locked'}" title="${esc(s.badgeName)}${earned ? ' badge earned' : ''}">${esc(s.icon)}</span>`;
+            }).join('')}
+          </div>`).join('')}
+      </div>`;
+  }
+
+  function wireCoachCard() {
+    const pick = $('kz-coach-skill');
+    if (pick) pick.onchange = (e) => patchKidsState({ coachSkill: e.target.value || null });
+    const btn = $('kz-btn-did-it');
+    if (btn) btn.onclick = () => coachDidIt();
+    document.querySelectorAll('[data-kz-coach-target]').forEach((chip) => {
+      chip.onclick = () => { coachTargetId = chip.dataset.kzCoachTarget; renderKidsZone(); };
+    });
+  }
+
+  async function coachDidIt() {
+    const SK = window.ShotLabKidsSkills;
+    if (!kidsZoneOpen || !SK) return;
+    const ks = getKidsStateObj();
+    const who = coachTargetPlayer();
+    const skill = coachFocusSkill(ks);
+    const res = SK.addSkillSuccess(ks.badges || {}, who.id, skill.id);
+    // Optimistic: later taps build on this copy, not on a stale one still waiting on IPC.
+    applyKidsLocal({ badges: res.badges });
+    renderKidsZone();
+    await patchKidsState({ badges: res.badges });
+    if (res.earnedNow) {
+      const audio = window.ShotLabAudio;
+      if (ks.soundOn) audio?.playKidsFanfare?.();
+      if (ks.voiceOn) audio?.speakKidsCheer?.(`${who.name} earned the ${skill.badgeName} badge!`);
+    }
+  }
+
   function renderKidsZone() {
     const ov = $('kids-zone-overlay');
     if (!ov || !kidsZoneOpen || !window.ShotLabKids) return;
@@ -5626,24 +5779,32 @@
 
     const KZ = window.ShotLabKids;
     const ks = getKidsStateObj();
-    const kidsList = Array.isArray(ks.kids) && ks.kids.length >= 2 ? ks.kids : localKidsFallback.kids;
-    const upIdx = (ks.activeTurnIdx || 0) % kidsList.length;
-    const capIdx = (upIdx + 1) % kidsList.length;
+    const kidsList = Array.isArray(ks.kids) && ks.kids.length >= 1 ? ks.kids : localKidsFallback.kids;
+    const turnKid = currentKidPlayer(ks, kidsList);
+    const turnIdx = Math.max(0, kidsList.indexOf(turnKid));
+    const adultUpIdx = ks.adultUpId ? kidsList.findIndex((p) => p.id === ks.adultUpId && p.kind === 'adult') : -1;
+    const upIdx = adultUpIdx >= 0 ? adultUpIdx : turnIdx;
+    const kidIdxs = kidsList.map((p, i) => (p.kind === 'adult' ? -1 : i)).filter((i) => i >= 0);
+    const capIdx = kidIdxs.length > 1 ? kidIdxs[(kidIdxs.indexOf(turnIdx) + 1) % kidIdxs.length] : -1;
+    // Canvas shows the last credited player after a shot (the turn has already moved on); else who is up.
+    const lastCredited = kidsArcade.lastShot ? kidsList.find((p) => p.id === kidsArcade.lastPlayerId) : null;
+    const canvasPlayer = lastCredited || kidsList[upIdx] || null;
     const safe = ks.safety || {};
     const safeCount = [safe.safeZone, safe.parkClub, safe.softBalls].filter(Boolean).length;
     const allSafe = safeCount === 3;
-    const activeGame = ks.activeGame || 'rocket';
-    const gameDef = KZ.KIDS_GAMES.find((g) => g.id === activeGame) || KZ.KIDS_GAMES[0];
+    const activeGame = (KZ.hasGame(ks.activeGame) ? ks.activeGame : KZ.KIDS_GAMES[0]?.id) || 'rocket';
+    const gameDef = KZ.getGame(activeGame) || KZ.KIDS_GAMES[0];
     const rDone = ks.routineDone || {};
     const kidsDrills = (state?.drillsHub?.drills || []).filter((d) => d.isKidsZone);
     const ls = kidsArcade.lastShot;
+    if (ls && ls !== coachLastTs) { coachLastTs = ls; coachSwingCount += 1; }
 
     ov.innerHTML = `
       <div class="kz-shell">
         <header class="kz-header">
           <div class="flex-row" style="gap:10px;">
-            <h2 class="kz-title">★ KIDS ZONE (AGES 4–5)</h2>
-            <span class="badge badge-green">🛡 Dad&apos;s Stats &amp; SQLite Protected</span>
+            <h2 class="kz-title">★ KIDS ZONE (AGES 3–6)</h2>
+            <span class="badge badge-green">🛡 Practice Stats Protected</span>
             <span class="badge badge-cyan" id="kz-bridge-badge">${state?.bridgeConnected ? 'Launch Pro Live' : 'Tap Mode Ready'}</span>
           </div>
           <div class="flex-row" style="gap:8px;">
@@ -5672,15 +5833,26 @@
             ${kidsList.map((k, idx) => {
               const isUp = idx === upIdx;
               const isCap = idx === capIdx;
+              const isAdult = k.kind === 'adult';
               return `
                 <div class="kz-player-pill ${isUp ? 'up' : isCap ? 'captain' : ''}">
                   <div class="flex-row" style="justify-content:space-between;gap:4px;">
-                    <button type="button" class="btn btn-xs ${isUp ? 'btn-amber' : 'btn-cyan'}" data-kz-turn="${idx}">${isUp ? '⛳ SWINGING NOW' : '🚀 SET TURN'}</button>
-                    <span class="muted" style="font-size:10px;">Age ${esc(k.age)}</span>
+                    ${isAdult
+                      ? `<button type="button" class="btn btn-xs ${isUp ? 'btn-amber' : 'btn-cyan'}" data-kz-adult-up="${idx}">${isUp ? '⛳ UP NEXT (tap to undo)' : 'Tap when you putt'}</button>`
+                      : `<button type="button" class="btn btn-xs ${isUp ? 'btn-amber' : 'btn-cyan'}" data-kz-turn="${idx}">${isUp ? '⛳ SWINGING NOW' : idx === turnIdx ? '⏭ UP AFTER' : '🚀 SET TURN'}</button>`}
+                    ${isAdult ? '<span class="muted" style="font-size:10px;">Grown-up</span>' : `<label class="muted" style="font-size:10px;">Age <input type="number" min="2" max="12" data-kz-kid-age="${idx}" value="${esc(k.age)}" aria-label="Player ${idx + 1} age" style="width:42px;" /></label>`}
                   </div>
-                  <input type="text" data-kz-kid-name="${idx}" value="${esc(k.name)}" maxlength="24" aria-label="Kid ${idx + 1} name" style="font-weight:800;font-size:13px;margin-top:2px;" />
+                  <input type="text" data-kz-kid-name="${idx}" value="${esc(k.name)}" maxlength="24" aria-label="Player ${idx + 1} name" style="font-weight:800;font-size:13px;margin-top:2px;" />
+                  <div class="flex-row" style="justify-content:space-between;gap:4px;">
+                    <span class="kz-kind-tog" role="group" aria-label="Player ${idx + 1} type">
+                      <button type="button" class="kz-kind-btn ${isAdult ? '' : 'on'}" data-kz-kind="${idx}" data-kz-kind-val="kid">Kid</button>
+                      <button type="button" class="kz-kind-btn ${isAdult ? 'on' : ''}" data-kz-kind="${idx}" data-kz-kind-val="adult">Grown-up</button>
+                    </span>
+                    ${kidsList.length > 1 ? `<button type="button" class="btn btn-xs" data-kz-remove="${idx}" aria-label="Remove player ${idx + 1}">✕</button>` : ''}
+                  </div>
                 </div>`;
             }).join('')}
+            ${kidsList.length < 4 ? '<button type="button" class="btn btn-xs btn-cyan" id="kz-btn-add-player">+ Add player</button>' : ''}
           </div>
           <div class="kz-jar">
             <div style="text-align:center;">
@@ -5727,7 +5899,7 @@
               <button type="button" class="btn btn-xs" id="kz-btn-reset-game">↻ Reset Game</button>
             </div>
 
-            <div>${KZ.renderKidsGameSvg(activeGame, kidsArcade, ls)}</div>
+            <div>${KZ.renderKidsGameSvg(activeGame, kidsArcade, ls, { player: canvasPlayer, players: kidsList, score: null, playerStats: kidsArcade.players?.[canvasPlayer?.id] || null })}</div>
 
             <div class="kz-banner">
               <div class="kz-banner-head">${esc(kidsArcade.lastBanner)}</div>
@@ -5735,8 +5907,8 @@
             </div>
 
             <div class="kz-big-btns">
-              <button type="button" class="kz-hit-btn good" id="kz-btn-manual-hit">+1 ★ Nice Hit! (${esc(kidsList[upIdx]?.name || 'Team')})</button>
-              <button type="button" class="kz-hit-btn super" id="kz-btn-manual-super">+2 ★ SUPER BLAST! (Tap When Foam Misses Sensor)</button>
+              <button type="button" class="kz-hit-btn good" id="kz-btn-manual-hit">+1 ★ Nice Hit! (${esc(kidsList[upIdx]?.name || 'Team')}) [Space]</button>
+              <button type="button" class="kz-hit-btn super" id="kz-btn-manual-super">+2 ★ SUPER BLAST! (Tap When Foam Misses Sensor) [Shift+Space]</button>
             </div>
           </section>
 
@@ -5757,15 +5929,7 @@
               }).join('')}
             </div>
 
-            <div class="kz-card">
-              <span class="kicker" style="color:#fde047;">PARENT WHISPER BAR · OPTIMAL EXTERNAL CUES</span>
-              <h4 style="margin:2px 0 6px;">Say This / Don&apos;t Say That</h4>
-              ${KZ.PARENT_CUES.map((c) => `
-                <div style="font-size:11px;padding:4px 0;border-bottom:1px solid var(--border);">
-                  <div style="color:#6ee7b7;"><strong>✓ Say:</strong> &ldquo;${esc(c.say)}&rdquo;</div>
-                  <div class="muted"><strong>✗ Skip:</strong> ${esc(c.dont)}</div>
-                </div>`).join('')}
-            </div>
+            ${renderCoachCardHtml(KZ, ks, kidsList, gameDef)}
 
             <div class="kz-card">
               <span class="kicker" style="color:#c4b5fd;">TOO-HEAVY 5–8YO CLUB FIXES &amp; DRILLS</span>
@@ -5784,38 +5948,74 @@
     `;
 
     $('kz-btn-exit').onclick = closeKidsZone;
+    wireCoachCard();
     $('kz-chk-sound').onchange = (e) => patchKidsState({ soundOn: Boolean(e.target.checked) });
     $('kz-chk-voice').onchange = (e) => patchKidsState({ voiceOn: Boolean(e.target.checked) });
     $('kz-btn-safety-tog').onclick = () => { kidsSafetyExpanded = !kidsSafetyExpanded; renderKidsZone(); };
     if ($('kz-btn-hide-safe')) $('kz-btn-hide-safe').onclick = () => { kidsSafetyExpanded = false; renderKidsZone(); };
     $('kz-team-name').onchange = async (e) => {
       const val = e.target.value.trim() || ks.teamName;
-      if (HAS_IPC && typeof api.updateKidsState === 'function') {
-        const next = await api.updateKidsState({ teamName: val });
-        if (state && next) state.kidsState = next;
-      } else {
-        localKidsFallback = { ...localKidsFallback, teamName: val };
-      }
+      await patchKidsState({ teamName: val });
     };
     $('kz-chk-autorotate').onchange = (e) => patchKidsState({ autoRotate: Boolean(e.target.checked) });
 
     ov.querySelectorAll('[data-kz-turn]').forEach((btn) => {
-      btn.onclick = () => patchKidsState({ activeTurnIdx: Number(btn.dataset.kzTurn) || 0 });
+      btn.onclick = () => patchKidsState({ activeTurnIdx: Number(btn.dataset.kzTurn) || 0, adultUpId: null });
+    });
+    ov.querySelectorAll('[data-kz-adult-up]').forEach((btn) => {
+      btn.onclick = () => {
+        const adultId = kidsList[Number(btn.dataset.kzAdultUp)]?.id;
+        patchKidsState({ adultUpId: ks.adultUpId === adultId ? null : (adultId || null) });
+      };
     });
     ov.querySelectorAll('[data-kz-kid-name]').forEach((inp) => {
       inp.onchange = async () => {
         const idx = Number(inp.dataset.kzKidName);
         const updated = kidsList.map((k, i) => (i === idx ? { ...k, name: inp.value.trim() || k.name } : k));
-        if (HAS_IPC && typeof api.updateKidsState === 'function') {
-          const next = await api.updateKidsState({ kids: updated });
-          if (state && next) state.kidsState = next;
-        } else {
-          localKidsFallback = { ...localKidsFallback, kids: updated };
-        }
+        await patchKidsState({ kids: updated });
         const hitBtn = $('kz-btn-manual-hit');
-        if (hitBtn) hitBtn.textContent = `+1 ★ Nice Hit! (${updated[upIdx]?.name || 'Team'})`;
+        if (hitBtn) hitBtn.textContent = `+1 ★ Nice Hit! (${updated[upIdx]?.name || 'Team'}) [Space]`;
       };
     });
+    ov.querySelectorAll('[data-kz-kid-age]').forEach((inp) => {
+      inp.onchange = () => {
+        const idx = Number(inp.dataset.kzKidAge);
+        patchKidsState({ kids: kidsList.map((k, i) => (i === idx ? { ...k, age: Number(inp.value) || k.age } : k)) });
+      };
+    });
+    ov.querySelectorAll('[data-kz-kind]').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.kzKind);
+        const kind = btn.dataset.kzKindVal === 'adult' ? 'adult' : 'kid';
+        patchKidsState({
+          kids: kidsList.map((k, i) => {
+            if (i !== idx) return k;
+            const { age, ...rest } = k;
+            return kind === 'kid' ? { ...rest, kind, age: Number.isFinite(age) ? age : 4 } : { ...rest, kind };
+          }),
+        });
+      };
+    });
+    ov.querySelectorAll('[data-kz-remove]').forEach((btn) => {
+      btn.onclick = () => {
+        if (kidsList.length <= 1) return;
+        const idx = Number(btn.dataset.kzRemove);
+        const remaining = kidsList.filter((_, i) => i !== idx);
+        const nextUp = Math.min(turnIdx > idx ? turnIdx - 1 : turnIdx, remaining.length - 1);
+        const upGone = kidsList[idx]?.id === ks.adultUpId;
+        patchKidsState({ kids: remaining, activeTurnIdx: Math.max(0, nextUp), ...(upGone ? { adultUpId: null } : {}) });
+      };
+    });
+    if ($('kz-btn-add-player')) {
+      $('kz-btn-add-player').onclick = () => {
+        if (kidsList.length >= 4) return;
+        // Unique id (never reuse a removed player's id: it would inherit their badges and best).
+        const ids = new Set(kidsList.map((k) => k.id));
+        let id = `k${Date.now().toString(36)}`;
+        while (ids.has(id)) id = `k${Date.now().toString(36)}${Math.floor(Math.random() * 36).toString(36)}`.slice(0, 16);
+        patchKidsState({ kids: [...kidsList, { id, name: `Player ${kidsList.length + 1}`, age: 4, kind: 'kid' }] });
+      };
+    }
     ov.querySelectorAll('[data-kz-safe]').forEach((btn) => {
       btn.onclick = () => {
         const k = btn.dataset.kzSafe;
@@ -5836,28 +6036,8 @@
       };
     });
 
-    const fireManual = async (tier) => {
-      if (HAS_IPC && typeof api.fireKidsManualHit === 'function') {
-        await api.fireKidsManualHit({ tier, gameId: activeGame });
-      } else {
-        handleIncomingKidsShot({
-          id: `kids_${Date.now()}_manual`,
-          ts: new Date().toISOString(),
-          source: 'manual',
-          isKids: true,
-          practiceMode: 'kids',
-          ballSpeed: tier === 'super' ? 34 : 18,
-          carryYds: tier === 'super' ? 26 : 11,
-          totalYds: tier === 'super' ? 36 : 18,
-          apexFt: tier === 'super' ? 14 : 5,
-          hla: 0,
-          starsEarned: tier === 'super' ? 2 : 1,
-          cheerLabel: tier === 'super' ? 'SUPER SHOT!!' : 'NICE HIT!',
-        });
-      }
-    };
-    $('kz-btn-manual-hit').onclick = () => fireManual('hit');
-    $('kz-btn-manual-super').onclick = () => fireManual('super');
+    $('kz-btn-manual-hit').onclick = () => fireKidsManual('hit');
+    $('kz-btn-manual-super').onclick = () => fireKidsManual('super');
   }
 
   function syncTempoModal() {
@@ -6931,6 +7111,14 @@
     };
   }
 
+  // Space on a focused button fires its click on keyup; stop that while Kids Zone owns Space.
+  window.addEventListener('keyup', (ev) => {
+    if (kidsZoneOpen && (ev.key === ' ' || ev.code === 'Space')) {
+      const tag = (ev.target?.tagName || '').toUpperCase();
+      if (tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') ev.preventDefault();
+    }
+  });
+
   window.addEventListener('keydown', (ev) => {
     if (document.querySelector('dialog[open]')) return;
     const tag = (ev.target?.tagName || '').toUpperCase();
@@ -6967,6 +7155,12 @@
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     if (kidsZoneOpen) {
       if (k === 'k') closeKidsZone();
+      else if (k === 'b' && !ev.shiftKey) { if (!ev.repeat) coachDidIt(); }
+      else if (ev.key === ' ' || ev.code === 'Space') {
+        // Parent controls: Space = nice hit, Shift+Space = super hit for the current player.
+        ev.preventDefault();
+        if (!ev.repeat) fireKidsManual(ev.shiftKey ? 'super' : 'hit');
+      }
       return;
     }
     if (matGlanceOpen) {
