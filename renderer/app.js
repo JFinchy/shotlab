@@ -97,7 +97,7 @@
   let kidsDrawerOpen = false; // parent controls slid in over the 3D stage
   let kidsArcade = window.ShotLabKids ? window.ShotLabKids.createKidsArcadeState() : null;
   let localKidsFallback = {
-    teamName: 'Team Rocket Dinos',
+    teamName: 'Team Moon Dinos',
     kids: [{ id: 'k1', name: 'Player 1', age: 4, kind: 'kid' }, { id: 'a1', name: 'Grown-up', kind: 'adult' }],
     activeTurnIdx: 0,
     adultUpId: null,
@@ -5953,7 +5953,7 @@
           <div>
             <span class="kicker" style="color:#6ee7b7;">COOPERATIVE FAMILY TEAM (US VS. THE GAME)</span>
             <div class="flex-row mt-8" style="gap:6px;">
-              <input type="text" id="kz-team-name" value="${esc(ks.teamName || 'Team Rocket Dinos')}" maxlength="40" aria-label="Team name" style="font-weight:800;font-size:14px;flex:1;min-width:140px;" />
+              <input type="text" id="kz-team-name" value="${esc(ks.teamName || 'Team Moon Dinos')}" maxlength="40" aria-label="Team name" style="font-weight:800;font-size:14px;flex:1;min-width:140px;" />
               <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
                 <input type="checkbox" id="kz-chk-autorotate" ${ks.autoRotate ? 'checked' : ''} /> Auto-Swap Turns
               </label>

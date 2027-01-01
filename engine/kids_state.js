@@ -26,9 +26,12 @@ function toFiniteNumOrNull(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+const DEFAULT_TEAM_NAME = 'Team Moon Dinos';
+const OLD_DEFAULT_TEAM_NAME = 'Team Rocket Dinos';
+
 function defaultKidsState() {
   return {
-    teamName: 'Team Rocket Dinos',
+    teamName: DEFAULT_TEAM_NAME,
     kids: [
       { id: 'k1', name: 'Player 1', age: 4, kind: 'kid' },
       { id: 'a1', name: 'Grown-up', kind: 'adult' },
@@ -95,7 +98,11 @@ function csvPrint(row) {
 }
 
 /** State saved by the first Kids Zone had no grown-ups and no player kinds: add the grown-up. */
-function migrateKidsState(raw) {
+function migrateKidsState(saved) {
+  // A team still on the old default name takes the new one; a name someone typed stays.
+  const raw = isPlainObj(saved) && saved.teamName === OLD_DEFAULT_TEAM_NAME
+    ? { ...saved, teamName: DEFAULT_TEAM_NAME }
+    : saved;
   if (!isPlainObj(raw) || !Array.isArray(raw.kids) || !raw.kids.length || raw.kids.length >= MAX_PLAYERS) return raw;
   if (raw.kids.some((k) => isPlainObj(k) && k.kind !== undefined)) return raw;
   return { ...raw, kids: [...raw.kids, { id: 'a1', name: 'Grown-up', kind: 'adult' }] };

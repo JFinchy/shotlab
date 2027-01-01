@@ -727,6 +727,9 @@ dialog.studio-dlg::backdrop {
 }
 .toast.show, .toast:popover-open { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
 .toast-action { flex-shrink: 0; }
+/* On the big screen the notice and its Restore button are read and pressed from the mat. */
+body:has(.present-overlay:not(.hidden)) .toast { font-size: clamp(20px, 1.6vw, 34px); padding: 0.8em 1.1em; gap: 0.9em; right: 28px; bottom: 28px; border-width: 2px; }
+body:has(.present-overlay:not(.hidden)) .toast-action { font-size: 1em; padding: 0.4em 1em; }
 
 @media print {
   .topbar, .mode-banner, .shell, .drawer, .drawer-backdrop, .tension-vignette,

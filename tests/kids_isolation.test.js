@@ -143,6 +143,13 @@ test('club data re-sent after entering does not turn a course shot into a kid hi
   assert.strictEqual(main.saved(), 0);
 });
 
+test('the old default team name becomes the new one; a typed name stays', () => {
+  const load = (teamName) => ks.migrateKidsState({ teamName, kids: [{ id: 'k1', kind: 'kid' }] }).teamName;
+  assert.strictEqual(load('Team Rocket Dinos'), 'Team Moon Dinos');
+  assert.strictEqual(load('Team Rocket Dinos 2'), 'Team Rocket Dinos 2');
+  assert.strictEqual(ks.defaultKidsState().teamName, 'Team Moon Dinos');
+});
+
 test('a kids shot sent twice counts once, including after leaving', () => {
   const main = loadMain();
   main.call('shotlab:set-kids-mode', true);

@@ -883,6 +883,7 @@
       flightHoldActive = false;
       queuedSlideId = null;
       skippedVideoForShotId = null;
+      currentIdx = 0; // always open on the first slide, not where the last one was left
       ov.classList.remove('hidden');
       stopIdleWatch?.();
       stopIdleWatch = typeof window !== 'undefined' ? bigApi().watchIdle(ov) : null;

@@ -1407,7 +1407,7 @@
       const routingBadge = $('gl-routing-badge');
       if (routingBadge) {
         const isArcade = isArcadeRouting(gs, activeCourse);
-        routingBadge.textContent = isArcade ? 'Arcade Quarantined · Dad DB Safe' : 'Solo · Live Stats';
+        routingBadge.textContent = isArcade ? 'Arcade Quarantined · Practice stats safe' : 'Solo · Live Stats';
         routingBadge.className = `badge ${isArcade ? 'badge-amber' : 'badge-green'}`;
       }
       const ghostSel = $('gl-ghost-select');
