@@ -53,6 +53,8 @@
   function createEffects(kit, scene, { max = 9000, reducedMotion = false } = {}) {
     const { THREE } = kit;
     let time = 0;
+    let density = 1; // turned down when the GPU is busy
+    const setDensity = (d) => { density = d; };
     const tmpColor = new THREE.Color();
     const Keepout = root.ShotLabKids3DKeepout;
     // Faces in camera space, refreshed every frame by the stage.
@@ -117,7 +119,7 @@
     /** Round burst of sparks. `colors` is a hex or a list. */
     function burst(at, { count = 60, colors = 0xffffff, speed = 10, size = 0.6, life = 1, gravity = 6, power = 1.5, flat = 0, up = 0, delay = 0 } = {}) {
       const list = Array.isArray(colors) ? colors : [colors];
-      const n = reducedMotion ? Math.ceil(count * 0.4) : count;
+      const n = Math.ceil(count * density * (reducedMotion ? 0.4 : 1));
       for (let i = 0; i < n; i += 1) {
         const u = Math.random() * 2 - 1;
         const a = Math.random() * Math.PI * 2;
@@ -149,7 +151,7 @@
     let cLive = 0;
 
     function confettiBurst(at, { count = 140, speed = 12, spread = 1, up = 9 } = {}) {
-      const n = reducedMotion ? Math.ceil(count * 0.3) : count;
+      const n = Math.ceil(count * density * (reducedMotion ? 0.3 : 1));
       for (let i = 0; i < n; i += 1) {
         const p = pieces[cHead];
         cHead = (cHead + 1) % CONFETTI;
@@ -284,7 +286,7 @@
     }
 
     return {
-      spark, burst, confettiBurst, ring, flyStar, update, dispose, setFaces, clearOfFaces, onFace,
+      spark, burst, confettiBurst, ring, flyStar, update, dispose, setFaces, clearOfFaces, onFace, setDensity,
       setViewScale: (v) => { sparkMat.uniforms.uScale.value = v; },
     };
   }

@@ -11,7 +11,7 @@
   let webgl = null;
   function isAvailable() {
     if (!need() || typeof document === 'undefined') return false;
-    if (webgl === null) {
+    if (webgl !== true) {
       try {
         const gl = document.createElement('canvas').getContext('webgl2');
         webgl = Boolean(gl);
@@ -41,6 +41,7 @@
   function create(opts) {
     const THREE = root.THREE;
     const TL = root.ShotLabKids3DTimeline;
+    const Quality = root.ShotLabKids3DQuality;
     const EV = root.ShotLabKids3DEvents;
     const Cast = root.ShotLabKids3DCast;
     const { DECK_Y, TEE } = root.ShotLabKids3DRange;
@@ -603,11 +604,15 @@
       const w = Math.max(320, host.clientWidth);
       const h = Math.max(240, host.clientHeight);
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5, Math.max(1, 1920 / w));
-      const scale = [1, 0.82, 0.67][quality];
-      const pw = Math.round(w * dpr * scale);
-      const ph = Math.round(h * dpr * scale);
+      const { scale, msaa, shadows, particles } = Quality.LEVELS[quality];
+      key.castShadow = shadows;
+      fx.setDensity(particles);
+      // Never more than about 1440p worth of pixels, however wide the screen is.
+      const fit = Math.min(1, Math.sqrt(3.7e6 / (w * h * dpr * dpr)));
+      const pw = Math.round(w * dpr * scale * fit);
+      const ph = Math.round(h * dpr * scale * fit);
       renderer.setSize(pw, ph, false);
-      post.setSize(pw, ph, [4, 2, 0][quality]);
+      post.setSize(pw, ph, msaa);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       range.setPixelScale(ph / 1080);
@@ -659,7 +664,7 @@
       if (marker.visible) {
         marker.quaternion.copy(camera.quaternion);
         if (marker.position.y < 2) marker.rotation.set(-Math.PI / 2, 0, 0);
-        marker.scale.setScalar(1.5 + Math.sin(clock * 11) * 0.25);
+        marker.scale.setScalar(1.5 + (reducedMotion ? 0 : Math.sin(clock * 11) * 0.25));
       }
       if (trophyT > -1) {
         trophyT += dt;
@@ -669,7 +674,7 @@
         const face = game?.mascot?.faceSphere?.(faceAt);
         const right = face ? probe.set(face.x, face.y, face.z).project(camera).x : 0;
         screenPoint(right > 0.1 ? -0.6 : 0.6, -0.2, 15, trophy.position);
-          trophy.rotation.y = trophyT * 3;
+          trophy.rotation.y = reducedMotion ? -0.3 : trophyT * 3;
           const s = TL.Ease.outBack(Math.min(1, trophyT * 2.5)) * Math.min(1, (2.6 - trophyT) * 3);
           trophy.scale.setScalar(Math.max(0.001, s * 1.25));
         }
@@ -701,7 +706,7 @@
       idle = acts.busy ? 0 : idle + dt;
       owed += dt;
       // Never above 60 fps (the simulator needs the GPU too), and 30 fps once nothing is happening.
-      const step = idle > 8 ? 1 / 30 : 1 / 60;
+      const step = Math.max(idle > 8 ? 1 / 30 : 1 / 60, 1 / Quality.LEVELS[quality].fps);
       if (owed < step - 0.004) return;
       const used = Math.min(0.05, owed);
       owed = 0;
@@ -711,8 +716,10 @@
       const cost = performance.now() - t0;
       times.push([used * 1000, cost]);
       if (times.length > 240) times.shift();
-      if (idle < 8 && used > 0.022) slow += 1; else slow = Math.max(0, slow - 0.25);
-      if (slow > 150 && quality < 2) { quality += 1; slow = 0; resize(); }
+      if (idle >= 8) return;
+      const next = Quality.judge({ level: quality, late: slow }, used, step);
+      slow = next.late;
+      if (next.level !== quality) { quality = next.level; resize(); }
     }
 
     const observer = new ResizeObserver(() => resize());
@@ -725,8 +732,22 @@
       else if (ev.key.toLowerCase() === 'h') showPicker();
     };
     window.addEventListener('keydown', onKey);
-    const onLost = (ev) => { ev.preventDefault(); if (!disposed) opts.onFail?.(); };
+    // A lost context (driver reset, sim taking the GPU) usually comes back: keep the page and rebuild when it
+    // does, and only fall back to the flat view if it stays away.
+    let lostTimer = 0;
+    const onLost = (ev) => {
+      ev.preventDefault();
+      if (disposed) return;
+      cancelAnimationFrame(raf);
+      clearTimeout(lostTimer);
+      lostTimer = setTimeout(() => { if (!disposed) opts.onFail?.(); }, 5000);
+    };
+    const onRestored = () => {
+      clearTimeout(lostTimer);
+      if (!disposed) (opts.onRestart || opts.onFail)?.();
+    };
     canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
 
     // ------------------------------------------------------------ public
     const api = {
@@ -784,6 +805,8 @@
         observer.disconnect();
         window.removeEventListener('keydown', onKey);
         canvas.removeEventListener('webglcontextlost', onLost);
+        canvas.removeEventListener('webglcontextrestored', onRestored);
+        clearTimeout(lostTimer);
         acts.clear();
         if (game) { game.dispose(); game = null; }
         trophy.userData.geos.forEach((g) => g.dispose());
@@ -794,6 +817,9 @@
         markerGeo.dispose();
         key.shadow.map?.dispose();
         kit.dispose();
+        // Three.js shares one geometry between all sprites, and every renderer that drew one stays hooked to
+        // it: without this each closed stage (and its WebGL context) is kept for good.
+        new THREE.Sprite().geometry.dispose();
         renderer.dispose();
         renderer.forceContextLoss();
         host.remove();

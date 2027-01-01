@@ -5592,6 +5592,7 @@
         onDrawer: () => setKidsDrawer(!kidsDrawerOpen),
         onExit: () => closeKidsZone(),
         onFail: () => dropKidsStage(),
+        onRestart: () => { disposeKidsStage(); if (kidsZoneOpen) renderKidsZone(); },
         isBlocked: () => Boolean(document.querySelector('dialog[open]')),
         sfx: (name) => window.ShotLabAudio?.playKidsSfx?.(name),
         speak: (text) => { if (getKidsStateObj().voiceOn) window.ShotLabAudio?.speakKidsCheer?.(text); },
@@ -5725,6 +5726,7 @@
     if (!kidsZoneOpen) return;
     kidsZoneOpen = false;
     disposeKidsStage();
+    kidsStageFailed = false; // try the 3D view again next time
     $('kids-zone-overlay')?.classList.add('hidden');
     window.ShotLabAudio?.stopSpeech?.();
     if (HAS_IPC && typeof api.setKidsMode === 'function') {

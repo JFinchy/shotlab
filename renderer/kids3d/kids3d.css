@@ -108,7 +108,7 @@
   -webkit-text-stroke: 0.16em #2a1580; paint-order: stroke fill;
   filter: drop-shadow(0 0.09em 0 #0b0730) drop-shadow(0 0 0.3em #ff3fa4);
 }
-.k3-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.3vw; width: 95vw; }
+.k3-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.3vw; width: min(95vw, 200vh); }
 .k3-card {
   position: relative; display: flex; flex-direction: column; padding: 0; overflow: hidden; border-radius: 2vw;
   color: #fff; background: var(--card); border: 6px solid var(--card); box-shadow: 0 14px 0 rgba(9, 5, 38, 0.6), 0 0 34px var(--card);
