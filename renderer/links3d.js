@@ -2561,6 +2561,7 @@
         return false;
       }
 
+      settleDwell(false); // a result still being held moves on first, ball and tracer included
       cancelAllAnimations();
       const hole = currentHole;
       const ball = (lastGameState && lastGameState.ballPos) || { x: 0, y: 0 };

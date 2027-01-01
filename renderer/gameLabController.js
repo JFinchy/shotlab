@@ -137,7 +137,7 @@
     let replay2dTimer = null;
     let flightDone = null; // completion of the 3D flight in the air
     const handledShotIds = new Set();
-    let unscoredShotId = null; // a ball the game ignored (hole already over): Undo leaves the game alone
+    const unscoredShotIds = new Set(); // balls the game ignored (hole already over): Undo leaves the game alone
     let syncedFromStudio = false;
     let initialized = false;
 
@@ -1294,11 +1294,6 @@
       if ((linksAnimRaf || ctpAdvanceTimer) && !animateNewFlight && gs.lastFlight && gs.lastFlight === linksAnimFlightRef) {
         return;
       }
-      if (!animateNewFlight && gs.gameMode === 'ctp' && gs.ctpPendingNextHole !== null && gs.ctpPendingNextHole !== undefined && !ctpAdvanceTimer) {
-        scheduleCtpAdvance(gs.lastFlight?.outcome === 'water');
-        GG.renderGolfHoleCanvas(cvs2d, gs, 1.0);
-        return;
-      }
       stopLinksAnim();
       const shouldAnim = Boolean(animateNewFlight && gs.lastFlight);
       if (!shouldAnim || typeof requestAnimationFrame !== 'function') {
@@ -1348,6 +1343,12 @@
       if (!golfGameStore || !GG) return;
       const gs = golfGameStore.state;
       noteShot(gs.lastShot);
+      // Closest-to-Pin waiting to move on with nothing left to move it (an undo put back, or the tab was left
+      // while the result was held): move on now.
+      if (!animateNewFlight && gs.gameMode === 'ctp' && gs.ctpPendingNextHole !== null && gs.ctpPendingNextHole !== undefined
+        && !ctpAdvanceTimer && !flight3dActive && !linksAnimRaf && !replaying) {
+        golfGameStore.advanceCtpHole?.();
+      }
       // Anything that changes the current turn ends a replay before the scene is updated.
       if (replaying && getLastShotApi()?.turnKey(gs) !== replayKey) cancelReplay();
       const hole = golfGameStore.currentHole();
@@ -2558,7 +2559,7 @@
         }
         return true;
       }
-      unscoredShotId = shotId || null;
+      if (shotId) unscoredShotIds.add(shotId);
       return false;
     }
 
@@ -2570,6 +2571,8 @@
     /** Undo (or redo) a stroke in the game and bring the screen back in line with it. */
     function rewind(step) {
       if (!golfGameStore?.[step]) return null;
+      // Nothing to put back (the round has moved on): leave a ball in the air alone.
+      if (step === 'redoShot' ? golfGameStore.canRedo?.() === false : !golfGameStore.lastUndoable?.()) return null;
       // Anything still moving belongs to a turn that is about to change.
       cancelReplay();
       if (ctpAdvanceTimer) {
@@ -2676,6 +2679,13 @@
         settleDroppedFlight();
         syncGridAndFlyoverButtons(true);
         return false;
+      }
+      // Closest-to-Pin waiting to move on: do that first, so the flyover is of the hole that is next.
+      if (ctpAdvanceTimer) {
+        clearTimeout(ctpAdvanceTimer);
+        ctpAdvanceTimer = null;
+        golfGameStore.advanceCtpHole?.();
+        renderLinks(getState(), false);
       }
       const started = Boolean(links3d.startFlyover?.(() => {
         flyoverActive = false;
@@ -2870,10 +2880,12 @@
             return;
           }
           const isArrow = k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown';
-          // On the big screen the course takes the arrows (aim) and, once the hole is over, Enter.
+          // On the big screen the course takes the arrows (aim). Once the hole is over, Enter is the next hole.
           const bigCourse = courseOnBigScreen();
           const holed = golfGameStore?.state?.lie === 'holed';
-          const nextKey = k === 'enter' && Boolean(bigCourse) && holed && !ev.repeat && golfGameStore.state.gameMode !== 'ctp';
+          // A button reached by keyboard keeps its own Enter.
+          const onButton = /^(BUTTON|A)$/.test(String(ev.target?.tagName || '')) && Boolean(ev.target.matches?.(':focus-visible'));
+          const nextKey = k === 'enter' && holed && !ev.repeat && !onButton && golfGameStore.state.gameMode !== 'ctp';
           if (k !== 'm' && k !== 'g' && k !== 'f' && !isArrow && !nextKey) return;
           const tag = String(ev.target?.tagName || '').toUpperCase();
           if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || ev.target?.isContentEditable) return;
@@ -2947,7 +2959,16 @@
           stopLinksAnim();
           linksAnimFlightRef = null;
           minimapAimTarget = null;
-          api.updateStudioState?.({ gameLab: { gameMode: mode } });
+          // A round brought back shows as it was: its last result on the card, nothing flying again.
+          const gs = golfGameStore?.state;
+          if (gs) {
+            shownShot = gs.lastShot || null;
+            pendingShot = null;
+            linksAnimFlightRef = gs.lastFlight;
+            animatedFlightRef3d = gs.lastFlight;
+            loadedHoleKey3d = null;
+          }
+          api.updateStudioState?.({ gameLab: { gameMode: mode, ...(gs?.courseId ? { linksCourseId: gs.courseId } : {}) } });
           syncRoutingMode(getState());
           renderLinks(getState(), false);
         };
@@ -3202,7 +3223,7 @@
       undoableShot,
       undoShot: () => rewind('undoShot'),
       redoShot: () => rewind('redoShot'),
-      isUnscoredShot: (id) => Boolean(unscoredShotId) && id === unscoredShotId,
+      isUnscoredShot: (id) => unscoredShotIds.has(id),
       getLastShotShown: () => shownShot,
       ensureLinksTrack: () => {
         if (activeTrack !== 'links') activeTrack = 'links';

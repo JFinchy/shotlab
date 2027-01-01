@@ -1078,6 +1078,7 @@
     const el = $('toast');
     if (!el) return;
     el.textContent = '';
+    el.classList.remove('undo-toast');
     const txt = document.createElement('span');
     txt.textContent = String(msg ?? '');
     el.appendChild(txt);
@@ -5433,6 +5434,16 @@
     if ($('shot-log-undo-btn')) $('shot-log-undo-btn').disabled = btn.disabled;
   }
 
+  /** A new ball moves the round and the session on: a Restore still showing would act on the wrong turn. */
+  function dismissUndoToast() {
+    const el = $('toast');
+    if (!el?.classList.contains('undo-toast')) return;
+    clearTimeout(toastTimer);
+    el.classList.remove('show', 'undo-toast');
+    el.textContent = '';
+    try { if (el.matches(':popover-open')) el.hidePopover(); } catch {}
+  }
+
   function afterUndo(text, restore) {
     const refresh = () => {
       if (shotLogState.open) refreshShotLogPopover();
@@ -5449,6 +5460,7 @@
         showToast('Restored shot');
       },
     });
+    $('toast')?.classList.add('undo-toast');
   }
 
   const shotText = (club, carryYds) => `${club || 'shot'} · ${typeof carryYds === 'number' ? `${Math.round(carryYds)}y` : '—'}`;
@@ -6344,6 +6356,7 @@
     const isNewShotEvt = Boolean(snap.eventType === 'shot' && snap.currentShot && snap.currentShot.id !== lastPresentedShotId);
     if (isNewShotEvt) {
       lastPresentedShotId = snap.currentShot.id;
+      dismissUndoToast();
       if (presentationCtrl?.isOpen?.()) {
         presentationCtrl.onShotArrived(snap.currentShot);
       }
@@ -7226,6 +7239,12 @@
     : null;
   gameLabCtrl?.init();
   window.shotlabReplay = { cancel: () => Boolean(gameLabCtrl?.cancelReplay?.()) };
+  // The Start screen keeps the course's round and the scramble's apart.
+  window.shotlabRounds = golfGameStore && {
+    course: () => golfGameStore.courseRound(),
+    inProgress: (id) => golfGameStore.roundInProgress(id === 'scramble' ? 'scramble' : golfGameStore.courseRound().gameMode),
+    restart: () => $('mg-btn-reset')?.click(),
+  };
 
   presentationCtrl = window.ShotLabPresentation
     ? window.ShotLabPresentation.createPresentationController({
@@ -7358,6 +7377,7 @@
     });
     api.onGameLabShot?.((shot) => {
       window.ShotLabStartUi?.claimLiveShot(shot);
+      dismissUndoToast();
       if (shot && shot.id !== lastGameLabShotId && ((activeMode === 'gamelab' && !kidsZoneOpen) || (Boolean(presentationCtrl?.hasGame3dInDeck?.()) && !kidsZoneOpen))) {
         lastGameLabShotId = shot.id;
         if (presentationCtrl?.isOpen?.()) presentationCtrl.onShotArrived(shot);

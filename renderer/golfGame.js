@@ -2099,8 +2099,41 @@
       return true;
     }
 
+    /* Each game keeps its own round: changing game puts one away and brings the other back as it was left.
+       Choosing the game already on screen starts it again. */
+    const parked = new Map();
+    let lastCourseMode = 'solo';
+    const hasPlay = (s) => s.strokeNum > 0 || s.shotLog.length > 0 || s.ctpAttempts > 0
+      || s.holeScores.some((v) => v !== null && v !== undefined);
+    const roundOf = (mode) => (mode === state.gameMode ? state : parked.get(mode)?.copy) || null;
+    const roundInProgress = (mode) => Boolean(roundOf(mode) && hasPlay(roundOf(mode)));
+
+    /** The game (and course) the course activity would show: a scramble does not replace it. */
+    function courseRound() {
+      let mode = state.gameMode === 'scramble' ? lastCourseMode : state.gameMode;
+      // Closest-to-Pin with nothing hit is not a round to come back to: the course is a round of golf.
+      if (mode === 'ctp' && state.gameMode === 'scramble' && !roundInProgress(mode)) mode = 'solo';
+      return { gameMode: mode, courseId: roundOf(mode)?.courseId || state.courseId };
+    }
+
     function setGameMode(mode) {
       if (!GAME_MODES[mode]) return state.gameMode;
+      const from = state.gameMode;
+      let kept = null;
+      if (mode !== from) {
+        if (from !== 'scramble') lastCourseMode = from;
+        if (hasPlay(state)) parked.set(from, { copy: snapshot(), undo: [...undoStack], redo: [...redoStack] });
+        else parked.delete(from);
+        kept = parked.get(mode) || null;
+        parked.delete(mode);
+      }
+      forgetHistory();
+      if (kept) {
+        restore(kept.copy);
+        undoStack.push(...kept.undo);
+        redoStack.push(...kept.redo);
+        return state.gameMode;
+      }
       state.gameMode = mode;
       if ((mode === 'match' || mode === 'skins') && state.ghostMode === 'off') {
         state.ghostMode = 'scratch';
@@ -2623,9 +2656,10 @@
     }
 
     function restore(copy) {
-      // The shot counter only goes up, so a redrawn card never takes a new shot for an old one.
-      const { shotSeq } = state;
-      Object.assign(state, copy, { shotSeq });
+      // The shot counter only goes up, so a redrawn card never takes a new shot for an old one. Gimme, foam
+      // balls and handedness are choices made since, not part of the stroke.
+      const { shotSeq, gimmeFt, foamMode, handedness } = state;
+      Object.assign(state, copy, { shotSeq, gimmeFt, foamMode, handedness });
       for (const key of MUTATED_IN_PLACE) state[key] = structuredClone(copy[key]);
     }
 
@@ -2639,6 +2673,8 @@
       const top = undoStack[undoStack.length - 1];
       return top ? { ...top.shot } : null;
     }
+
+    const canRedo = () => redoStack.length > 0;
 
     /** Take the last scored shot back: turn, score, lie, ball and aim return to how they were before it. */
     function undoShot() {
@@ -3377,6 +3413,9 @@
       state,
       currentHole,
       lastUndoable,
+      canRedo,
+      courseRound,
+      roundInProgress,
       undoShot,
       redoShot,
       loadHole: movingOn(loadHole),
@@ -3395,8 +3434,8 @@
       nudgeAimTarget,
       setGimmeFt,
       setTeePreset: movingOn(setTeePreset),
-      setGameMode: movingOn(setGameMode),
-      setMode: movingOn(setGameMode),
+      setGameMode,
+      setMode: setGameMode,
       setGhostMode: movingOn(setGhostMode),
       setConditions: movingOn(setConditions),
       resetStadiumRack: movingOn(resetStadiumRack),

@@ -948,3 +948,105 @@ test('app page loads the card files and lists the replay key', () => {
   assert.ok(html.indexOf('src="lastShot.js"') < html.indexOf('src="lastShotCard.js"'));
   assert.match(fs.readFileSync(path.join(ROOT, 'renderer', 'app.js'), 'utf8'), /\['I', 'Replay Last Shot/);
 });
+
+/* ------------------------------------------------------------------ rounds, undo and next hole */
+
+test('the course round and the scramble are each kept and brought back', () => {
+  const store = golf.createGolfGameStore('shotlab_links');
+  store.applyShot(iron(100));
+  const solo = JSON.stringify([store.state.ballPos, store.state.strokeNum, store.state.shotLog]);
+  store.setGameMode('scramble');
+  assert.equal(store.state.strokeNum, 0);
+  assert.equal(store.lastUndoable(), null);
+  store.applyShot(iron(90));
+  const team = JSON.stringify(store.state.scrambleCandidates);
+  assert.deepEqual(store.courseRound(), { gameMode: 'solo', courseId: 'shotlab_links' });
+  assert.equal(store.roundInProgress('solo'), true);
+
+  store.setGameMode('solo');
+  assert.equal(JSON.stringify([store.state.ballPos, store.state.strokeNum, store.state.shotLog]), solo);
+  assert.ok(store.undoShot(), 'its undo history comes back with it');
+  store.redoShot();
+  store.setGameMode('scramble');
+  assert.equal(JSON.stringify(store.state.scrambleCandidates), team);
+
+  store.resetRound();
+  assert.equal(store.roundInProgress('scramble'), false, 'a new round is a choice');
+  assert.equal(store.roundInProgress('solo'), true);
+});
+
+test('undo keeps a gimme distance chosen since', () => {
+  const store = scrambleStore();
+  store.applyShot(iron(100));
+  const next = store.setGimmeFt(9);
+  store.undoShot();
+  assert.equal(store.state.gimmeFt, next);
+});
+
+test('controller: a Closest-to-Pin hole left waiting moves on after undo and restore, or after leaving the tab', () => {
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  try {
+    withController(({ ctrl, store, log, dom }) => {
+      dom.get('gl-mode-select').onchange({ target: { value: 'ctp' } });
+      dom.get('mg-btn-sim').onclick();
+      const first = store.state.holeIdx;
+      log.flights[0].done();
+      ctrl.undoShot();
+      ctrl.redoShot();
+      assert.notEqual(store.state.holeIdx, first);
+      assert.equal(store.state.ctpPendingNextHole, null);
+
+      dom.get('mg-btn-sim').onclick();
+      const second = store.state.holeIdx;
+      log.flights[1].done();
+      ctrl.onLeaveMode();
+      ctrl.render({ settings: {} });
+      assert.notEqual(store.state.holeIdx, second);
+    });
+  } finally {
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = prevRaf;
+  }
+});
+
+test('controller: a Restore with nothing left to restore leaves the ball in the air alone', () => {
+  withController(({ ctrl, store, log, hit }) => {
+    hit(iron(120));
+    log.flights[0].done();
+    ctrl.undoShot();
+    hit(iron(80));
+    assert.equal(ctrl.redoShot(), null);
+    assert.equal(ctrl.isFlightAnimating(), true, 'still in the air');
+    log.flights[1].done();
+    assert.equal(log.card.shot.flight, store.state.lastShot.flight);
+  });
+  assert.match(fs.readFileSync(path.join(ROOT, 'renderer', 'app.js'), 'utf8'), /lastPresentedShotId = snap\.currentShot\.id;\s*dismissUndoToast\(\);/);
+});
+
+test('controller: Enter starts the next hole on the desktop too', () => {
+  withController(({ store, press, dom }) => {
+    store.state.lie = 'holed';
+    const idx = store.state.holeIdx;
+    press('Enter');
+    assert.notEqual(store.state.holeIdx, idx);
+  });
+});
+
+test('controller: several balls after the hole is over are all remembered as unscored', () => {
+  withController(({ ctrl, store, hit }) => {
+    store.setGameMode('solo');
+    store.state.lie = 'holed';
+    hit({ ...iron(50), id: 'x' });
+    hit({ ...iron(50), id: 'y' });
+    assert.deepEqual([ctrl.isUnscoredShot('x'), ctrl.isUnscoredShot('y'), ctrl.isUnscoredShot('z')], [true, true, false]);
+  });
+});
+
+test('3D: a flyover asked for during the hold settles it first', (t) => {
+  landed3d(t, ({ renderer, settled }) => {
+    renderer.startFlyover(() => {});
+    assert.equal(renderer.isDwelling(), false);
+    assert.equal(settled(), 1);
+  });
+});
