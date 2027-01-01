@@ -2621,6 +2621,7 @@
         const flight = res.flight;
         state.shotSeq += 1;
         flight.seq = state.shotSeq;
+        flight.shotId = shotOrRaw?.id == null ? null : String(shotOrRaw.id);
         const rawHole = activeHoles()[flight.holeIdx];
         state.lastShot = {
           seq: state.shotSeq,

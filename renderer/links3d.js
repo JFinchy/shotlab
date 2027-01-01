@@ -4392,6 +4392,7 @@
       try {
         if (!isReplay) onFlightEventCb?.({
           type: 'impact',
+          shotId: flight.shotId,
           club: flight.club,
           ballSpeed: flight.ballSpeed,
           strikeLocation: flight.strikeLocation,

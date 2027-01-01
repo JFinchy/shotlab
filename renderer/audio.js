@@ -759,6 +759,18 @@
     }
   }
 
+  // One impact sound per shot: the app voices a shot as it arrives and the course voices it as the ball
+  // leaves, so whichever comes first claims it. Test swings have no id and always sound.
+  const voicedShots = new Set();
+  function claimImpact(shotId) {
+    if (shotId === undefined || shotId === null || shotId === '') return true;
+    const id = String(shotId);
+    if (voicedShots.has(id)) return false;
+    voicedShots.add(id);
+    if (voicedShots.size > 500) voicedShots.delete(voicedShots.values().next().value);
+    return true;
+  }
+
   function playClubImpact(clubCode = '7I', ballSpeedMph = 120, strikeLocation = 'center') {
     const ctx = getAudioContext();
     if (!ctx) return false;
@@ -870,6 +882,7 @@
     getTempoOptions,
     playGradeChime,
     playClubImpact,
+    claimImpact,
     playLandingFoley,
     buildShotSpeechText,
     speakShot,

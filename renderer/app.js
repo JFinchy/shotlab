@@ -5954,7 +5954,7 @@
     if (activeLabMode === 'flow' && fc.batchEnabled) {
       return;
     }
-    if (snap.settings?.impactSound && audio.playClubImpact) {
+    if (snap.settings?.impactSound && audio.playClubImpact && audio.claimImpact?.(newest.id) !== false) {
       audio.playClubImpact(newest.activeClub, newest.metrics?.ballSpeed, newest.strike?.location);
     }
     if (snap.settings?.gradeChime && audio.playGradeChime) audio.playGradeChime(newest.scorecard?.overallGrade);

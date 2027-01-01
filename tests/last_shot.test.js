@@ -577,7 +577,14 @@ function withController(run) {
         isMounted: () => mounted,
         loadHole: () => true,
         syncState: () => true,
-        animateFlight: (flight, done) => { dwelling = false; replayDone = null; log.flights.push({ flight, done }); return true; },
+        animateFlight: (flight, done) => {
+          dwelling = false;
+          replayDone = null;
+          log.flights.push({ flight, done });
+          log.onFlightEvent?.({ type: 'impact', shotId: flight.shotId, club: flight.club });
+          return true;
+        },
+        setOnFlightEvent: (fn) => { log.onFlightEvent = fn; },
         isDwelling: () => dwelling,
         isFlightActive: () => !log.dropped,
         replayFlight: (_rec, done) => { log.replays += 1; replayDone = done; return true; },
@@ -762,6 +769,34 @@ test('controller: a flyover that drops the flight does not leave the card or pre
     assert.equal(log.card.shot.player.name, 'Player 1', 'the shot reaches the card');
     press('i');
     assert.equal(log.replays, 1);
+  });
+});
+
+test('controller: a shot makes at most one impact sound, whether the app or the course voices it first', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'renderer', 'app.js'), 'utf8');
+  const fn = source.match(/\n {2}function maybePlayShotAudio\(snap\) \{[\s\S]*?\n {2}\}\n/)[0];
+  const { claimImpact } = require('../renderer/audio');
+  withController(({ hit }) => {
+    let impacts = 0;
+    let chimes = 0;
+    window.ShotLabAudio = { claimImpact, playClubImpact: () => { impacts += 1; }, playGradeChime: () => { chimes += 1; }, playLandingFoley() {} };
+    const appSound = new Function('window', `let initialLoadComplete = true; let lastKnownNewestShotId = null; const activeLabMode = 'coupled';${fn}return maybePlayShotAudio;`)(window);
+    const settings = { impactSound: true, gradeChime: true };
+    const arrive = (shot) => appSound({ eventType: 'shot', settings, shots: [shot] });
+
+    // A shot the app hears first (solo play): the course flight stays quiet.
+    const solo = { ...iron(120), id: 'sound-solo', activeClub: '9I' };
+    arrive(solo);
+    assert.equal(hit(solo), true);
+    assert.deepEqual([impacts, chimes], [1, 1]);
+
+    // A game-only shot (scramble): the app never sees it, so the course voices it.
+    hit({ ...iron(110), id: 'sound-arcade' });
+    assert.equal(impacts, 2);
+
+    // A test swing has no id and always sounds.
+    hit(iron(100));
+    assert.equal(impacts, 3);
   });
 });
 

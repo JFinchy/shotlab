@@ -1190,8 +1190,8 @@
               const audio = typeof window !== 'undefined' ? window.ShotLabAudio : root.ShotLabAudio;
               const curSt = getState();
               if (!audio || curSt?.settings?.impactSound === false) return;
-              if (evt.type === 'impact' && audio.playClubImpact) {
-                audio.playClubImpact(evt.club, evt.ballSpeed, evt.strikeLocation);
+              if (evt.type === 'impact') {
+                if (audio.claimImpact?.(evt.shotId) !== false) audio.playClubImpact?.(evt.club, evt.ballSpeed, evt.strikeLocation);
               } else if (evt.type === 'collision' && audio.playLandingFoley) {
                 audio.playLandingFoley(evt.kind === 'trunk' ? 'tree_trunk' : 'tree_canopy');
               } else if (evt.type === 'glass_shatter' && audio.playLandingFoley) {
