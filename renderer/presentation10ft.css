@@ -209,7 +209,7 @@
 
 /* 3D course: the picture stays; the hole, the distance left, and the shot's carry, miss and lie grow */
 .present-overlay .links-canvas-wrap .gl-vp-hud { --ft-u: min(1cqw, 1.85cqh); padding: 14px 16px; }
-.present-overlay .links-canvas-wrap .gl-vp-pill { font-size: calc(var(--ft-u) * 1.65); gap: 0.55em; padding: 0.25em 0.6em; }
+.present-overlay .links-canvas-wrap .gl-vp-pill { font-size: calc(var(--ft-u) * 1.65); gap: 0.55em; padding: 0.25em 0.6em; background: rgba(7, 13, 25, 0.96); }
 .present-overlay .links-canvas-wrap .gl-vp-pill svg { width: 2em; height: 2em; }
 .present-overlay .links-canvas-wrap .gl-vp-pill .vp-sub { font-size: 1em; }
 .present-overlay .links-canvas-wrap .gl-vp-meta-row .vp-sub { font-size: calc(var(--ft-u) * 3); font-weight: 900; color: #fff; }

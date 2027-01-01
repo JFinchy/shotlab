@@ -87,6 +87,8 @@ screen is up, that activity starts and the shot is recorded as usual.
 - **Play the course** and **Family scramble** start on the big screen and stay on the course, with the last shot's card.
   The course names who is up and where they are aiming; the arrow keys aim, **Enter** goes to the next hole, **I**
   replays the last shot. **Short game** starts on the desktop view, where its target and grade are.
+- **Z** takes back the last shot. On the course it takes back the stroke as well (turn, score and lie), and
+  **Restore** on the notice puts it back.
 - **H** (or **Home**, or the logo) brings the screen back. **T** opens **Show / hide**, the same switches while you play.
 - Arrow keys, **Enter** and the number keys do everything, with a mouse as an alternative.
 - It stays out of the way if ShotLab restarts mid-session, and **Show when ShotLab opens** turns it off at launch.
