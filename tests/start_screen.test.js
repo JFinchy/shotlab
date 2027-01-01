@@ -123,6 +123,16 @@ test('the course and the scramble start on the big screen and stay on the course
   assert.equal(S.builtinSetup('short').bigScreen, false);
 });
 
+test('a ball hit on the Start screen is routed to the highlighted tile', () => {
+  assert.equal(S.routingFor('kids'), 'kids');
+  assert.equal(S.routingFor('scramble', { gameMode: 'solo' }), 'gamelab_arcade');
+  assert.equal(S.routingFor('course', { gameMode: 'scramble' }), 'gamelab_solo');
+  assert.equal(S.routingFor('course', { gameMode: 'ctp', resume: true }), 'gamelab_arcade');
+  assert.equal(S.routingFor('course', { gameMode: 'ctp' }), 'gamelab_solo', 'starting the course swaps to a solo round');
+  assert.equal(S.routingFor('course', { stadium: true }), 'gamelab_arcade');
+  for (const id of ['practice', 'swing', 'short']) assert.equal(S.routingFor(id, { gameMode: 'scramble' }), 'practice', id);
+});
+
 test('which activity is on screen', () => {
   const ui = (over) => ({ kids: false, mode: 'practice', sub: 'range', track: 'links', gameMode: 'solo', ...over });
   assert.equal(S.detectActivity(ui(), 'swing'), 'swing');

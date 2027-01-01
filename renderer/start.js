@@ -28,6 +28,8 @@
   let appliedDay = null;     // the day whose setup the app is showing
   let lastReadings = null;   // the app's switches at the last look, to tell what someone changed
   let seenShot = null;
+  const seenLive = new Set(); // game and Kids shots, so a late re-send is not a new ball
+  let armed = null;           // the shot route set for the highlighted tile
   let replaySeen = false;
   let applying = 0;
   let queue = Promise.resolve();
@@ -189,6 +191,19 @@
     }
   }
 
+  /** Send the next ball where activity `id` will be able to take it. */
+  async function armRouting(id) {
+    const courseId = $('gl-course-select')?.value;
+    const route = S.routingFor(id, {
+      gameMode: $('gl-mode-select')?.value,
+      stadium: Boolean(window.ShotLabGolfGame?.getCourse?.(courseId)?.isStadiumCourse),
+      resume: id === current && !stale() && S.matchesUi(id, readUi()),
+    });
+    if (route === armed) return;
+    armed = route;
+    await api.setShotRoutingMode?.(route);
+  }
+
   /** Put the app into an activity. `present` also starts the big screen when the setup asks for it. */
   async function enter(id, { present }) {
     const setup = S.effectiveSetup(store, id, today());
@@ -203,6 +218,7 @@
       bigScreenWanted = setup.bigScreen;
       if (id !== 'kids' && kidsOpen()) $('btn-kids-zone')?.click();
       await apply(id, setup);
+      if (current !== id) return; // a ball claimed another tile while this one was being set up
       navigate(id);
       if (present) setPresentation(bigScreenWanted);
     } finally {
@@ -368,6 +384,7 @@
     selected = id;
     renderStart();
     faceOf(id).focus({ focusVisible: true });
+    run(() => armRouting(selected));
   }
 
   function openStart({ launch = false } = {}) {
@@ -381,6 +398,7 @@
       bigScreenWanted = presentationOpen();
     }
     selected = launch ? (store.lastActivity || 'practice') : current;
+    armed = snap?.shotRoutingMode || null;
     startDlg.showModal();
     select(selected);
     note('');
@@ -397,7 +415,10 @@
   function dismissStart() {
     const launching = atLaunch;
     closeStart();
-    run(() => { if (!launching && bigScreenTouched) setPresentation(bigScreenWanted); });
+    run(async () => {
+      await armRouting(current); // browsing the tiles must not move where balls go
+      if (!launching && bigScreenTouched) setPresentation(bigScreenWanted);
+    });
   }
 
   function openQuick() {
@@ -613,11 +634,54 @@
 
   // ---------------------------------------------------------------- following the app
 
+  /** Never stand between a swing and its result. */
   function onShotWhileShown() {
-    closeQuick(); // never stand between a swing and its result
-    if (!startOpen()) return;
+    closeQuick();
+  }
+
+  /**
+   * A real ball hit while the Start screen is up belongs to the highlighted tile. app.js calls this before it
+   * handles the shot, so the screen the shot lands on is already the one on display.
+   */
+  function claimShot() {
+    if (!ready || !startOpen()) return;
+    const id = selected;
+    const resume = id === current && !stale() && S.matchesUi(id, readUi());
+    store = { ...store, lastActivity: id };
+    save();
     closeStart();
-    run(() => setPresentation(bigScreenWanted));
+    if (resume) {
+      setPresentation(bigScreenWanted);
+      return;
+    }
+    const setup = S.effectiveSetup(store, id, today());
+    current = id;
+    appliedDay = today();
+    bigScreenWanted = setup.bigScreen;
+    setPresentation(false); // the old activity's big screen must not take this ball too
+    if (id !== 'kids' && kidsOpen()) $('btn-kids-zone')?.click();
+    navigate(id);
+    run(async () => {
+      await apply(id, setup);
+      setPresentation(bigScreenWanted);
+    });
+  }
+
+  /** Launch-monitor shots arrive in the state; the snapshot says whether this one is new. */
+  function claimSnapshot(next) {
+    const id = ready ? S.arrivingShotId(next, seenShot, Date.now()) : null;
+    if (!id) return;
+    seenShot = id;
+    claimShot();
+    onShotWhileShown();
+  }
+
+  /** Game-only and Kids Zone shots arrive on their own channels. */
+  function claimLiveShot(shot) {
+    const id = shot?.id || shot?.ts;
+    if (id && seenLive.has(id)) return;
+    if (id) seenLive.add(id);
+    if (S.isRealShot(shot)) claimShot();
   }
 
   /** Changes made with the app's other controls count as today's changes for the activity on screen. */
@@ -661,7 +725,6 @@
   }
 
   function onState(next) {
-    const arriving = ready ? S.arrivingShotId(next, seenShot, Date.now()) : null;
     snap = next;
     if (!ready) return;
     rememberSwitches();
@@ -675,22 +738,19 @@
         }
       }
     }
-    if (arriving) {
-      seenShot = arriving;
-      setTimeout(onShotWhileShown, 0); // after app.js has taken the shot
-    } else {
-      noteOtherChanges();
-    }
+    noteOtherChanges();
     render();
   }
+
+  window.ShotLabStartUi = { claimSnapshot, claimLiveShot, isOpen: startOpen };
 
   async function init() {
     build();
     keepExplicitSettings();
     api.onState(onState);
     // Kids Zone and arcade shots arrive on their own channels.
-    api.onKidsShot?.(() => setTimeout(onShotWhileShown, 0));
-    api.onGameLabShot?.(() => setTimeout(onShotWhileShown, 0));
+    api.onKidsShot?.(onShotWhileShown);
+    api.onGameLabShot?.(onShotWhileShown);
 
     const first = await api.getState();
     snap = snap || first;

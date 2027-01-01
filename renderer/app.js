@@ -5964,6 +5964,7 @@
 
   function render(snap) {
     if (!snap) return;
+    window.ShotLabStartUi?.claimSnapshot(snap); // first: the shot may belong to the tile highlighted on Start
     const prevTopId = state?.shots?.[0]?.id || null;
     const nextTopId = snap.shots?.[0]?.id || null;
     if (!state && challengeStore) {
@@ -6890,6 +6891,7 @@
         showToast,
         golfGameStore,
         onAim: () => presentationCtrl?.holdSlide?.(),
+        isRoutingHeld: () => Boolean(window.ShotLabStartUi?.isOpen()),
       })
     : null;
   gameLabCtrl?.init();
@@ -7004,8 +7006,12 @@
 
   if (HAS_IPC && typeof api.onState === 'function') {
     api.onState(render);
-    api.onKidsShot?.(handleIncomingKidsShot);
+    api.onKidsShot?.((shot) => {
+      window.ShotLabStartUi?.claimLiveShot(shot);
+      handleIncomingKidsShot(shot);
+    });
     api.onGameLabShot?.((shot) => {
+      window.ShotLabStartUi?.claimLiveShot(shot);
       if (shot && shot.id !== lastGameLabShotId && ((activeMode === 'gamelab' && !kidsZoneOpen) || (Boolean(presentationCtrl?.hasGame3dInDeck?.()) && !kidsZoneOpen))) {
         lastGameLabShotId = shot.id;
         if (presentationCtrl?.isOpen?.()) presentationCtrl.onShotArrived(shot);

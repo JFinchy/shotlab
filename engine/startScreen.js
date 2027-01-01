@@ -367,6 +367,19 @@
     return isActivity(last) && last !== 'kids' ? last : 'practice';
   }
 
+  /**
+   * Where the app has to send the next ball so it reaches activity `id`. It is decided as the ball arrives, so
+   * the Start screen sets it for the highlighted tile. `course` describes the Game Lab: its game mode, whether the
+   * chosen course is the stadium, and whether the round on screen would be resumed rather than switched.
+   */
+  function routingFor(id, { gameMode = 'solo', stadium = false, resume = false } = {}) {
+    if (id === 'kids') return 'kids';
+    if (id === 'scramble') return 'gamelab_arcade';
+    if (id !== 'course') return 'practice';
+    // Starting the course keeps the stadium, but swaps a scramble or Closest-to-Pin for a solo round.
+    return stadium || (resume && gameMode === 'ctp') ? 'gamelab_arcade' : 'gamelab_solo';
+  }
+
   const isRealShot = (s) => Boolean(s && !s.isDemo && !s.isPreviewSeed && !s.isTap);
   const shotAgeMs = (s, now) => {
     const t = Date.parse(s.ts);
@@ -443,6 +456,8 @@
     insertView,
     matchesUi,
     detectActivity,
+    routingFor,
+    isRealShot,
     arrivingShotId,
     shouldShowAtLaunch,
     nextFocus,

@@ -93,6 +93,7 @@
       golfGameStore = null,
       shotDwellMs = null,
       onAim = () => {},
+      isRoutingHeld = () => false, // the Start screen routes for its highlighted tile while it is up
     } = deps;
 
     let activeTrack = 'links';
@@ -501,7 +502,7 @@
     }
 
     function syncRoutingMode(snap = getState()) {
-      if (snap?.kidsMode) return;
+      if (snap?.kidsMode || isRoutingHeld()) return;
       const gs = golfGameStore?.state;
       const desired = (activeTrack === 'links' && isArcadeRouting(gs))
         ? 'gamelab_arcade'
@@ -521,6 +522,7 @@
       stopLinksAnim();
       dispose3D();
       const authMode = getState()?.shotRoutingMode;
+      if (isRoutingHeld()) return;
       if ((lastPushedRouting && lastPushedRouting !== 'practice') || (authMode && authMode !== 'practice' && authMode !== 'kids')) {
         lastPushedRouting = 'practice';
         if (!getState()?.kidsMode) {
