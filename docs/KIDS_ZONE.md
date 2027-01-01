@@ -12,7 +12,8 @@ A cooperative arcade for young players (about ages 3 to 6) and a grown-up, playe
 - Game logic is pure and deterministic (testable in Node). Rendering only draws state.
 - Strict CSP: no inline handlers or scripts, no network assets.
 - Isolation: no Kids Zone shot, from a kid or a grown-up, reaches the swing database, calibration, GSPro
-  auto-switch or the OBS overlays.
+  auto-switch or the OBS overlays. A ball hit just before leaving still counts as a Kids Zone shot, and club
+  data re-sent for a practice shot hit just before entering stays with that shot.
 
 ## Players and turns
 
@@ -44,20 +45,26 @@ to `renderer/kidsGames/index.js` and add a `<script>` tag to `renderer/index.htm
 ## The 3D range
 
 When WebGL 2 is available the Kids Zone is a full-screen Three.js scene: a night-time neon driving range seen
-from an upper-deck bay, with one set piece and one original character per game, a picture-first HUD and a
-"Pick a game!" screen. Without WebGL the SVG page above is used unchanged, and it is also the grown-up panel
-that slides in from the gear button in 3D.
+from an upper-deck bay, with one original character per game, a picture-first HUD and a "Pick a game!" screen.
+Each game has its own sky, light, horizon, target shapes, dressing and camera angle (`places.js`). Without WebGL the SVG page above is used unchanged, and it is also the grown-up panel
+that slides in from the gear button in 3D, where `kidsParent.js` puts the few things a parent needs on top and
+the rest under "More".
 
 - **View only.** `renderer/kids3d/` gets a model plus one event per shot (`events.js`). It has no scoring, IPC,
   storage or network access.
 - **Timing.** A hit bursts on the same frame it arrives, the ball lands in about 1.5 s and the game's payoff
-  follows. A new shot finishes the running animation at once and never drops it (fireworks overlap instead).
+  follows. A grown-up's shot flies longer, with a ground shadow, a landing ring and a camera that follows it
+  down. A new shot finishes the running animation at once and never drops it (fireworks overlap instead).
 - **Keys.** `1`-`5` pick a game, `H` returns to the picker, `Space` / `Shift+Space` are manual hits, `Esc`
   closes the panel and then the Kids Zone.
+- **Faces stay clear.** Sparks, confetti, reward stars and rings are kept off a character's face
+  (`keepout.js`); give a new character a `faceSphere`.
+- **Sounds.** Synth recipes in `renderer/kidsSounds.js`, all through one bus that stays below about -7.5 dBFS.
 - **Comfort.** No full-screen flashes, and firework bursts are at least 0.45 s apart. With the system's reduced
-  motion setting the camera does not chase the ball and particle counts drop.
-- **Performance.** Render size is capped near 1920 wide and 60 fps, drops to 30 fps when idle, stops when the
-  window is hidden, lowers resolution if frames run long, and frees everything on exit.
+  motion setting the camera does not chase the ball, characters move less and particle counts drop.
+- **Performance.** At most 60 fps and about 1440p worth of pixels, 30 fps when idle, stopped when the window is
+  hidden. If frames keep running late it lowers resolution, then also drops shadows, thins particles and caps
+  at 30 fps (`quality.js`). Everything is freed on exit, and a lost WebGL context is rebuilt when it returns.
 - **Adding a game.** Besides the rules module, add a scene in `renderer/kids3d/scenes/` that registers
   `ShotLabKids3DScenes[id]`, its state in `events.js`, and the `<script>` tag. It needs a scene before it can
   be shown in 3D: an unknown id falls back to the rocket.
