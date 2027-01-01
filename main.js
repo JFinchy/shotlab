@@ -658,7 +658,10 @@ function sanitizeLocalFeelId(val) {
 }
 
 // Kids Zone defaults + sanitizers live in engine/kids_state.js (pure, unit-tested without Electron).
-const { defaultKidsState, sanitizeKidsState } = require('./engine/kids_state');
+const {
+  defaultKidsState, sanitizeKidsState, migrateKidsState, openKidsWindow, closeKidsWindow, isInKidsWindow, csvPrint,
+  MAX_QUARANTINE, MAX_CSV_PRINTS, KIDS_EXIT_GRACE_MS,
+} = require('./engine/kids_state');
 
 function loadKidsState() {
   try {
@@ -667,7 +670,10 @@ function loadKidsState() {
       return;
     }
     const raw = JSON.parse(fs.readFileSync(KIDS_STATE_PATH, 'utf8'));
-    runtime.kidsState = sanitizeKidsState(raw, defaultKidsState());
+    runtime.kidsState = sanitizeKidsState(migrateKidsState(raw), defaultKidsState());
+    // Quit or crashed with Kids Zone on: its window ends at the last thing it saved.
+    const lastSave = fs.statSync(KIDS_STATE_PATH).mtimeMs;
+    runtime.kidsState.windows = closeKidsWindow(runtime.kidsState.windows, lastSave + KIDS_EXIT_GRACE_MS);
   } catch (err) {
     console.warn('[ShotLab] Could not load kids_state.json:', err.message);
     runtime.kidsState = defaultKidsState();
@@ -687,7 +693,34 @@ function saveKidsState() {
 
 function isQuarantinedKidsShot(raw) {
   const qSet = new Set(runtime.kidsState?.quarantineIds || []);
-  return engine.isKidsZoneRawShot(raw, qSet);
+  return engine.isKidsZoneRawShot(raw, qSet)
+    || Boolean(raw && isInKidsWindow(runtime.kidsState?.windows, raw.ts || raw.timestamp));
+}
+
+/** The one place Kids Zone is switched on or off, so the time it was on is always on record. */
+function setKidsFlag(on) {
+  runtime.kidsMode = on;
+  if (!runtime.kidsState) runtime.kidsState = defaultKidsState();
+  const prev = runtime.kidsState.windows;
+  const next = on ? openKidsWindow(prev, Date.now()) : closeKidsWindow(prev, Date.now() + KIDS_EXIT_GRACE_MS);
+  if (next !== prev) {
+    runtime.kidsState.windows = next;
+    saveKidsState();
+  }
+}
+
+/** Kids state as the renderer sees it: without the bookkeeping, which can run to thousands of entries. */
+function publicKidsState() {
+  const { quarantineIds, windows, csvPrints, ...rest } = runtime.kidsState || defaultKidsState();
+  return rest;
+}
+
+/** A Kids Zone row from a watched CSV: remember it, so re-reading the file never imports it as practice. */
+function handleKidsCsvRow(row) {
+  if (!runtime.kidsState) runtime.kidsState = defaultKidsState();
+  runtime.kidsState.csvPrints = [...(runtime.kidsState.csvPrints || []), csvPrint(row)].slice(-MAX_CSV_PRINTS);
+  saveKidsState();
+  return handleKidsShot(row);
 }
 
 function recordKidsQuarantineTs(ts) {
@@ -695,7 +728,7 @@ function recordKidsQuarantineTs(ts) {
   if (!runtime.kidsState) runtime.kidsState = defaultKidsState();
   const prev = Array.isArray(runtime.kidsState.quarantineIds) ? runtime.kidsState.quarantineIds : [];
   if (!prev.includes(ts)) {
-    runtime.kidsState.quarantineIds = [...prev, ts].slice(-500);
+    runtime.kidsState.quarantineIds = [...prev, ts].slice(-MAX_QUARANTINE);
     saveKidsState();
   }
 }
@@ -709,13 +742,16 @@ function handleKidsShot(rawDoc) {
     ? rawDoc.ts : '';
   if (kidsTs) {
     if (kidsHandledTs.has(kidsTs)) return null;
-    kidsHandledTs.add(kidsTs);
-    if (kidsHandledTs.size > 500) kidsHandledTs.delete(kidsHandledTs.values().next().value);
   }
   if (rawDoc && typeof rawDoc === 'object' && rawDoc.source !== 'manual' && typeof rawDoc.ts === 'string' && rawDoc.ts) {
     recordKidsQuarantineTs(rawDoc.ts);
   }
   const kidShot = engine.analyzeKidsShot(rawDoc);
+  // Only a shot that could be scored counts as handled: a fuller re-send of a partial one still gets through.
+  if (kidShot && kidsTs) {
+    kidsHandledTs.add(kidsTs);
+    if (kidsHandledTs.size > 500) kidsHandledTs.delete(kidsHandledTs.values().next().value);
+  }
   if (kidShot && mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('shotlab:kids-shot', kidShot);
   }
@@ -1725,7 +1761,7 @@ function getSnapshot() {
     bridgePipeline: runtime.bridgeConnected ? runtime.bridgePipeline : null,
     kidsMode: Boolean(runtime.kidsMode),
     shotRoutingMode: runtime.shotRoutingMode,
-    kidsState: runtime.kidsState || defaultKidsState(),
+    kidsState: publicKidsState(),
     faultAlert,
     sessionStats: computeSessionStats(runtime.shots),
   };
@@ -1957,10 +1993,10 @@ function triggerGsproClubSwitch(targetClub) {
 
 function ingestRawShot(
   rawShot,
-  { select = true, allowAutoSwitch = true, silent = false, isDemo = false, isPreviewSeed = false } = {}
+  { select = true, allowAutoSwitch = true, silent = false, isDemo = false, isPreviewSeed = false, isResend = false } = {}
 ) {
   if (!rawShot || typeof rawShot !== 'object') return null;
-  if (!isDemo && !isPreviewSeed && (runtime.kidsMode || isQuarantinedKidsShot(rawShot) || runtime.shotRoutingMode === 'gamelab_arcade' || isQuarantinedGameLabShot(rawShot, getGameLabQuarantineSet()))) {
+  if (!isDemo && !isPreviewSeed && !isResend && (runtime.kidsMode || isQuarantinedKidsShot(rawShot) || runtime.shotRoutingMode === 'gamelab_arcade' || isQuarantinedGameLabShot(rawShot, getGameLabQuarantineSet()))) {
     return null;
   }
   const stableTs = rawShot.ts || rawShot.timestamp || new Date().toISOString();
@@ -2153,7 +2189,19 @@ function ingestRawShot(
  * Route a live shot (from the companion bridge's SSE stream or POST /api/ingest/shot) to whichever mode
  * owns it: Kids Zone, the Game Lab arcade, or the adult analysis pipeline.
  */
+/** A source sends a shot again (same time, same ball) when club data arrives after the ball data. */
+function isResendOfPracticeShot(doc) {
+  const ts = doc?.ts;
+  if (!ts) return false;
+  const speed = Number(doc.ball?.speed ?? doc.ball_speed ?? doc.ballSpeed ?? doc.BallData?.Speed);
+  return runtime.shots.some((s) => !s.isDemo && !s.isPreviewSeed && s.ts === ts && Math.abs((s.metrics.ballSpeed ?? -999) - speed) < 0.05);
+}
+
 function routeIncomingShot(doc) {
+  // Club data for a practice shot hit just before switching modes still belongs to that shot.
+  if ((runtime.kidsMode || runtime.shotRoutingMode === 'gamelab_arcade') && isResendOfPracticeShot(doc)) {
+    return { route: 'analysis', result: ingestRawShot(doc, { select: false, allowAutoSwitch: false, isResend: true }) };
+  }
   if (runtime.kidsMode || isQuarantinedKidsShot(doc)) {
     return { route: 'kids', result: handleKidsShot(doc) };
   }
@@ -3159,17 +3207,19 @@ function stopCsvWatcher() {
 function importFsxCsvFile(filePath, watch = false) {
   const text = fs.readFileSync(filePath, 'utf8');
   const parsed = engine.parseFsxCsv(text);
+  const kidsRows = new Set(runtime.kidsState?.csvPrints || []);
   for (const s of parsed) {
+    if (kidsRows.has(csvPrint(s))) continue;
     ingestRawShot(s, { select: true, allowAutoSwitch: false, silent: true });
   }
   runtime.lastCsvLineCount = parsed.length;
-  runtime.lastCsvSingleFingerprint = parsed.length === 1 ? JSON.stringify(parsed[0]) : null;
+  runtime.lastCsvSingleFingerprint = parsed.length === 1 ? csvPrint(parsed[0]) : null;
   notifyAll('state');
 
   if (watch) {
     stopCsvWatcher();
     runtime.watchedCsvPath = filePath;
-    runtime.lastCsvSingleFingerprint = parsed.length === 1 ? JSON.stringify(parsed[0]) : null;
+    runtime.lastCsvSingleFingerprint = parsed.length === 1 ? csvPrint(parsed[0]) : null;
     const watchDir = path.dirname(filePath);
     const targetName = path.basename(filePath).toLowerCase();
 
@@ -3188,8 +3238,8 @@ function importFsxCsvFile(filePath, watch = false) {
           if (fresh.length > runtime.lastCsvLineCount) {
             const added = fresh.slice(runtime.lastCsvLineCount);
             for (let i = 0; i < added.length; i += 1) {
-              if (runtime.kidsMode) {
-                handleKidsShot(added[i]);
+              if (runtime.kidsMode || isQuarantinedKidsShot(added[i])) {
+                handleKidsCsvRow(added[i]);
               } else if (runtime.shotRoutingMode === 'gamelab_arcade') {
                 handleGameLabArcadeShot(added[i]);
               } else {
@@ -3202,17 +3252,17 @@ function importFsxCsvFile(filePath, watch = false) {
             }
           } else if (fresh.length === 1) {
             // FSX 2020 LastShot.csv overwrites with a single row every strike; fingerprint to avoid dupes
-            const fp = JSON.stringify(fresh[0]);
+            const fp = csvPrint(fresh[0]);
             if (fp !== runtime.lastCsvSingleFingerprint) {
               runtime.lastCsvSingleFingerprint = fp;
-              if (runtime.kidsMode) handleKidsShot(fresh[0]);
+              if (runtime.kidsMode || isQuarantinedKidsShot(fresh[0])) handleKidsCsvRow(fresh[0]);
               else if (runtime.shotRoutingMode === 'gamelab_arcade') handleGameLabArcadeShot(fresh[0]);
               else ingestRawShot(fresh[0], { select: true, allowAutoSwitch: false });
             }
           } else if (fresh.length < runtime.lastCsvLineCount) {
             // File was truncated / rotated into a new session
             const latest = fresh[fresh.length - 1];
-            if (runtime.kidsMode) handleKidsShot(latest);
+            if (runtime.kidsMode || isQuarantinedKidsShot(latest)) handleKidsCsvRow(latest);
             else if (runtime.shotRoutingMode === 'gamelab_arcade') handleGameLabArcadeShot(latest);
             else ingestRawShot(latest, { select: true, allowAutoSwitch: false });
           }
@@ -3230,6 +3280,41 @@ function importFsxCsvFile(filePath, watch = false) {
     notifyAll('state');
   }
   return parsed.length;
+}
+
+/** Switch Kids Zone on or off; off goes back to whatever was routing shots before. */
+function applyKidsMode(next) {
+  if (next) {
+    if (!runtime.kidsMode && runtime.shotRoutingMode !== 'kids') {
+      runtime.preKidsRoutingMode = VALID_SHOT_ROUTING_MODES.has(runtime.shotRoutingMode) ? runtime.shotRoutingMode : 'practice';
+    }
+    setKidsFlag(true);
+    runtime.shotRoutingMode = 'kids';
+    pushContextToSimWatch({ sessionId: 'kids_zone', drillId: 'kids-zone', feelId: null });
+  } else {
+    const prevMode = (runtime.preKidsRoutingMode && VALID_SHOT_ROUTING_MODES.has(runtime.preKidsRoutingMode) && runtime.preKidsRoutingMode !== 'kids')
+      ? runtime.preKidsRoutingMode
+      : 'practice';
+    runtime.preKidsRoutingMode = 'practice';
+    setKidsFlag(false);
+    runtime.shotRoutingMode = runtime.shotRoutingMode === 'kids' ? prevMode : runtime.shotRoutingMode;
+    if (runtime.shotRoutingMode === 'gamelab_arcade') {
+      pushContextToSimWatch({ sessionId: 'gamelab_arcade', drillId: null, feelId: null });
+    } else {
+      pushContextToSimWatch({
+        sessionId: null,
+        drillId: runtime.settings.activeDrillId || null,
+        feelId: runtime.settings.activeFeelId || null,
+      });
+    }
+  }
+  notifyAll('state');
+  return {
+    ok: true,
+    kidsMode: runtime.kidsMode,
+    shotRoutingMode: runtime.shotRoutingMode,
+    kidsState: publicKidsState(),
+  };
 }
 
 // --------------------------------------------------------------------------- ShotLab v2 helpers
@@ -4948,7 +5033,7 @@ function setupIpc() {
       runtime.preKidsRoutingMode = 'practice';
     }
     runtime.shotRoutingMode = nextMode;
-    runtime.kidsMode = nextMode === 'kids';
+    setKidsFlag(nextMode === 'kids');
     if (nextMode === 'kids') {
       pushContextToSimWatch({ sessionId: 'kids_zone', drillId: 'kids-zone', feelId: null });
     } else if (nextMode === 'gamelab_arcade') {
@@ -4972,48 +5057,17 @@ function setupIpc() {
 
   ipcMain.handle('shotlab:save-gamelab-round', (_e, round) => saveGameLabRound(round));
 
-  ipcMain.handle('shotlab:set-kids-mode', (_e, enabled) => {
-    const next = Boolean(enabled);
-    if (next) {
-      if (!runtime.kidsMode && runtime.shotRoutingMode !== 'kids') {
-        runtime.preKidsRoutingMode = VALID_SHOT_ROUTING_MODES.has(runtime.shotRoutingMode) ? runtime.shotRoutingMode : 'practice';
-      }
-      runtime.kidsMode = true;
-      runtime.shotRoutingMode = 'kids';
-      pushContextToSimWatch({ sessionId: 'kids_zone', drillId: 'kids-zone', feelId: null });
-    } else {
-      const prevMode = (runtime.preKidsRoutingMode && VALID_SHOT_ROUTING_MODES.has(runtime.preKidsRoutingMode) && runtime.preKidsRoutingMode !== 'kids')
-        ? runtime.preKidsRoutingMode
-        : 'practice';
-      runtime.preKidsRoutingMode = 'practice';
-      runtime.kidsMode = false;
-      runtime.shotRoutingMode = runtime.shotRoutingMode === 'kids' ? prevMode : runtime.shotRoutingMode;
-      if (runtime.shotRoutingMode === 'gamelab_arcade') {
-        pushContextToSimWatch({ sessionId: 'gamelab_arcade', drillId: null, feelId: null });
-      } else {
-        pushContextToSimWatch({
-          sessionId: null,
-          drillId: runtime.settings.activeDrillId || null,
-          feelId: runtime.settings.activeFeelId || null,
-        });
-      }
-    }
-    notifyAll('state');
-    return {
-      ok: true,
-      kidsMode: runtime.kidsMode,
-      shotRoutingMode: runtime.shotRoutingMode,
-      kidsState: runtime.kidsState || defaultKidsState(),
-    };
-  });
+  ipcMain.handle('shotlab:set-kids-mode', (_e, enabled) => applyKidsMode(Boolean(enabled)));
 
-  ipcMain.handle('shotlab:get-kids-state', () => runtime.kidsState || defaultKidsState());
+  ipcMain.handle('shotlab:get-kids-state', () => publicKidsState());
 
   ipcMain.handle('shotlab:update-kids-state', (_e, patch) => {
-    runtime.kidsState = sanitizeKidsState(patch, runtime.kidsState || defaultKidsState());
+    // The bookkeeping is main's own: a patch from the page can never change it.
+    const { quarantineIds, windows, csvPrints, ...safePatch } = patch && typeof patch === 'object' ? patch : {};
+    runtime.kidsState = sanitizeKidsState(safePatch, runtime.kidsState || defaultKidsState());
     saveKidsState();
     notifyAll('state');
-    return runtime.kidsState;
+    return publicKidsState();
   });
 
   ipcMain.handle('shotlab:fire-kids-hit', (_e, opts = {}) => {
@@ -5067,7 +5121,7 @@ function setupIpc() {
   ipcMain.handle('shotlab:relaunch-app', async () => {
     delete process.env.SHOTLAB_LAUNCHED_BY;
     if (runtime.kidsMode || runtime.shotRoutingMode === 'gamelab_arcade') {
-      runtime.kidsMode = false;
+      setKidsFlag(false);
       runtime.shotRoutingMode = 'practice';
       runtime.preKidsRoutingMode = 'practice';
       try {
@@ -5159,6 +5213,8 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   mainWindow.webContents.on('did-finish-load', () => {
+    // A reloaded page starts on the practice screen, so Kids Zone must not stay on behind it.
+    if (runtime.kidsMode) applyKidsMode(false);
     // Seed one Tour Push Draw preview if no shots exist yet (replaced automatically when live shots arrive)
     if (runtime.shots.length === 0) {
       runtime.demoCounter += 1;
@@ -5177,7 +5233,7 @@ function createWindow() {
       replayOverlay = null;
     }
     if (runtime.kidsMode || runtime.shotRoutingMode === 'gamelab_arcade') {
-      runtime.kidsMode = false;
+      setKidsFlag(false);
       runtime.shotRoutingMode = 'practice';
       runtime.preKidsRoutingMode = 'practice';
       pendingContextCleanupPromise = pushContextToSimWatch({
@@ -5276,7 +5332,7 @@ if (!gotSingleInstanceLock) {
       ev.preventDefault();
       let cleanup = pendingContextCleanupPromise;
       if (!cleanup && (runtime.kidsMode || runtime.shotRoutingMode === 'gamelab_arcade')) {
-        runtime.kidsMode = false;
+        setKidsFlag(false);
         runtime.shotRoutingMode = 'practice';
         runtime.preKidsRoutingMode = 'practice';
         cleanup = pushContextToSimWatch({

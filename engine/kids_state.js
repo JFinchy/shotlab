@@ -11,6 +11,12 @@ const GAME_ID_RE = /^[a-z0-9-]{1,24}$/;
 const MAX_PLAYERS = 4;
 const MAX_BEST_KEYS = 12;
 const MAX_BADGE_IDS = 12;
+// Timestamps of Kids Zone shots. Generous: history re-syncs skip by these, so an evicted one would leak.
+const MAX_QUARANTINE = 5000;
+const MAX_WINDOWS = 400;
+const MAX_CSV_PRINTS = 2000;
+/** A ball hit just as Kids Zone is closed can arrive a moment later; it is still a kids shot. */
+const KIDS_EXIT_GRACE_MS = 4000;
 
 const isPlainObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 
@@ -41,7 +47,58 @@ function defaultKidsState() {
     badges: {},
     coachSkill: null,
     quarantineIds: [],
+    windows: [], // when Kids Zone was on: [{ from, to }] in epoch ms, `to` null while it still is
+    csvPrints: [], // Kids Zone rows seen in a watched CSV, which has no timestamps of its own
   };
+}
+
+// ---- when Kids Zone was on -------------------------------------------------
+
+function sanitizeWindows(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((w) => isPlainObj(w) && Number.isFinite(w.from) && (w.to === null || (Number.isFinite(w.to) && w.to >= w.from)))
+    .map((w) => ({ from: w.from, to: w.to }))
+    .slice(-MAX_WINDOWS);
+}
+
+/** Kids Zone switched on at `now`. Returns the same list when it was already on. */
+function openKidsWindow(windows, now) {
+  const list = sanitizeWindows(windows);
+  const last = list[list.length - 1];
+  if (last && last.to === null) return windows;
+  // Back within the grace period: carry on with the same window.
+  if (last && now <= last.to) return [...list.slice(0, -1), { from: last.from, to: null }];
+  return [...list, { from: now, to: null }].slice(-MAX_WINDOWS);
+}
+
+/** Close the open window, if any, at `until`. Returns the same list when none was open. */
+function closeKidsWindow(windows, until) {
+  const list = sanitizeWindows(windows);
+  const last = list[list.length - 1];
+  if (!last || last.to !== null) return windows;
+  return [...list.slice(0, -1), { from: last.from, to: Math.max(last.from, until) }];
+}
+
+/** Was a shot with timestamp `ts` (ISO text or epoch ms; `now` when it has none) hit during Kids Zone? */
+function isInKidsWindow(windows, ts, now = Date.now()) {
+  if (!Array.isArray(windows) || !windows.length) return false;
+  const t = ts === undefined || ts === null || ts === '' ? now : typeof ts === 'number' ? ts : Date.parse(ts);
+  if (!Number.isFinite(t)) return false;
+  return windows.some((w) => t >= w.from && (w.to === null || t <= w.to));
+}
+
+/** What identifies a CSV row: everything but `ts`, which the parser makes up on every read. */
+function csvPrint(row) {
+  const { ts, ...rest } = isPlainObj(row) ? row : {};
+  return JSON.stringify(rest);
+}
+
+/** State saved by the first Kids Zone had no grown-ups and no player kinds: add the grown-up. */
+function migrateKidsState(raw) {
+  if (!isPlainObj(raw) || !Array.isArray(raw.kids) || !raw.kids.length || raw.kids.length >= MAX_PLAYERS) return raw;
+  if (raw.kids.some((k) => isPlainObj(k) && k.kind !== undefined)) return raw;
+  return { ...raw, kids: [...raw.kids, { id: 'a1', name: 'Grown-up', kind: 'adult' }] };
 }
 
 /** Sanitize a player list (1-4). Returns null when the input has no usable players. */
@@ -180,8 +237,10 @@ function sanitizeKidsState(patch = {}, prev = defaultKidsState()) {
   else if (typeof p.coachSkill === 'string' && KNOWN_SKILL_IDS.includes(p.coachSkill)) next.coachSkill = p.coachSkill;
   else if (!KNOWN_SKILL_IDS.includes(next.coachSkill)) next.coachSkill = null;
   if (Array.isArray(p.quarantineIds)) {
-    next.quarantineIds = [...new Set(p.quarantineIds.filter((x) => typeof x === 'string' && x.length > 0))].slice(-500);
+    next.quarantineIds = [...new Set(p.quarantineIds.filter((x) => typeof x === 'string' && x.length > 0))].slice(-MAX_QUARANTINE);
   }
+  if (p.windows !== undefined) next.windows = sanitizeWindows(p.windows);
+  if (Array.isArray(p.csvPrints)) next.csvPrints = p.csvPrints.filter((x) => typeof x === 'string' && x.length < 600).slice(-MAX_CSV_PRINTS);
   return next;
 }
 
@@ -194,4 +253,12 @@ module.exports = {
   KNOWN_SKILL_IDS,
   isValidKidsGameId,
   MAX_PLAYERS,
+  openKidsWindow,
+  closeKidsWindow,
+  isInKidsWindow,
+  csvPrint,
+  migrateKidsState,
+  MAX_QUARANTINE,
+  MAX_CSV_PRINTS,
+  KIDS_EXIT_GRACE_MS,
 };

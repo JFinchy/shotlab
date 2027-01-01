@@ -5638,7 +5638,7 @@
     // or the grown-up the parent tapped as "up" (adultUpId) for this one shot.
     const who = KZ.resolveSwinger(kidsList, ks.activeTurnIdx || 0, kidShot, ks.adultUpId);
     const swinger = who.player || kidsList[0];
-    const gameId = ks.activeGame || 'rocket';
+    const gameId = KZ.hasGame(ks.activeGame) ? ks.activeGame : 'rocket';
     const bests = ks.playerBests || {};
 
     const EV = window.ShotLabKids3DEvents;
