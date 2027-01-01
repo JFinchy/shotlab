@@ -611,6 +611,8 @@ const runtime = {
   kidsMode: false, // Ephemeral: ALWAYS boots false so Dad's mode is default
   shotRoutingMode: 'practice', // Ephemeral: 'practice' | 'kids' | 'gamelab_solo' | 'gamelab_arcade'
   preKidsRoutingMode: 'practice', // Restored when exiting Kids Zone
+  startRoute: null, // Ephemeral: where the Start screen's highlighted tile would send the next ball
+  beforeStartClaim: null, // Ephemeral: what that ball changed, until the Start screen has followed it
   gameLabQuarantineIds: [], // Persisted timestamps of gamelab_arcade shots
   kidsState: null, // Persisted separately in shotlab/data/kids_state.json
   settings: {
@@ -699,17 +701,18 @@ function saveKidsState() {
 
 function isQuarantinedKidsShot(raw) {
   const qSet = new Set(runtime.kidsState?.quarantineIds || []);
+  // A CSV row's time is made up by the parser (`syntheticTs`), so it says nothing about when Kids Zone was on.
   return engine.isKidsZoneRawShot(raw, qSet)
-    || Boolean(raw && isInKidsWindow(runtime.kidsState?.windows, raw.ts || raw.timestamp));
+    || Boolean(raw && !raw.syntheticTs && isInKidsWindow(runtime.kidsState?.windows, raw.ts || raw.timestamp));
 }
 
 /** The one place Kids Zone is switched on or off, so the time it was on is always on record. */
-function setKidsFlag(on) {
+function setKidsFlag(on, { exitAt } = {}) {
   runtime.kidsMode = on;
   if (on) shotVideo.controller.hide('kids'); // a swing replay still up would cover the Kids Zone
   if (!runtime.kidsState) runtime.kidsState = defaultKidsState();
   const prev = runtime.kidsState.windows;
-  const next = on ? openKidsWindow(prev, Date.now()) : closeKidsWindow(prev, Date.now() + KIDS_EXIT_GRACE_MS);
+  const next = on ? openKidsWindow(prev, Date.now()) : closeKidsWindow(prev, exitAt ?? Date.now() + KIDS_EXIT_GRACE_MS);
   if (next !== prev) {
     runtime.kidsState.windows = next;
     saveKidsState();
@@ -2209,7 +2212,94 @@ function isResendOfPracticeShot(doc) {
   return runtime.shots.some((s) => !s.isDemo && !s.isPreviewSeed && s.ts === ts && Math.abs((s.metrics.ballSpeed ?? -999) - speed) < 0.05);
 }
 
-function routeIncomingShot(doc) {
+/** Send shots to `mode` from now on. `exitAt` ends a Kids Zone window without the usual exit grace. */
+function setShotRouting(mode, { exitAt } = {}) {
+  const nextMode = VALID_SHOT_ROUTING_MODES.has(mode) ? mode : 'practice';
+  if (nextMode === 'kids' && !runtime.kidsMode && runtime.shotRoutingMode !== 'kids') {
+    runtime.preKidsRoutingMode = VALID_SHOT_ROUTING_MODES.has(runtime.shotRoutingMode) ? runtime.shotRoutingMode : 'practice';
+  } else if (nextMode !== 'kids') {
+    runtime.preKidsRoutingMode = 'practice';
+  }
+  runtime.shotRoutingMode = nextMode;
+  setKidsFlag(nextMode === 'kids', { exitAt });
+  if (nextMode === 'kids') {
+    pushContextToSimWatch({ sessionId: 'kids_zone', drillId: 'kids-zone', feelId: null });
+  } else if (nextMode === 'gamelab_arcade') {
+    pushContextToSimWatch({ sessionId: 'gamelab_arcade', drillId: null, feelId: null });
+  } else {
+    pushContextToSimWatch({
+      sessionId: null,
+      drillId: runtime.settings.activeDrillId || null,
+      feelId: runtime.settings.activeFeelId || null,
+    });
+  }
+}
+
+/* The Start screen's highlighted tile is only a preview (`runtime.startRoute`): nothing changes until a new ball
+   arrives. That ball takes the tile's routing, with its sound and foam-ball switches, before it is recorded. */
+const START_SETTINGS = ['practiceMode', 'impactSound', 'gradeChime', 'audioCaddie'];
+const START_KIDS = ['soundOn', 'voiceOn'];
+
+function cleanStartRoute(route) {
+  if (!route || !VALID_SHOT_ROUTING_MODES.has(route.mode)) return null;
+  const pick = (from, keys, ok) => Object.fromEntries(keys.filter((k) => ok(from?.[k])).map((k) => [k, from[k]]));
+  return {
+    mode: route.mode,
+    settings: pick(route.settings, START_SETTINGS, (v) => typeof v === 'boolean' || VALID_PRACTICE_MODES.has(v)),
+    kids: pick(route.kids, START_KIDS, (v) => typeof v === 'boolean'),
+  };
+}
+
+function applyStartSwitches({ settings, kids }) {
+  if (Object.keys(settings).length) {
+    Object.assign(runtime.settings, settings);
+    savePersistedState();
+  }
+  if (Object.keys(kids).length) {
+    runtime.kidsState = sanitizeKidsState(kids, runtime.kidsState || defaultKidsState());
+    saveKidsState();
+  }
+}
+
+/** A new ball while the Start screen is up: switch to the highlighted tile. Returns the ball to route. */
+/** A reloaded page starts on the practice screen, so nothing else may keep taking the balls. */
+function resetRoutingForNewPage() {
+  runtime.startRoute = null;
+  runtime.beforeStartClaim = null;
+  if (runtime.kidsMode) applyKidsMode(false);
+  if (runtime.shotRoutingMode !== 'practice') setShotRouting('practice');
+}
+
+function claimStartRoute(doc, at = Date.parse(doc?.ts)) {
+  const route = runtime.startRoute;
+  if (!route) return doc;
+  const before = runtime.beforeStartClaim || {
+    mode: runtime.shotRoutingMode,
+    settings: Object.fromEntries(Object.keys(route.settings).map((k) => [k, runtime.settings[k]])),
+    kids: Object.fromEntries(Object.keys(route.kids).map((k) => [k, runtime.kidsState?.[k]])),
+  };
+  runtime.beforeStartClaim = before;
+  applyStartSwitches(route);
+  const moved = route.mode !== runtime.shotRoutingMode || (route.mode === 'kids') !== runtime.kidsMode;
+  // This ball belongs to the new tile, so a Kids Zone window ends just before it.
+  if (moved) setShotRouting(route.mode, { exitAt: Math.min(Date.now(), Number.isFinite(at) ? at : Date.now()) - 1 });
+  notifyAll('state');
+  // The source may still tag the ball with the mode it was in.
+  const stale = (doc?.session_id === 'kids_zone' && route.mode !== 'kids')
+    || (doc?.session_id === 'gamelab_arcade' && route.mode !== 'gamelab_arcade');
+  if (!stale) return doc;
+  const { session_id, drill_id, ...rest } = doc;
+  return String(drill_id || '').startsWith('kids-') || drill_id === undefined ? rest : { ...rest, drill_id };
+}
+
+/** Club data for a ball already handled arrives again with the same time: it must not claim anything. */
+function isHandledShot(doc) {
+  const ts = doc?.ts;
+  return typeof ts === 'string' && (kidsHandledTs.has(ts) || gameLabHandledTs.has(ts) || isResendOfPracticeShot(doc));
+}
+
+function routeIncomingShot(incoming) {
+  const doc = isHandledShot(incoming) ? incoming : claimStartRoute(incoming);
   // Club data for a practice shot hit just before switching modes still belongs to that shot.
   if ((runtime.kidsMode || runtime.shotRoutingMode === 'gamelab_arcade') && isResendOfPracticeShot(doc)) {
     return { route: 'analysis', result: ingestRawShot(doc, { select: false, allowAutoSwitch: false, isResend: true }) };
@@ -3220,6 +3310,14 @@ function stopCsvWatcher() {
   runtime.lastCsvSingleFingerprint = null;
 }
 
+/** A row just added to the watched CSV. It has no time of its own: it was hit now. */
+function routeCsvRow(row, opts) {
+  claimStartRoute(row, Date.now());
+  if (runtime.kidsMode || isQuarantinedKidsShot(row) || isInKidsWindow(runtime.kidsState?.windows, Date.now())) handleKidsCsvRow(row);
+  else if (runtime.shotRoutingMode === 'gamelab_arcade') handleGameLabArcadeShot(row);
+  else ingestRawShot(row, opts);
+}
+
 function importFsxCsvFile(filePath, watch = false) {
   const text = fs.readFileSync(filePath, 'utf8');
   const parsed = engine.parseFsxCsv(text);
@@ -3254,33 +3352,18 @@ function importFsxCsvFile(filePath, watch = false) {
           if (fresh.length > runtime.lastCsvLineCount) {
             const added = fresh.slice(runtime.lastCsvLineCount);
             for (let i = 0; i < added.length; i += 1) {
-              if (runtime.kidsMode || isQuarantinedKidsShot(added[i])) {
-                handleKidsCsvRow(added[i]);
-              } else if (runtime.shotRoutingMode === 'gamelab_arcade') {
-                handleGameLabArcadeShot(added[i]);
-              } else {
-                ingestRawShot(added[i], {
-                  select: true,
-                  allowAutoSwitch: false,
-                  silent: i < added.length - 1,
-                });
-              }
+              routeCsvRow(added[i], { select: true, allowAutoSwitch: false, silent: i < added.length - 1 });
             }
           } else if (fresh.length === 1) {
             // FSX 2020 LastShot.csv overwrites with a single row every strike; fingerprint to avoid dupes
             const fp = csvPrint(fresh[0]);
             if (fp !== runtime.lastCsvSingleFingerprint) {
               runtime.lastCsvSingleFingerprint = fp;
-              if (runtime.kidsMode || isQuarantinedKidsShot(fresh[0])) handleKidsCsvRow(fresh[0]);
-              else if (runtime.shotRoutingMode === 'gamelab_arcade') handleGameLabArcadeShot(fresh[0]);
-              else ingestRawShot(fresh[0], { select: true, allowAutoSwitch: false });
+              routeCsvRow(fresh[0], { select: true, allowAutoSwitch: false });
             }
           } else if (fresh.length < runtime.lastCsvLineCount) {
             // File was truncated / rotated into a new session
-            const latest = fresh[fresh.length - 1];
-            if (runtime.kidsMode || isQuarantinedKidsShot(latest)) handleKidsCsvRow(latest);
-            else if (runtime.shotRoutingMode === 'gamelab_arcade') handleGameLabArcadeShot(latest);
-            else ingestRawShot(latest, { select: true, allowAutoSwitch: false });
+            routeCsvRow(fresh[fresh.length - 1], { select: true, allowAutoSwitch: false });
           }
           runtime.lastCsvLineCount = fresh.length;
         } catch {
@@ -5045,31 +5128,28 @@ function setupIpc() {
   });
 
   ipcMain.handle('shotlab:set-shot-routing-mode', (_e, mode) => {
-    const nextMode = VALID_SHOT_ROUTING_MODES.has(mode) ? mode : 'practice';
-    if (nextMode === 'kids' && !runtime.kidsMode && runtime.shotRoutingMode !== 'kids') {
-      runtime.preKidsRoutingMode = VALID_SHOT_ROUTING_MODES.has(runtime.shotRoutingMode) ? runtime.shotRoutingMode : 'practice';
-    } else if (nextMode !== 'kids') {
-      runtime.preKidsRoutingMode = 'practice';
-    }
-    runtime.shotRoutingMode = nextMode;
-    setKidsFlag(nextMode === 'kids');
-    if (nextMode === 'kids') {
-      pushContextToSimWatch({ sessionId: 'kids_zone', drillId: 'kids-zone', feelId: null });
-    } else if (nextMode === 'gamelab_arcade') {
-      pushContextToSimWatch({ sessionId: 'gamelab_arcade', drillId: null, feelId: null });
-    } else {
-      pushContextToSimWatch({
-        sessionId: null,
-        drillId: runtime.settings.activeDrillId || null,
-        feelId: runtime.settings.activeFeelId || null,
-      });
-    }
+    setShotRouting(mode);
     notifyAll('state');
     return {
       ok: true,
       shotRoutingMode: runtime.shotRoutingMode,
       kidsMode: runtime.kidsMode,
     };
+  });
+
+  // The Start screen's highlighted tile ({ mode, settings, kids }), or null once it closes. `dismissed` means it
+  // closed without following a ball, so anything a ball changed (a tap, say) is put back.
+  ipcMain.handle('shotlab:set-start-route', (_e, route, dismissed) => {
+    runtime.startRoute = cleanStartRoute(route);
+    if (runtime.startRoute) return true;
+    const before = runtime.beforeStartClaim;
+    runtime.beforeStartClaim = null;
+    if (before && dismissed) {
+      applyStartSwitches(before);
+      setShotRouting(before.mode);
+      notifyAll('state');
+    }
+    return true;
   });
 
   ipcMain.handle('shotlab:get-gamelab-rounds', () => ({ rounds: loadGameLabRounds() }));
@@ -5232,8 +5312,7 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   mainWindow.webContents.on('did-finish-load', () => {
-    // A reloaded page starts on the practice screen, so Kids Zone must not stay on behind it.
-    if (runtime.kidsMode) applyKidsMode(false);
+    resetRoutingForNewPage();
     // Seed one Tour Push Draw preview if no shots exist yet (replaced automatically when live shots arrive)
     if (runtime.shots.length === 0) {
       runtime.demoCounter += 1;

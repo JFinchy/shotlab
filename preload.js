@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('shotlabAPI', {
   setSwingPhase: (opts) => ipcRenderer.invoke('shotlab:set-swing-phase', opts),
 
   // Game Lab Arcade Isolation & Multi-Player Leaderboard
+  setStartRoute: (route, dismissed) => ipcRenderer.invoke('shotlab:set-start-route', route, dismissed),
   setShotRoutingMode: (mode) => ipcRenderer.invoke('shotlab:set-shot-routing-mode', mode),
   getGameLabRounds: () => ipcRenderer.invoke('shotlab:get-gamelab-rounds'),
   saveGameLabRound: (round) => ipcRenderer.invoke('shotlab:save-gamelab-round', round),

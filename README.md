@@ -79,7 +79,12 @@ Flipping Floater, Early Cast, Toe / Heel / Thin / Fat strikes, Tour Push Draw, P
 
 ShotLab opens by asking what you are doing today: Practice, Work on my swing, Play the course, Family scramble,
 Kids Zone or Short game. Your last choice is already selected, so **Enter** gets you going. If a ball is hit while the
-screen is up, that activity starts and the shot is recorded as usual.
+screen is up, the highlighted activity starts and the shot is recorded as usual. Just looking through the tiles
+changes nothing.
+
+- The course and the scramble each keep their own round: switching tiles brings it back where it was. **New round** on
+  the tile starts over, after asking once.
+- A view picked in the big screen's **Playlist** drawer stays that activity's default.
 
 - Each activity remembers what goes on the TV and its sound, voice, foam-ball and replay switches. A tile shows the six
   used most, with the rest behind **More**. Flip a chip to change it for today; **Save as my default** keeps it. What you

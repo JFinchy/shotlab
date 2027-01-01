@@ -29,7 +29,7 @@
   let lastReadings = null;   // the app's switches at the last look, to tell what someone changed
   let seenShot = null;
   const seenLive = new Set(); // game and Kids shots, so a late re-send is not a new ball
-  let armed = null;           // the shot route set for the highlighted tile
+  let confirmNew = null;      // the tile whose round "New round" asks once before discarding
   let replaySeen = false;
   let applying = 0;
   let queue = Promise.resolve();
@@ -169,6 +169,13 @@
     if (el && !el.classList.contains('active')) el.click();
   }
 
+  /** The round the course tile would show: a scramble does not replace it. */
+  const courseRound = () => window.shotlabRounds?.course() || {
+    gameMode: $('gl-mode-select')?.value === 'scramble' ? 'solo' : $('gl-mode-select')?.value,
+    courseId: $('gl-course-select')?.value,
+  };
+  const roundInProgress = (id) => (id === 'course' || id === 'scramble') && Boolean(window.shotlabRounds?.inProgress(id));
+
   function navigate(id) {
     if (id === 'kids') {
       if (!kidsOpen()) $('btn-kids-zone')?.click();
@@ -183,25 +190,30 @@
     clickTab('#gl-track-seg [data-gl-track="links"]');
     const mode = $('gl-mode-select');
     if (!mode) return;
-    // Only switch game when needed: changing it restarts the round.
-    const want = id === 'scramble' ? 'scramble' : (['scramble', 'ctp'].includes(mode.value) ? 'solo' : mode.value);
+    // Changing game puts the other round away and brings this one back as it was left.
+    const want = id === 'scramble' ? 'scramble' : courseRound().gameMode;
     if (mode.value !== want) {
       mode.value = want;
       mode.dispatchEvent(new Event('change'));
     }
   }
 
-  /** Send the next ball where activity `id` will be able to take it. */
-  async function armRouting(id) {
-    const courseId = $('gl-course-select')?.value;
+  /**
+   * Tell main what the highlighted tile would do with a ball. Nothing changes unless one arrives: see
+   * `claimStartRoute` in main.js.
+   */
+  function armRouting() {
+    if (!startOpen()) return;
+    const id = selected;
+    const course = courseRound();
     const route = S.routingFor(id, {
-      gameMode: $('gl-mode-select')?.value,
-      stadium: Boolean(window.ShotLabGolfGame?.getCourse?.(courseId)?.isStadiumCourse),
-      resume: id === current && !stale() && S.matchesUi(id, readUi()),
+      gameMode: course.gameMode,
+      stadium: Boolean(window.ShotLabGolfGame?.getCourse?.(course.courseId)?.isStadiumCourse),
     });
-    if (route === armed) return;
-    armed = route;
-    await api.setShotRoutingMode?.(route);
+    // Resuming what is on screen keeps its switches; anything else takes the tile's setup with the ball.
+    const resume = id === current && !stale() && S.matchesUi(id, readUi());
+    const switches = resume ? {} : S.claimSwitches(id, S.effectiveSetup(store, id, today()));
+    api.setStartRoute?.({ mode: route, ...switches });
   }
 
   /** Put the app into an activity. `present` also starts the big screen when the setup asks for it. */
@@ -226,16 +238,29 @@
     }
   }
 
-  function start(id) {
+  function start(id, { fresh = false } = {}) {
     const resume = id === current && !stale() && S.matchesUi(id, readUi());
     store = { ...store, lastActivity: id };
     save();
     closeStart();
-    run(() => {
-      if (!resume) return enter(id, { present: true });
-      setPresentation(false); // a big screen still up behind the tiles reopens on its first slide too
-      setPresentation(bigScreenWanted);
+    run(async () => {
+      if (resume) {
+        setPresentation(false); // a big screen still up behind the tiles reopens on its first slide too
+        setPresentation(bigScreenWanted);
+      } else await enter(id, { present: true });
+      if (fresh) window.shotlabRounds?.restart();
     });
+  }
+
+  /** Discarding a round in progress is asked once: the first press only changes the button. */
+  function newRound(id) {
+    if (confirmNew !== id) {
+      confirmNew = id;
+      renderStart();
+      return;
+    }
+    confirmNew = null;
+    start(id, { fresh: true });
   }
 
   function toggle(id, chipId) {
@@ -262,6 +287,7 @@
         await apply(target, next);
         if (tvChange && !startOpen()) setPresentation(patch.bigScreen);
       }
+      armRouting();
       render();
     });
   }
@@ -329,7 +355,8 @@
         ${groupHtml('On the TV', group('tv'))}
         ${groupHtml('Options', group('session') + more)}
         <div class="st-go">
-          <button type="button" class="st-go-btn" data-act="start" data-key="start">${playing ? 'Resume' : 'Start'}<kbd>Enter</kbd></button>
+          <button type="button" class="st-go-btn" data-act="start" data-key="start">${playing || roundInProgress(id) ? 'Resume' : 'Start'}<kbd>Enter</kbd></button>
+          ${roundInProgress(id) ? `<button type="button" class="st-save" data-act="new-round" data-key="new-round">${confirmNew === id ? 'Discard this round?<small>press again</small>' : 'New round'}</button>` : ''}
           ${differs ? '<button type="button" class="st-save" data-act="save" data-key="save">Save as my default<small>else just today</small></button>' : ''}
         </div>
         <span class="st-note" role="status"></span>`);
@@ -384,11 +411,14 @@
   const faceOf = (id) => startDlg.querySelector(`[data-face="${id}"]`);
 
   function select(id) {
-    if (id !== selected) tileMore = false;
+    if (id !== selected) {
+      tileMore = false;
+      confirmNew = null;
+    }
     selected = id;
     renderStart();
     faceOf(id).focus({ focusVisible: true });
-    run(() => armRouting(selected));
+    armRouting();
   }
 
   function openStart({ launch = false } = {}) {
@@ -396,31 +426,32 @@
     if (quickDlg.open) quickDlg.close();
     atLaunch = launch;
     tileMore = false;
+    confirmNew = null;
     bigScreenTouched = false;
     if (!launch) {
       current = S.detectActivity(readUi(), current || store.lastActivity);
       bigScreenWanted = presentationOpen();
     }
     selected = launch ? (store.lastActivity || 'practice') : current;
-    armed = snap?.shotRoutingMode || null;
     startDlg.showModal();
     select(selected);
     note('');
   }
 
-  function closeStart() {
+  /** `dismissed`: closed without following a ball, so main undoes anything one changed. */
+  function closeStart({ dismissed = false } = {}) {
     if (!startOpen()) return;
     atLaunch = false;
     startDlg.close();
+    api.setStartRoute?.(null, dismissed);
     document.activeElement?.blur?.(); // a stray Enter must not press whatever had focus before
   }
 
   /** Close without starting. A big screen flipped mid-session still takes effect. */
   function dismissStart() {
     const launching = atLaunch;
-    closeStart();
-    run(async () => {
-      await armRouting(current); // browsing the tiles must not move where balls go
+    closeStart({ dismissed: true });
+    run(() => {
       if (!launching && bigScreenTouched) setPresentation(bigScreenWanted);
     });
   }
@@ -582,6 +613,7 @@
       } else if (chip) toggle(selected, chip);
       else if (act === 'start') start(selected);
       else if (act === 'save') saveDefault(selected);
+      else if (act === 'new-round') newRound(selected);
       else if (act === 'close') dismissStart();
       else if (act === 'tile-more') {
         tileMore = !tileMore;
@@ -750,7 +782,19 @@
     render();
   }
 
-  window.ShotLabStartUi = { claimSnapshot, claimLiveShot, isOpen: startOpen };
+  /** The presentation's Setup drawer was used: its views are this activity's default now. */
+  function keepPresentation(cfg) {
+    if (!ready) return;
+    const id = S.detectActivity(readUi(), current || store.lastActivity);
+    const setup = S.setupFromPresentation(cfg);
+    const next = S.keepViews(store, id, setup, today());
+    if (next === store) return;
+    store = next;
+    if (lastReadings) lastReadings = { ...lastReadings, ...setup };
+    save();
+  }
+
+  window.ShotLabStartUi = { claimSnapshot, claimLiveShot, keepPresentation, isOpen: startOpen };
 
   async function init() {
     build();
@@ -781,6 +825,7 @@
     openStart({ launch: true });
     // Set up the last-used activity behind the tiles, so a swing taken now lands where it should.
     await run(() => enter(selected, { present: false }));
+    armRouting(); // the screen behind the tiles is set up now
     render();
   }
 

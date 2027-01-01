@@ -368,16 +368,35 @@
   }
 
   /**
-   * Where the app has to send the next ball so it reaches activity `id`. It is decided as the ball arrives, so
-   * the Start screen sets it for the highlighted tile. `course` describes the Game Lab: its game mode, whether the
-   * chosen course is the stadium, and whether the round on screen would be resumed rather than switched.
+   * Where a ball hit on the Start screen has to go so it reaches the highlighted activity `id`. `course` describes
+   * the round the course tile would show: its game mode, and whether its course is the stadium.
    */
-  function routingFor(id, { gameMode = 'solo', stadium = false, resume = false } = {}) {
+  function routingFor(id, { gameMode = 'solo', stadium = false } = {}) {
     if (id === 'kids') return 'kids';
     if (id === 'scramble') return 'gamelab_arcade';
     if (id !== 'course') return 'practice';
-    // Starting the course keeps the stadium, but swaps a scramble or Closest-to-Pin for a solo round.
-    return stadium || (resume && gameMode === 'ctp') ? 'gamelab_arcade' : 'gamelab_solo';
+    return stadium || gameMode === 'ctp' ? 'gamelab_arcade' : 'gamelab_solo';
+  }
+
+  /** The switches main has to apply before it records a ball claimed by activity `id`. */
+  function claimSwitches(id, setup) {
+    if (id === 'kids') return { settings: {}, kids: { soundOn: setup.sound, voiceOn: setup.voice } };
+    const settings = { impactSound: setup.impact, gradeChime: setup.chime, audioCaddie: setup.voice };
+    if (ACTIVITY_BY_ID[id].toggles.includes('quiet')) settings.practiceMode = setup.quiet ? 'almost' : 'real';
+    return { settings, kids: {} };
+  }
+
+  /** A view choice made in the presentation's Setup drawer is that activity's default from now on. */
+  function keepViews(state, id, setup, date) {
+    if (!ACTIVITY_BY_ID[id]?.views.length) return state;
+    const { views, layout, anchor } = cleanSetup(setup);
+    const picked = cleanSetup({ views, layout, anchor });
+    const changes = state.today.date === date ? { ...state.today.changes } : {};
+    if (changes[id]) {
+      changes[id] = { ...changes[id] };
+      for (const key of Object.keys(picked)) delete changes[id][key];
+    }
+    return { ...state, saved: { ...state.saved, [id]: { ...(state.saved[id] || {}), ...picked } }, today: { date, changes } };
   }
 
   const isRealShot = (s) => Boolean(s && !s.isDemo && !s.isPreviewSeed && !s.isTap);
@@ -457,6 +476,8 @@
     matchesUi,
     detectActivity,
     routingFor,
+    claimSwitches,
+    keepViews,
     isRealShot,
     arrivingShotId,
     shouldShowAtLaunch,

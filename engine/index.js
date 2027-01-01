@@ -823,7 +823,7 @@ function parseFsxCsv(csvText) {
     const faceVal = dirVal(col.face);
     const hasClubData = (cs !== null && cs > 20) || aoaVal !== null || pathVal !== null || faceVal !== null;
 
-    shots.push({
+    const row = {
       ts: new Date(Date.now() - (lines.length - i) * 1000).toISOString(),
       shot_num: shots.length + 1,
       club: col.club >= 0 ? normalizeGsproClubCode(cells[col.club]) : null,
@@ -841,7 +841,9 @@ function parseFsxCsv(csvText) {
       club_data: hasClubData
         ? { speed: cs && cs > 20 ? cs : null, aoa: aoaVal, path: pathVal, face: faceVal }
         : null,
-    });
+    };
+    // The export has no times: say so, without adding a field to the shot.
+    shots.push(Object.defineProperty(row, 'syntheticTs', { value: true }));
   }
   return shots;
 }

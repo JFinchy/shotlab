@@ -5811,8 +5811,8 @@
     window.ShotLabAudio?.stopSpeech?.();
     if (HAS_IPC && typeof api.setKidsMode === 'function') {
       const res = await api.setKidsMode(false);
-      // Only the course takes Game Lab shots. Browsing the Start screen's tiles can leave an arcade route to
-      // "go back to", which would keep the next practice balls out of the stats.
+      // Only the course takes Game Lab shots: Kids Zone opened from it may leave an arcade route to "go back
+      // to", which would keep the next practice balls out of the stats.
       if (res?.shotRoutingMode?.startsWith('gamelab') && activeMode !== 'gamelab' && !kidsZoneOpen) {
         await api.setShotRoutingMode?.('practice');
       }
@@ -7234,7 +7234,6 @@
         showToast,
         golfGameStore,
         onAim: () => presentationCtrl?.holdSlide?.(),
-        isRoutingHeld: () => Boolean(window.ShotLabStartUi?.isOpen()),
       })
     : null;
   gameLabCtrl?.init();
@@ -7271,6 +7270,7 @@
         },
         saveConfig: (presentation) => {
           if (state?.settings?.studio) state.settings.studio.presentation = presentation;
+          window.ShotLabStartUi?.keepPresentation(presentation);
           return api.updateStudioState({ presentation });
         },
         showToast,

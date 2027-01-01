@@ -127,8 +127,7 @@ test('a ball hit on the Start screen is routed to the highlighted tile', () => {
   assert.equal(S.routingFor('kids'), 'kids');
   assert.equal(S.routingFor('scramble', { gameMode: 'solo' }), 'gamelab_arcade');
   assert.equal(S.routingFor('course', { gameMode: 'scramble' }), 'gamelab_solo');
-  assert.equal(S.routingFor('course', { gameMode: 'ctp', resume: true }), 'gamelab_arcade');
-  assert.equal(S.routingFor('course', { gameMode: 'ctp' }), 'gamelab_solo', 'starting the course swaps to a solo round');
+  assert.equal(S.routingFor('course', { gameMode: 'ctp' }), 'gamelab_arcade');
   assert.equal(S.routingFor('course', { stadium: true }), 'gamelab_arcade');
   for (const id of ['practice', 'swing', 'short']) assert.equal(S.routingFor(id, { gameMode: 'scramble' }), 'practice', id);
 });
