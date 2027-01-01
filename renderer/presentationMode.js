@@ -491,9 +491,9 @@
             <span class="mono muted" id="pres-shot-ticker" style="font-size:12px;">Waiting for shot…</span>
           </div>
           <div class="flex-row" style="gap:6px;">
-            <button type="button" class="btn btn-xs" id="pres-btn-prev" title="Previous Slide [←]">◀ Prev</button>
+            <button type="button" class="btn btn-xs" id="pres-btn-prev" title="Previous Slide [←] (on the course, arrows aim)">◀ Prev</button>
             <button type="button" class="btn btn-xs btn-cyan" id="pres-btn-pause" title="Pause / Resume Cycling [Space]">❚❚ Pause</button>
-            <button type="button" class="btn btn-xs" id="pres-btn-next" title="Next Slide [→]">Next ▶</button>
+            <button type="button" class="btn btn-xs" id="pres-btn-next" title="Next Slide [→] (on the course, arrows aim)">Next ▶</button>
             <button type="button" class="btn btn-xs btn-amber" id="pres-btn-setup" title="Choose checked tiles, videos &amp; games [S]">⚙ Playlist</button>
             <button type="button" class="btn btn-xs btn-crimson" id="pres-btn-close" title="Exit Presentation Mode [Esc / V]">✕ Exit [Esc]</button>
           </div>
@@ -692,7 +692,7 @@
         if (shot?.scorecard?.cards?.some((c) => c.source === 'foam_na')) {
           // Foam balls: ball numbers are not real, so the ticker leaves them out like the tiles do.
           ticker.textContent = `${shot.activeClub} · Foam balls · Sc ${shot.scorecard.score ?? '—'}`;
-        } else if (shot) {
+        } else if (shot && !shot.isPreviewSeed) {
           const off = shot.flight?.offlineYds;
           const offTxt = typeof off === 'number' ? `${Math.abs(off).toFixed(1)}y ${off < 0 ? 'L' : 'R'}` : '—';
           ticker.textContent = `${shot.activeClub} · ${Math.round(shot.metrics?.effectiveCarry ?? shot.flight?.carryYds ?? 0)}y · ${offTxt} · Smash ${shot.metrics?.smash?.toFixed?.(2) ?? '—'} · Sc ${shot.scorecard?.score ?? '—'}`;
@@ -731,6 +731,8 @@
         else if (flightHoldActive) st.textContent = `${name} · Following ball flight…`;
         else if (slideId === 'swing_video' && cfg.triggerMode === 'storyboard') {
           st.textContent = `${name} · Loop ${Math.min(cfg.videoLoops, videoLoopsDone + 1)}/${cfg.videoLoops}`;
+        } else if (deck.rotatingSlides.length <= 1) {
+          st.textContent = name; // nothing to rotate to, so no timing to report
         } else {
           st.textContent = `${name} · ${cfg.dwellSec}s ${cfg.triggerMode === 'storyboard' ? 'Storyboard' : 'Timer'}`;
         }
@@ -855,7 +857,7 @@
         ? Math.max(cfg.dwellSec * 2, 16) * 1000
         : cfg.dwellSec * 1000;
       const pct = Math.min(100, (elapsed / Math.max(1000, maxWaitMs)) * 100);
-      if (bar) bar.style.width = `${pct.toFixed(1)}%`;
+      if (bar) bar.style.width = deck.rotatingSlides.length > 1 ? `${pct.toFixed(1)}%` : '0%';
 
       // Do not rotate away from the course while a result is held or a replay is running; afterwards the
       // next turn gets the slide's full time.
@@ -990,6 +992,8 @@
       jumpToSlide,
       togglePause,
       toggleSetupDrawer,
+      /** Someone is using the slide (aiming): give it its full time again. */
+      holdSlide: resetSlideClock,
       onShotArrived,
       onStateUpdate,
       getActiveSlideId: () => resolveDeck(currentConfig()).rotatingSlides[currentIdx] || null,

@@ -5525,6 +5525,7 @@
       ['H / Home', 'Start screen: what are you doing today? (arrows, Enter, 1–6, S save, Esc close)'],
       ['T', 'Show / hide quick panel: views, sound, voice, foam balls, replay'],
       ['V', 'Toggle Hands-Free Presentation Mode (Space Pause, ←/→ Slide, S Playlist)'],
+      ['Arrows / Enter', 'On the course, big screen too: aim (Shift for fine steps); Enter for the next hole'],
       ['Z / Ctrl+Z', 'Undo & Remove Last Shot from Logs'],
       ['L', 'Toggle Recent Shots Log Popover (10/pg)'],
       ['M', 'Toggle 10-Ft Mat Glance'],
@@ -6888,9 +6889,11 @@
         openDrawerWithDrill,
         showToast,
         golfGameStore,
+        onAim: () => presentationCtrl?.holdSlide?.(),
       })
     : null;
   gameLabCtrl?.init();
+  window.shotlabReplay = { cancel: () => Boolean(gameLabCtrl?.cancelReplay?.()) };
 
   presentationCtrl = window.ShotLabPresentation
     ? window.ShotLabPresentation.createPresentationController({

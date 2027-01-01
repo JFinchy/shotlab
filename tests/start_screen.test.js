@@ -91,7 +91,7 @@ test('chips: impact sound and grade chime are separate, Replay needs a companion
   assert.ok(ids('practice', { replayAvailable: true }).includes('replay'));
   assert.deepEqual(ids('kids', { replayAvailable: true }), ['sound', 'voice']);
   assert.ok(ids('practice', { all: true }).includes('view:game_3d'), 'More views offers every other slide');
-  const off = S.chipsFor('course', S.builtinSetup('course'));
+  const off = S.chipsFor('short', S.builtinSetup('short'));
   assert.ok(off.filter((c) => c.group === 'tv').every((c) => !c.on), 'nothing is on the TV with the big screen off');
 });
 
@@ -103,12 +103,24 @@ test('flipping chips', () => {
   const without = { ...practice, views: ['range_3d', 'delivery_3d', 'swing_video', 'hero_kpis'] };
   assert.deepEqual(S.toggleChip('practice', without, 'view:clubface_3d').views, practice.views);
   // Asking for a view turns the big screen on, and never drops that view.
-  assert.deepEqual(S.toggleChip('course', S.builtinSetup('course'), 'view:swing_video'), { bigScreen: true, views: S.builtinSetup('course').views });
+  assert.deepEqual(S.toggleChip('short', S.builtinSetup('short'), 'view:swing_video'), { bigScreen: true, views: S.builtinSetup('short').views });
   assert.equal(S.toggleChip('practice', { ...practice, views: ['hero_kpis'] }, 'view:hero_kpis'), null, 'one view stays');
   assert.deepEqual(S.toggleChip('practice', practice, 'preset:swing_fix').views, Pres.PRESENTATION_PRESETS.swing_fix.slides);
   assert.deepEqual(S.toggleChip('practice', practice, 'split'), { layout: 'split', anchor: 'range_3d', bigScreen: true });
   assert.equal(S.toggleChip('kids', S.builtinSetup('kids'), 'view:range_3d'), null);
   assert.equal(S.toggleChip('practice', practice, 'sound'), null);
+});
+
+test('the course and the scramble start on the big screen and stay on the course, unless the player saved otherwise', () => {
+  for (const id of ['course', 'scramble']) {
+    assert.equal(S.builtinSetup(id).bigScreen, true, id);
+    assert.deepEqual(S.builtinSetup(id).views, ['game_3d'], id);
+    const saved = { ...fresh(), saved: { [id]: { bigScreen: false, views: ['game_3d', 'hero_kpis'] } } };
+    const setup = S.effectiveSetup(saved, id, '2026-01-01');
+    assert.deepEqual([setup.bigScreen, setup.views], [false, ['game_3d', 'hero_kpis']], id);
+  }
+  // The short game has no slide that shows its target and grade.
+  assert.equal(S.builtinSetup('short').bigScreen, false);
 });
 
 test('which activity is on screen', () => {

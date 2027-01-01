@@ -40,15 +40,16 @@
       id: 'course', primary: ['bigScreen', 'view:game_3d', 'view:swing_video', 'impact', 'chime', 'quiet', 'voice'],
       name: 'Play the course', blurb: 'A round on your own.',
       views: ['game_3d', 'clubface_3d', 'swing_video', 'hero_kpis', 'dispersion'],
-      on: ['game_3d', 'clubface_3d', 'swing_video', 'hero_kpis'],
-      bigScreen: false, toggles: ['impact', 'chime', 'voice', 'quiet', 'replay'],
+      // The course stays on the TV, with the last shot's card; other views rotate in only when asked for.
+      on: ['game_3d'],
+      bigScreen: true, toggles: ['impact', 'chime', 'voice', 'quiet', 'replay'],
     },
     {
       id: 'scramble', primary: ['bigScreen', 'view:game_3d', 'view:hero_kpis', 'impact', 'voice', 'quiet', 'chime'],
       name: 'Family scramble', blurb: 'Everyone hits. Best ball plays.',
       views: ['game_3d', 'hero_kpis', 'swing_video', 'dispersion'],
-      on: ['game_3d', 'hero_kpis'],
-      bigScreen: false, toggles: ['impact', 'chime', 'voice', 'quiet', 'replay'],
+      on: ['game_3d'],
+      bigScreen: true, toggles: ['impact', 'chime', 'voice', 'quiet', 'replay'],
     },
     {
       id: 'kids', primary: ['sound', 'voice'],

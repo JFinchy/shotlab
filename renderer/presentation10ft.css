@@ -214,6 +214,17 @@
 .present-overlay .links-canvas-wrap .gl-vp-pill .vp-sub { font-size: 1em; }
 .present-overlay .links-canvas-wrap .gl-vp-meta-row .vp-sub { font-size: calc(var(--ft-u) * 3); font-weight: 900; color: #fff; }
 .present-overlay .links-canvas-wrap .gl-vp-meta-row span { font-size: max(0.75em, calc(var(--ft-u) * 1.3)); }
+.present-overlay .links-canvas-wrap .gl-vp-turn-only { display: flex; }
+.present-overlay .links-canvas-wrap .gl-vp-turn {
+  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.7em;
+  margin-top: calc(var(--ft-u) * 0.35); padding-top: calc(var(--ft-u) * 0.35);
+  border-top: 1px solid rgba(148, 163, 184, 0.35);
+  font-size: calc(var(--ft-u) * 2.2); font-weight: 800; color: #e2e8f0; white-space: nowrap;
+}
+.present-overlay .links-canvas-wrap .gl-vp-turn strong { font-size: 1.35em; font-weight: 900; }
+.present-overlay .links-canvas-wrap .gl-vp-turn .gl-vp-aim { color: #fff; }
+.present-overlay .links-canvas-wrap .gl-vp-turn .gl-vp-keys { font-size: 0.6em; color: #9fb3cc; }
+.present-overlay .links-canvas-wrap .gl-vp-turn span:empty { display: none; }
 .present-overlay .links-canvas-wrap .gl-vp-bot-stack { max-width: 82%; }
 .present-overlay .links-canvas-wrap .gl-vp-pill.shot,
 .present-overlay .links-canvas-wrap .gl-vp-pill.water { font-size: calc(var(--ft-u) * 4.2); font-weight: 900; }

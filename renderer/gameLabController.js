@@ -92,6 +92,7 @@
       showToast = () => {},
       golfGameStore = null,
       shotDwellMs = null,
+      onAim = () => {},
     } = deps;
 
     let activeTrack = 'links';
@@ -1647,8 +1648,17 @@
           : '';
         const flLie = fl ? String(fl.outcome === 'water' ? 'water' : (fl.outcome === 'holed' ? 'holed' : (fl.lie || fl.outcome || gs.lie || 'fairway'))).toLowerCase() : '';
 
+        const banner = getLastShotApi()?.turnBanner(gs);
+        const turnHtml = banner ? `
+              <div class="gl-vp-turn mono">
+                <strong${banner.color ? ` style="color:${esc(banner.color)};"` : ''}>${esc(banner.who)}</strong>
+                <span class="gl-vp-stroke">${esc(banner.shot)}</span>
+                <span class="gl-vp-aim">${esc(banner.aim)}</span>
+                <span class="gl-vp-keys">${esc(banner.hint)}</span>
+              </div>` : '';
+
         const vpLeftTop = is3dActive ? `
-          <div class="gl-vp-pill">
+          <div class="gl-vp-pill gl-vp-hole">
             <svg width="24" height="24" viewBox="0 0 22 22" aria-hidden="true">
               <circle cx="11" cy="11" r="9.5" fill="rgba(15,23,42,0.88)" stroke="rgba(56,189,248,0.5)" stroke-width="1.2"/>
               <g transform="rotate(${esc(windDeg)} 11 11)">
@@ -1662,12 +1672,15 @@
                 <span class="vp-sub">${esc(remTxt)} left</span>
                 <span class="gl-vp-elev ${elevCls}">${esc(elevTxt)}</span>
                 <span class="gl-vp-wind">${esc(hole.windLabel)}</span>
-              </div>
+              </div>${turnHtml}
             </div>
-          </div>` : '<div></div>';
+          </div>` : `
+          <div><div class="gl-vp-pill gl-vp-hole gl-vp-turn-only">
+            <div><div class="gl-vp-meta-row mono"><span class="vp-sub">${esc(remTxt)} left</span></div>${turnHtml}</div>
+          </div></div>`;
 
         const vpRightTop = `
-          <div class="gl-vp-pill mono">
+          <div class="gl-vp-pill gl-vp-tee mono">
             <span class="gl-tee-dot" style="background:${esc(activeTeePreset.color)};"></span>
             <span><strong>${esc(activeTeePreset.shortLabel)}</strong>${esc(ratingSlopeTxt)}</span>
             <span class="vp-sub">${esc(is3dActive ? `3D · ${camLabel}` : '2.5D Fallback')}</span>
@@ -1873,15 +1886,7 @@
             };
           }
           const nextBtn = $('mg-btn-next');
-          if (nextBtn) {
-            nextBtn.onclick = () => {
-              stopLinksAnim();
-              linksAnimFlightRef = null;
-              minimapAimTarget = null;
-              golfGameStore.nextHole();
-              renderLinks(getState(), false);
-            };
-          }
+          if (nextBtn) nextBtn.onclick = () => goToNextHole();
         }
       }
 
@@ -2553,6 +2558,21 @@
       return false;
     }
 
+    function goToNextHole() {
+      stopLinksAnim();
+      linksAnimFlightRef = null;
+      minimapAimTarget = null;
+      golfGameStore.nextHole();
+      renderLinks(getState(), false);
+    }
+
+    /** The presentation overlay, when the course is one of the views on it right now. */
+    function courseOnBigScreen() {
+      const ov = $('present-overlay');
+      const open = Boolean(ov?.classList && !ov.classList.contains('hidden'));
+      return open && ov.querySelector?.('.links-canvas-wrap') ? ov : null;
+    }
+
     function isGreenGridEffectivelyVisible() {
       const autoOn = Boolean(cameraMode === 'pin' || golfGameStore?.state?.lie === 'green');
       return greenGridOverride !== null ? greenGridOverride : autoOn;
@@ -2816,22 +2836,34 @@
             return;
           }
           const isArrow = k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown';
-          if (k !== 'm' && k !== 'g' && k !== 'f' && !isArrow) return;
+          // On the big screen the course takes the arrows (aim) and, once the hole is over, Enter.
+          const bigCourse = courseOnBigScreen();
+          const holed = golfGameStore?.state?.lie === 'holed';
+          const nextKey = k === 'enter' && Boolean(bigCourse) && holed && !ev.repeat && golfGameStore.state.gameMode !== 'ctp';
+          if (k !== 'm' && k !== 'g' && k !== 'f' && !isArrow && !nextKey) return;
           const tag = String(ev.target?.tagName || '').toUpperCase();
           if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || ev.target?.isContentEditable) return;
           if (typeof document !== 'undefined' && document.querySelector?.('dialog[open]')) return;
           const modeEl = $('mode-gamelab');
-          if (modeEl && modeEl.classList && !modeEl.classList.contains('active')) return;
+          if (!bigCourse && modeEl && modeEl.classList && !modeEl.classList.contains('active')) return;
           if (activeTrack !== 'links') return;
           const mgOv = $('mat-glance-overlay');
           if (mgOv && mgOv.classList && !mgOv.classList.contains('hidden')) return;
           const kzOv = $('kids-zone-overlay');
           if (kzOv && kzOv.classList && !kzOv.classList.contains('hidden')) return;
           const presOv = $('present-overlay');
-          if (presOv && presOv.classList && !presOv.classList.contains('hidden')) return;
+          if (presOv && presOv.classList && !presOv.classList.contains('hidden')) {
+            // Only aim and next-hole reach past the presentation; with the hole over, arrows change view.
+            if (!bigCourse || !(nextKey || (isArrow && !holed))) return;
+          }
           ev.preventDefault?.();
           ev.stopImmediatePropagation?.();
           ev.stopPropagation?.();
+          if (nextKey) {
+            goToNextHole();
+            return;
+          }
+          if (bigCourse) onAim();
           if (k === 'm') toggleMinimap();
           else if (k === 'g') toggleGreenGrid();
           else if (k === 'f') toggleFlyover();

@@ -73,11 +73,20 @@
       return compacted ? 'compact' : 'full';
     }
 
+    /** The course pills grow on the big screen: start the card below whatever is actually there. */
+    function pillTops() {
+      const below = (sel) => {
+        const pill = container.querySelector?.(sel);
+        return pill?.offsetHeight ? pill.offsetTop + pill.offsetHeight + 8 : 0;
+      };
+      return { left: Math.max(Logic.CARD_TOP.left, below('.gl-vp-hole')), right: Math.max(Logic.CARD_TOP.right, below('.gl-vp-tee')) };
+    }
+
     function setPosition(size, side, vert) {
       const corner = size !== 'strip';
       card.style.left = corner && side === 'left' ? '10px' : '';
       card.style.right = corner && side === 'right' ? '10px' : '';
-      card.style.top = corner && (size === 'full' || vert === 'top') ? `${Logic.cardRect({ size: 'full', w: 0 }, side, 'top', 0, 0).y}px` : '';
+      card.style.top = corner && (size === 'full' || vert === 'top') ? `${pillTops()[side]}px` : '';
       card.style.bottom = corner && (size === 'full' || vert === 'bottom') ? '40px' : '';
       if (corner && size !== 'full' && vert === 'top') card.style.bottom = 'auto';
       if (corner && size !== 'full' && vert === 'bottom') card.style.top = 'auto';
@@ -107,14 +116,14 @@
           setPosition(s, 'right', 'top');
           return { size: s, w: card.offsetWidth, h: card.offsetHeight };
         });
-        placement = Logic.choosePlacement({ points: env.sightPoints?.() || [], width, height, boxes, current: placement });
+        placement = Logic.choosePlacement({ points: env.sightPoints?.() || [], width, height, boxes, current: placement, tops: pillTops() });
         card.dataset.size = placement.size;
         setPosition(placement.size, placement.side, placement.vert);
         clearMinimap(placement.rect, height);
       } else {
         card.dataset.size = size;
         setPosition(size, placement.side, placement.vert);
-        clearMinimap(Logic.cardRect({ size, w: card.offsetWidth, h: card.offsetHeight }, placement.side, placement.vert, width, height), height);
+        clearMinimap(Logic.cardRect({ size, w: card.offsetWidth, h: card.offsetHeight }, placement.side, placement.vert, width, height, pillTops()), height);
       }
       card.dataset.expandable = String(!view.replaying && view.phase === 'ready');
       setText(button, view.replaying ? '■ Stop  [I]' : (card.dataset.size === 'full' ? '⟲ Replay last shot  [I]' : '⟲ Replay  [I]'));

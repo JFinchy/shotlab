@@ -84,6 +84,9 @@ screen is up, that activity starts and the shot is recorded as usual.
 - Each activity remembers what goes on the TV and its sound, voice, foam-ball and replay switches. A tile shows the six
   used most, with the rest behind **More**. Flip a chip to change it for today; **Save as my default** keeps it. What you
   set in **Settings** stays set.
+- **Play the course** and **Family scramble** start on the big screen and stay on the course, with the last shot's card.
+  The course names who is up and where they are aiming; the arrow keys aim, **Enter** goes to the next hole, **I**
+  replays the last shot. **Short game** starts on the desktop view, where its target and grade are.
 - **H** (or **Home**, or the logo) brings the screen back. **T** opens **Show / hide**, the same switches while you play.
 - Arrow keys, **Enter** and the number keys do everything, with a mouse as an alternative.
 - It stays out of the way if ShotLab restarts mid-session, and **Show when ShotLab opens** turns it off at launch.

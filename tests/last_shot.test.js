@@ -431,13 +431,71 @@ test('card: full for 6 s of the next turn, then compact; a click or [E] toggles;
 test('card: moves off the aim, and takes the minimap with it only when it would sit on it', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { card, el, container } = cardHarness([{ kind: 'target', x: 0.8, y: 0.4 }]);
-  container.querySelector = () => ({ offsetWidth: 136, offsetHeight: 216 });
+  container.querySelector = (sel) => (sel === '.gl-minimap' ? { offsetWidth: 136, offsetHeight: 216 } : null);
   card.render(view('ready'));
   assert.equal(el.style.left, '10px');
   assert.equal(container.classList.contains('ls-minimap-right'), true, 'the full card reaches the bottom left');
   t.mock.timers.tick(lastShot.COMPACT_AFTER_MS);
   assert.equal(container.classList.contains('ls-minimap-right'), false);
   card.dispose();
+});
+
+test('card: starts below the course pill when the big screen makes it taller', () => {
+  const { card, el, container } = cardHarness([{ kind: 'target', x: 0.8, y: 0.4 }]);
+  container.querySelector = (sel) => (sel === '.gl-vp-hole' ? { offsetTop: 16, offsetHeight: 200 } : null);
+  card.render(view('ready'));
+  assert.equal(el.style.left, '10px');
+  assert.equal(el.style.top, '224px');
+  card.dispose();
+});
+
+test('turn banner: who is up, which shot and where they aim', () => {
+  const store = scrambleStore();
+  assert.deepEqual(lastShot.turnBanner(store.state), { who: 'Player 1', color: '#22d3ee', shot: 'Stroke 1', aim: 'Aim straight', hint: 'Arrows aim' });
+  store.nudgeAimTarget(-5, 0);
+  assert.match(lastShot.turnBanner(store.state).aim, /^Aim 5 yd left · \d+ yd$/);
+  assert.equal(lastShot.aimText({ lie: 'green', aimTarget: { lateralYds: 1 / 3, carryYds: 4 } }), 'Aim 1 ft right · 12 ft');
+  assert.equal(lastShot.aimText({ aimOffsetDeg: -4 }), 'Aim 4° left');
+
+  store.setAim(0);
+  store.applyShot(iron(120));
+  assert.equal(lastShot.turnBanner(store.state).who, 'Player 2');
+  store.state.lie = 'holed';
+  assert.deepEqual(lastShot.turnBanner(store.state), { who: 'Hole complete', color: '', shot: '', aim: '', hint: 'Enter for the next hole' });
+  assert.equal(lastShot.turnBanner({ gameMode: 'ctp', ctpAttempts: 2, lie: 'holed' }).shot, 'Shot 3 of 10');
+});
+
+/** The controller harness with a presentation overlay that is showing the course. */
+function onBigScreen(dom) {
+  const overlay = makeEl('present-overlay');
+  overlay.querySelector = (sel) => (sel === '.links-canvas-wrap' ? {} : null);
+  dom.set('present-overlay', overlay);
+  return overlay;
+}
+
+test('controller: arrows aim the course on the big screen, and Enter starts the next hole', () => {
+  withController(({ store, press, dom }) => {
+    press('ArrowLeft');
+    assert.equal(store.state.aimTarget.lateralYds < 0, true, 'desktop aim still works');
+    store.setAim(0);
+
+    const overlay = onBigScreen(dom);
+    dom.get('mode-gamelab').classList.remove('active'); // presented from another tab
+    press('ArrowRight');
+    assert.equal(store.state.aimTarget.lateralYds > 0, true);
+
+    press('Enter');
+    assert.equal(store.state.holeIdx, 0, 'Enter does nothing mid-hole');
+    store.state.lie = 'holed';
+    press('Enter');
+    assert.equal(store.state.holeIdx, 1);
+
+    // Another slide showing: the arrows belong to the presentation again.
+    overlay.querySelector = () => null;
+    const aim = store.state.aimTarget;
+    press('ArrowRight');
+    assert.equal(store.state.aimTarget, aim);
+  });
 });
 
 /* ------------------------------------------------------------------ yards from a moved tee */

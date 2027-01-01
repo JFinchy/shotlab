@@ -938,6 +938,8 @@ dialog.studio-dlg::backdrop {
 .gl-vp-pill.shot { border-color: rgba(34, 211, 238, 0.46); gap: 8px; flex-wrap: wrap; }
 .gl-vp-pill.water { border-color: rgba(251, 113, 133, 0.58); gap: 8px; flex-wrap: wrap; }
 .gl-vp-meta-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+/* Who is up and where they aim: big screen only (the desktop view has its own panels for this). */
+.gl-vp-turn, .gl-vp-turn-only { display: none; }
 .gl-vp-elev {
   display: inline-flex; align-items: center; gap: 2px;
   padding: 1px 5px; border-radius: 5px; font-size: 10px; font-weight: 700;

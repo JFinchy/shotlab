@@ -459,7 +459,9 @@
   function onQuickKey(ev) {
     const key = ev.key;
     const low = key.toLowerCase();
-    if (key === 'Escape' || low === 't') {
+    if (key === 'Escape' && window.shotlabReplay?.cancel()) {
+      ev.preventDefault(); // Esc peels one layer at a time: the replay, then this panel, then the big screen
+    } else if (key === 'Escape' || low === 't') {
       ev.preventDefault();
       closeQuick();
     } else if (low === 'h' || key === 'Home') {

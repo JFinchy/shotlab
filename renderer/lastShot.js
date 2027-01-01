@@ -134,6 +134,38 @@
     };
   }
 
+  /** Where the player is aiming, in words. Feet on the green, yards elsewhere. */
+  function aimText(gs) {
+    const s = gs || {};
+    const t = s.aimTarget;
+    if (t) {
+      const onGreen = s.lie === 'green';
+      const unit = onGreen ? 'ft' : 'yd';
+      const per = onGreen ? 3 : 1;
+      const side = Math.round(Math.abs(num(t.lateralYds) || 0) * per);
+      const where = side ? `${side} ${unit} ${t.lateralYds < 0 ? 'left' : 'right'}` : 'straight';
+      return `Aim ${where} · ${Math.round((num(t.carryYds) || 0) * per)} ${unit}`;
+    }
+    const deg = num(s.aimOffsetDeg) || 0;
+    return deg ? `Aim ${Math.abs(deg)}° ${deg < 0 ? 'left' : 'right'}` : 'Aim straight';
+  }
+
+  /** What someone standing on the mat needs to know before swinging: who is up, which shot, where they aim. */
+  function turnBanner(gs) {
+    const s = gs || {};
+    const done = (who, hint) => ({ who, color: '', shot: '', aim: '', hint });
+    if (s.gameMode === 'ctp' && s.ctpComplete) return done('Closest to pin complete', '');
+    if (s.gameMode !== 'ctp' && s.lie === 'holed') return done('Hole complete', 'Enter for the next hole');
+    const turn = turnFromState(s);
+    return {
+      who: turn.player ? String(turn.player.name || '') : 'Your shot',
+      color: turn.player ? String(turn.player.color || '') : '',
+      shot: s.gameMode === 'ctp' ? `Shot ${(s.ctpAttempts || 0) + 1} of ${s.ctpMaxAttempts || 10}` : `Stroke ${(s.strokeNum || 0) + 1}`,
+      aim: aimText(s),
+      hint: 'Arrows aim',
+    };
+  }
+
   /** Read the current turn out of a golf store state. */
   function turnFromState(gs) {
     const s = gs || {};
@@ -162,12 +194,13 @@
 
   /* ---------------------------------------------------------------- where the card sits */
 
-  function cardRect(box, side, vert, width, height) {
+  /** `tops` = the room to leave for the course pills, when they are taller than usual. */
+  function cardRect(box, side, vert, width, height, tops = CARD_TOP) {
     const w = box.w;
     const x = side === 'left' ? CARD_EDGE : width - CARD_EDGE - w;
     // The full card fills the side; smaller ones sit in a corner.
-    if (box.size === 'full') return { x, y: CARD_TOP[side], w, h: Math.max(0, height - CARD_TOP[side] - CARD_BOTTOM) };
-    return { x, y: vert === 'top' ? CARD_TOP[side] : height - CARD_BOTTOM - box.h, w, h: box.h };
+    if (box.size === 'full') return { x, y: tops[side], w, h: Math.max(0, height - tops[side] - CARD_BOTTOM) };
+    return { x, y: vert === 'top' ? tops[side] : height - CARD_BOTTOM - box.h, w, h: box.h };
   }
 
   /** How much of what matters a rectangle hides: the ball counts most, then the flag, then the aim line. */
@@ -190,7 +223,7 @@
    * to try, biggest first, as `{ size, w, h }`; `points` are `{ kind, x, y }` in 0..1 of the view.
    * The side away from where the player is aiming is tried first.
    */
-  function choosePlacement({ points = [], width, height, boxes = [], current = null }) {
+  function choosePlacement({ points = [], width, height, boxes = [], current = null, tops = CARD_TOP }) {
     const aim = points.find((p) => p.kind === 'target') || points.find((p) => p.kind === 'pin');
     let first = current?.side || 'right';
     if (aim && aim.x > 0.53) first = 'left';
@@ -200,7 +233,7 @@
     for (const box of boxes) {
       for (const side of sides) {
         for (const vert of box.size === 'full' ? ['top'] : ['top', 'bottom']) {
-          const rect = cardRect(box, side, vert, width, height);
+          const rect = cardRect(box, side, vert, width, height, tops);
           const cost = coverCost(rect, points, width, height);
           const pick = { size: box.size, side, vert, rect, cost };
           if (cost === 0) return pick;
@@ -467,6 +500,9 @@
   const api = {
     DWELL_MS,
     COMPACT_AFTER_MS,
+    CARD_TOP,
+    aimText,
+    turnBanner,
     cardRect,
     coverCost,
     choosePlacement,
