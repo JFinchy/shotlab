@@ -261,6 +261,15 @@
     let activeFlightRef = null;
     let activeFlightCb = null;
 
+    // Last shot: hold on the result before the next turn, and replay it on request.
+    let dwellTimer = null;
+    let dwellFlightRef = null;
+    let dwellSettleCb = null;
+    let replay = null; // saved view while a replay is on screen
+    let replayRafId = null;
+    let replayTimer = null;
+    let camTransDest = null;
+
     let onContextLost = null;
     let onContextRestored = null;
     let onControlsChange = null;
@@ -288,7 +297,18 @@
       }
     }
 
+    function clearDwell() {
+      if (dwellTimer !== null) clearTimeout(dwellTimer);
+      dwellTimer = null;
+      dwellFlightRef = null;
+      dwellSettleCb = null;
+    }
+
     function cancelAllAnimations() {
+      clearDwell();
+      replayRafId = cancelRaf(replayRafId);
+      if (replayTimer !== null) clearTimeout(replayTimer);
+      replayTimer = null;
       flightRafId = cancelRaf(flightRafId);
       splashRafId = cancelRaf(splashRafId);
       camTransRafId = cancelRaf(camTransRafId);
@@ -500,6 +520,7 @@
 
     function animateCameraOrbitTransition(destPose, opts = {}) {
       camTransRafId = cancelRaf(camTransRafId);
+      camTransDest = destPose;
       if (!mounted || disposed || contextLost || !camera || !destPose) return;
 
       const destCam = destPose.camPos;
@@ -3610,6 +3631,7 @@
         onContextLost = (e) => {
           if (e && typeof e.preventDefault === 'function') e.preventDefault();
           contextLost = true;
+          cancelReplay();
           const pendingFlight = activeFlightRef;
           const pendingCb = activeFlightCb;
           stopAmbientLoop();
@@ -3685,6 +3707,7 @@
     }
 
     function loadHole(holeOrIdx, gameState = null) {
+      if (replay && !replay.switching) abandonReplay();
       const prevCourseId = currentCourseId;
       if (gameState && gameState.courseId) {
         currentCourseId = gameState.courseId;
@@ -3837,6 +3860,10 @@
 
     function syncState(gameState) {
       if (!gameState || typeof gameState !== 'object') return false;
+      if (replay && !replay.switching) {
+        replay.pendingState = gameState;
+        return true;
+      }
       lastGameState = gameState;
       if (!mounted || disposed || !scene) return false;
       const THREE = getTHREE();
@@ -3850,6 +3877,17 @@
 
       if (typeof gameState.gimmeFt === 'number') {
         rebuildGimmeTorus(gameState.gimmeFt);
+      }
+      // While the result is on screen, leave the ball where it landed. Anything the player does next
+      // (a new aim, a drop, a reset) moves on at once.
+      if (dwellTimer !== null) {
+        const aimNow = `${Number(gameState.aimOffsetDeg) || 0}|${gameState.aimTarget?.x ?? ''}|${gameState.aimTarget?.y ?? ''}`;
+        if (gameState.lastFlight !== dwellFlightRef) clearDwell();
+        else if (aimNow !== lastAimFramingSig && gameState.aimTarget) settleDwell(false);
+        else {
+          renderFrame();
+          return true;
+        }
       }
       greenGridAutoVisible = Boolean(cameraMode === 'pin' || gameState.lie === 'green');
       updateGreenGridVisibility();
@@ -3914,7 +3952,9 @@
       if (fl && !flightAnimActive && fl !== renderedFlightRef && (fl.holeIdx === undefined || fl.holeIdx === currentHoleIdx)) {
         const pts = THREE ? extractCurvePoints(THREE, fl) : [];
         if (THREE && pts.length >= 2) {
-          buildTrajectoryRibbon(THREE, pts, fl.outcome === 'water', Boolean(fl.isPutt), fl);
+          // A flight drawn here (not animated) belongs to an earlier turn: show it faded.
+          if (gameState.lie === 'holed' || (currentHole.shapeChallenge && fl.shapeEval)) buildTrajectoryRibbon(THREE, pts, fl.outcome === 'water', Boolean(fl.isPutt), fl);
+          else buildFadedTrail(THREE, pts, fl, gameState);
           renderedFlightRef = fl;
         }
       } else if (!fl && !flightAnimActive && renderedFlightRef) {
@@ -3926,7 +3966,260 @@
       return true;
     }
 
-    function animateFlight(flight, onDone) {
+    /** Thin, translucent tracer plus a landing ring: context for the next turn that stays out of the way. */
+    function buildFadedTrail(THREE, pts, flight, gameState) {
+      if (!flightGroup || !pts || pts.length < 2 || !THREE.TubeGeometry || !THREE.CatmullRomCurve3) return false;
+      clearFlightMeshes();
+      const color = flight.outcome === 'water'
+        ? 0xfb7185
+        : (/^#[0-9a-f]{6}$/i.test(String(flight.playerColor || '')) ? parseInt(flight.playerColor.slice(1), 16) : 0x22d3ee);
+      const ball = gameState?.lie === 'holed' ? null : gameState?.ballPos;
+      const pose = ball && currentHole ? computeCameraFraming(cameraMode, ball) : null;
+      // Drop whatever part of the old tracer would pass close to the new camera and fill the screen.
+      let seen = pts;
+      if (pose) {
+        const c = pose.camPos;
+        const far = pts[pts.length - 1];
+        const clear = Math.min(44, 0.6 * Math.hypot(far.x - c.x, far.y - c.y, far.z - c.z));
+        seen = pts.filter((p) => Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z) > clear);
+      }
+      const material = (opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+      if (seen.length >= 2) {
+        const segs = clamp(seen.length * 2, 10, 96);
+        const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(seen), segs, flight.isPutt ? 0.04 : 0.09, 5, false);
+        flightGroup.add(new THREE.Mesh(geo, material(0.55)));
+      }
+      const end = pts[pts.length - 1];
+      const ballV = ball ? toThreeSceneCoords(ball.y, 0, ball.x) : null;
+      const underBall = ballV && Math.hypot(end.x - ballV.x, end.z - ballV.z) < 2.5;
+      if (THREE.RingGeometry && !underBall) {
+        // Sized by distance from the new camera, so the marker still reads at the far end of a hole.
+        const far = pose ? Math.hypot(end.x - pose.camPos.x, end.z - pose.camPos.z) : 0;
+        const outer = flight.isPutt ? 0.34 : clamp(far * 0.03, 1.25, 4);
+        const geo = new THREE.RingGeometry(outer * 0.62, outer, 32);
+        geo.rotateX?.(-Math.PI / 2);
+        const mat = material(0.8);
+        if (THREE.DoubleSide !== undefined) mat.side = THREE.DoubleSide;
+        const ring = new THREE.Mesh(geo, mat);
+        ring.position?.set(end.x, end.y + 0.25, end.z);
+        flightGroup.add(ring);
+      }
+      return true;
+    }
+
+    /** The result has been read: move the ball, aim and camera on to the next turn. */
+    function settleDwell(moveCamera = true) {
+      if (dwellTimer === null) return false;
+      const flight = dwellFlightRef;
+      const done = dwellSettleCb;
+      clearDwell();
+      if (!mounted || disposed) return false;
+      const THREE = getTHREE();
+      const gs = lastGameState;
+      if (gs && currentHole) {
+        updateBallAndAim(currentHole, gs);
+        if (gs.ballPos) lastFramedBallSig = `${gs.ballPos.x},${gs.ballPos.y}`;
+        if (THREE) updateGhostFlight(THREE, gs);
+        const skipTurn = gs.gameMode === 'ctp' || gs.lie === 'holed' || Boolean(currentHole.shapeChallenge && flight?.shapeEval);
+        const pts = THREE && flight && !skipTurn ? extractCurvePoints(THREE, flight) : [];
+        if (pts.length >= 2) buildFadedTrail(THREE, pts, flight, gs);
+        if (moveCamera && !skipTurn && cameraMode !== 'pin' && gs.ballPos && !flyoverActive) {
+          const dest = computeCameraFraming(cameraMode, gs.ballPos);
+          if (dest) animateCameraOrbitTransition(dest, { holdMs: 0 });
+        }
+      }
+      renderFrame();
+      done?.(flight);
+      return true;
+    }
+
+    function startDwell(flight, ms, done) {
+      clearDwell();
+      dwellFlightRef = flight;
+      dwellSettleCb = done;
+      dwellTimer = setTimeout(() => settleDwell(true), ms);
+    }
+
+    function readPose() {
+      const c = camera?.position;
+      const t = controls?.target;
+      if (!c) return null;
+      return {
+        camPos: { x: Number(c.x) || 0, y: Number(c.y) || 0, z: Number(c.z) || 0 },
+        targetPos: t ? { x: Number(t.x) || 0, y: Number(t.y) || 0, z: Number(t.z) || 0 } : null,
+      };
+    }
+
+    function setLiveExtrasVisible(visible) {
+      if (ghostGroup) ghostGroup.visible = visible;
+      if (aimReticleGroup) aimReticleGroup.visible = visible;
+      if (aimLine && !visible) aimLine.visible = false;
+    }
+
+    function abandonReplay() {
+      const s = replay;
+      if (!s) return null;
+      replay = null;
+      cameraMode = s.mode;
+      replayRafId = cancelRaf(replayRafId);
+      if (replayTimer !== null) clearTimeout(replayTimer);
+      replayTimer = null;
+      setLiveExtrasVisible(true);
+      return s;
+    }
+
+    /** Put the current turn back exactly as it was before the replay. */
+    function restoreReplay() {
+      const s = replay;
+      if (!s) return false;
+      cancelAllAnimations();
+      abandonReplay();
+      const gs = s.pendingState || s.gameState;
+      if (!mounted || disposed) return false;
+      if (s.switched && s.hole) {
+        currentCourseId = s.courseId;
+        loadHole(s.hole, gs);
+      } else {
+        clearFlightMeshes();
+        renderedFlightRef = null;
+      }
+      lastGameState = gs;
+      lastReticleSig = null;
+      lastFramedBallSig = s.ballSig;
+      lastAimFramingSig = s.aimSig;
+      greenGridUserOverride = s.gridOverride;
+      if (gs) {
+        updateBallAndAim(currentHole, gs);
+        syncState(gs);
+      }
+      camTransRafId = cancelRaf(camTransRafId);
+      if (s.pose?.targetPos) setCameraPose(s.pose.camPos, s.pose.targetPos);
+      updateGreenGridVisibility();
+      renderFrame();
+      return true;
+    }
+
+    function cancelReplay() {
+      const done = replay?.done;
+      if (!restoreReplay()) return false;
+      done?.(false);
+      return true;
+    }
+
+    /** After the flight: circle the landing spot, then hand the screen back. */
+    function replayLandingView(flight, pts) {
+      if (!replay) return;
+      const end = pts[pts.length - 1];
+      const start = pts[0];
+      const dx = end.x - start.x;
+      const dz = end.z - start.z;
+      const len = Math.max(0.5, Math.hypot(dx, dz));
+      const radius = flight.isPutt ? 5 : clamp(len * 0.14, 11, 20);
+      const lift = flight.isPutt ? 2.6 : radius * 0.52;
+      const az0 = Math.atan2(-dx / len, -dz / len) + 0.35;
+      const pose = (u) => {
+        const az = az0 + u * 1.15;
+        setCameraPose(
+          { x: end.x + Math.sin(az) * radius, y: end.y + lift, z: end.z + Math.cos(az) * radius },
+          { x: end.x, y: end.y + 0.4, z: end.z },
+        );
+        renderFrame();
+      };
+      const finish = () => {
+        const done = replay?.done;
+        if (restoreReplay()) done?.(true);
+      };
+      if (typeof requestAnimationFrame !== 'function' || prefersReducedMotion()) {
+        pose(0.5);
+        replayTimer = setTimeout(finish, 2800);
+        return;
+      }
+      const now = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+      const t0 = now();
+      const step = (ts) => {
+        if (!replay || !mounted || disposed || contextLost) return;
+        const u = clamp(((ts || now()) - t0) / 2600, 0, 1);
+        pose(u);
+        if (u < 1) replayRafId = requestAnimationFrame(step);
+        else {
+          replayRafId = null;
+          replayTimer = setTimeout(finish, 700);
+        }
+      };
+      replayRafId = requestAnimationFrame(step);
+    }
+
+    /**
+     * Play the recorded shot again (chase camera, then a look at where it finished), whatever hole is on
+     * screen now. `record` = `state.lastShot`. The live view is restored afterwards; `onDone` then fires.
+     */
+    function replayFlight(record, onDone) {
+      const flight = record?.flight;
+      const hole = record?.hole;
+      const THREE = getTHREE();
+      if (!mounted || disposed || !scene || !THREE || !flight || !hole || !currentHole) return false;
+      cancelReplay();
+      settleDwell(false);
+      const pose = camTransRafId !== null && camTransDest ? camTransDest : readPose();
+      cancelAllAnimations();
+      const sameHole = currentHole.id === hole.id && currentCourseId === record.courseId
+        && currentHole.green?.cx === hole.green?.cx && currentHole.green?.cy === hole.green?.cy;
+      replay = {
+        done: typeof onDone === 'function' ? onDone : null,
+        gameState: lastGameState,
+        pendingState: null,
+        hole: currentHole,
+        courseId: currentCourseId,
+        mode: cameraMode,
+        pose,
+        ballSig: lastFramedBallSig,
+        aimSig: lastAimFramingSig,
+        gridOverride: greenGridUserOverride,
+        switched: !sameHole,
+        switching: true,
+      };
+      const view = {
+        courseId: record.courseId,
+        holeIdx: record.holeIdx,
+        ballPos: flight.from,
+        lie: Math.hypot(flight.from?.x || 0, flight.from?.y || 0) < 40 ? 'tee' : 'fairway',
+        gimmeFt: record.gimmeFt,
+        gameMode: record.mode,
+        aimOffsetDeg: 0,
+        aimTarget: null,
+        ghostFlight: null,
+        lastFlight: null,
+        stadium: replay.gameState?.stadium,
+      };
+      cameraMode = 'chase';
+      if (!sameHole) {
+        currentCourseId = record.courseId;
+        loadHole(hole, view);
+      } else {
+        clearFlightMeshes();
+        renderedFlightRef = null;
+        lastGameState = view;
+        updateBallAndAim(currentHole, view);
+      }
+      replay.switching = false;
+      setLiveExtrasVisible(false);
+      const pts = extractCurvePoints(THREE, flight);
+      if (pts.length < 2) {
+        cancelReplay();
+        return false;
+      }
+      applyCameraFraming('chase', flight.from);
+      lastFramedBallSig = `${flight.from?.x},${flight.from?.y}`;
+      animateFlight(flight, () => replayLandingView(flight, pts), { replay: true });
+      return true;
+    }
+
+    function animateFlight(flight, onDone, opts = {}) {
+      const isReplay = Boolean(opts.replay);
+      const dwellMs = isReplay ? 0 : Math.max(0, Number(opts.dwellMs) || 0);
+      const onSettle = typeof opts.onSettle === 'function' ? opts.onSettle : null;
+      // A real shot always wins over a replay.
+      if (replay && !isReplay) cancelReplay();
       const cb = typeof onDone === 'function' ? onDone : null;
       if (!mounted || disposed || !scene || !flight) {
         cb?.(flight);
@@ -3948,8 +4241,11 @@
         return false;
       }
 
-      const wasBusy = flightAnimActive || camTransRafId !== null;
+      const skippedDwell = dwellTimer !== null;
+      const wasBusy = flightAnimActive || camTransRafId !== null || skippedDwell;
       cancelAllAnimations();
+      // Skipped ahead mid-hold: the aim line still belongs to the shot before; move it to this one.
+      if (skippedDwell && lastGameState && flight.from) updateBallAndAim(currentHole, { ...lastGameState, ballPos: flight.from });
       if (flight.from && Number.isFinite(flight.from.x) && Number.isFinite(flight.from.y)) {
         const fromSig = `${flight.from.x},${flight.from.y}`;
         if (wasBusy || lastFramedBallSig !== fromSig) {
@@ -3971,7 +4267,7 @@
         fxManager.emitDivot(startPt0, lastGameState?.lie || 'fairway');
       }
       try {
-        onFlightEventCb?.({
+        if (!isReplay) onFlightEventCb?.({
           type: 'impact',
           club: flight.club,
           ballSpeed: flight.ballSpeed,
@@ -4019,20 +4315,23 @@
           createSplashRing(THREE, fullPts[fullPts.length - 1]);
         }
         emitLandingEffects();
-        if (lastGameState) {
+        const hold = dwellMs > 0 && Boolean(lastGameState);
+        if (lastGameState && !hold && !isReplay) {
           updateBallAndAim(currentHole, lastGameState);
         }
         flightAnimActive = false;
-        const skipPostTurn = lastGameState?.gameMode === 'ctp' || lastGameState?.lie === 'holed' || flight.outcome === 'holed';
+        const skipPostTurn = hold || isReplay || lastGameState?.gameMode === 'ctp' || lastGameState?.lie === 'holed' || flight.outcome === 'holed';
         if (!skipPostTurn && cameraMode !== 'pin' && lastGameState?.ballPos) {
           applyCameraFraming(cameraMode, lastGameState.ballPos);
         }
-        const framedBall = flight.to || lastGameState?.ballPos;
+        // While holding, leave the frame marked as the shot's start so any later sync moves to the next ball.
+        const framedBall = hold ? flight.from : (flight.to || lastGameState?.ballPos);
         if (framedBall) {
           lastFramedBallSig = `${framedBall.x},${framedBall.y}`;
         }
         activeFlightRef = null;
         activeFlightCb = null;
+        if (hold) startDwell(flight, dwellMs, onSettle);
         renderFrame();
         cb?.(flight);
       };
@@ -4042,7 +4341,8 @@
         return true;
       }
 
-      const durMs = isPutt ? 620 : clamp((fullPts.length * 14), 780, 1450);
+      // Replays run slower so the flight can be followed.
+      const durMs = (isPutt ? 620 : clamp((fullPts.length * 14), 780, 1450)) * (isReplay ? 2 : 1);
       const startTs = typeof performance !== 'undefined' && typeof performance.now === 'function'
         ? performance.now()
         : Date.now();
@@ -4248,15 +4548,19 @@
           if (ribbon.pitchMark) ribbon.pitchMark.visible = true;
         }
         emitLandingEffects();
-        if (lastGameState) {
+        const hold = dwellMs > 0 && Boolean(lastGameState);
+        if (lastGameState && !hold && !isReplay) {
           updateBallAndAim(currentHole, lastGameState);
         }
         flightAnimActive = false;
-        if (lastGameState?.ballPos) {
-          lastFramedBallSig = `${lastGameState.ballPos.x},${lastGameState.ballPos.y}`;
+        const framed = hold ? flight.from : lastGameState?.ballPos;
+        if (framed) {
+          lastFramedBallSig = `${framed.x},${framed.y}`;
         }
 
-        const skipPostTurn = lastGameState?.gameMode === 'ctp'
+        const skipPostTurn = hold
+          || isReplay
+          || lastGameState?.gameMode === 'ctp'
           || lastGameState?.lie === 'holed'
           || Boolean(currentHole?.shapeChallenge && flight?.shapeEval);
         if (!skipPostTurn && cameraMode !== 'pin' && lastGameState?.ballPos) {
@@ -4297,6 +4601,7 @@
 
         activeFlightRef = null;
         activeFlightCb = null;
+        if (hold) startDwell(flight, dwellMs, onSettle);
         renderFrame();
         cb?.(flight);
       };
@@ -4307,6 +4612,8 @@
 
     function setCameraMode(mode) {
       if (!VALID_CAMERAS.has(mode)) return cameraMode;
+      if (replay) cancelReplay();
+      settleDwell(false);
       cameraMode = mode;
       greenGridAutoVisible = Boolean(cameraMode === 'pin' || lastGameState?.lie === 'green');
       updateGreenGridVisibility();
@@ -4321,6 +4628,8 @@
 
     function resetCamera() {
       if (!mounted || disposed) return false;
+      cancelReplay();
+      settleDwell(false);
       camTransRafId = cancelRaf(camTransRafId);
       cancelFlyover(true);
       applyCameraFraming(cameraMode, lastGameState?.ballPos);
@@ -4354,6 +4663,7 @@
 
     function dispose() {
       if (disposed) return;
+      replay = null;
       disposed = true;
       mounted = false;
       contextLost = false;
@@ -4458,6 +4768,10 @@
       loadHole,
       syncState,
       animateFlight,
+      replayFlight,
+      cancelReplay,
+      isReplaying: () => replay !== null,
+      isDwelling: () => dwellTimer !== null,
       startFlyover,
       isFlyoverActive: () => flyoverActive,
       setGreenGridVisible,
@@ -4480,7 +4794,7 @@
       resize,
       dispose,
       isMounted: () => mounted && !disposed,
-      getCameraMode: () => cameraMode,
+      getCameraMode: () => (replay ? replay.mode : cameraMode),
     };
   }
 

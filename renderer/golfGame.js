@@ -1604,6 +1604,10 @@
       holeScores: startHoles.map(() => null),
       shotLog: [],
       lastFlight: null,
+      // The most recent recorded shot with everything needed to show or replay it. Unlike lastFlight it
+      // survives hole changes; a new round clears it.
+      lastShot: null,
+      shotSeq: 0,
       statusMessage: startCourse.id === DEFAULT_COURSE_ID
         ? 'Tee it up on #1 Sawgrass Island (137y) — hit Launch Pro shot or click Test Swing.'
         : `Tee it up at ${startCourse.name} · #${startHoles[0].num} ${startHoles[0].name} (${startHoles[0].yds}y)`,
@@ -1830,6 +1834,7 @@
       const holes = activeHoles();
       state.holeScores = holes.map(() => null);
       state.shotLog = [];
+      state.lastShot = null;
       state.ctpAttempts = 0;
       state.ctpBestFt = null;
       state.ctpAvgFt = null;
@@ -2586,7 +2591,36 @@
       };
     }
 
+    /**
+     * Score a shot for whoever is up right now (synchronously: nothing on screen can delay or re-assign it),
+     * then remember it for the "Last shot" card and replay.
+     */
     function applyShot(shotOrRaw) {
+      const up = state.gameMode === 'scramble' ? (state.players[state.activePlayerIdx] || state.players[0]) : null;
+      const player = up ? { id: up.id, name: up.name, color: up.color } : null;
+      const res = scoreShot(shotOrRaw);
+      if (res?.recorded && res.flight) {
+        const flight = res.flight;
+        state.shotSeq += 1;
+        flight.seq = state.shotSeq;
+        const rawHole = activeHoles()[flight.holeIdx];
+        state.lastShot = {
+          seq: state.shotSeq,
+          flight,
+          hole: getEffectiveHole(rawHole),
+          courseId: state.courseId,
+          holeIdx: flight.holeIdx,
+          gimmeFt: state.gimmeFt,
+          mode: state.gameMode,
+          player,
+          verdict: res.verdict || '',
+          cycleComplete: Boolean(res.scrambleCycleComplete),
+        };
+      }
+      return res;
+    }
+
+    function scoreShot(shotOrRaw) {
       if (state.gameMode === 'ctp' && state.ctpComplete) {
         return { recorded: false, reason: 'ctp_complete', summary: getScorecardSummary() };
       }

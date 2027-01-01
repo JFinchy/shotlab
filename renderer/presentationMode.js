@@ -958,6 +958,9 @@
       const pct = Math.min(100, (elapsed / Math.max(1000, maxWaitMs)) * 100);
       if (bar) bar.style.width = `${pct.toFixed(1)}%`;
 
+      // Do not rotate away from the course while a result is held or a replay is running.
+      if (slideId === 'game_3d' && isGameFlightAnimating()) return;
+
       if (elapsed >= maxWaitMs && deck.rotatingSlides.length > 1) {
         advanceSlide(1);
       }
