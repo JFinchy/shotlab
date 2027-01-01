@@ -150,6 +150,18 @@
     scene.add(teeBall);
     const teeGlow = kit.halo(0x7fe4ff, 1.6, 0.35);
     teeBall.add(teeGlow);
+    // Where a grown-up's shot is: a shadow on the ground under the ball, and a ring where it will land.
+    const ballShadow = kit.blobShadow(2.6, 0.7);
+    ballShadow.visible = false;
+    scene.add(ballShadow);
+    const markerGeo = new THREE.TorusGeometry(1, 0.11, 8, 48);
+    const marker = new THREE.Group();
+    const markerMat = kit.neon(0xffffff, 1.5, { opacity: 0.9 });
+    marker.add(new THREE.Mesh(markerGeo, markerMat), new THREE.Mesh(markerGeo, markerMat));
+    marker.children[1].scale.setScalar(0.5);
+    marker.visible = false;
+    scene.add(marker);
+    let tracked = false; // the ball in the air is a grown-up's
     let ballIndex = 0;
     let flying = null;
     let teeEmptyUntil = 0;
@@ -162,7 +174,10 @@
         const b = balls[ballIndex];
         ballIndex = (ballIndex + 1) % balls.length;
         const plan = ev.flight;
-        const T = Math.round(EV.flightSeconds(plan) * (short ? 0.78 : 1) * 100) / 100;
+        // A grown-up's shot flies a little longer and higher, slow enough to follow all the way down.
+        const grown = ev.kind === 'adult';
+        const T = Math.round(EV.flightSeconds(plan) * (short ? 0.78 : 1) * (grown ? 1.5 : 1) * 100) / 100;
+        const lift = grown && !plan.rolling && !short ? 3.5 : 0;
         const from = { x: TEE.x, y: TEE.y + 0.18, z: TEE.z };
         const colors = TRAILS[plan.tier] || TRAILS.nice;
         const at = new THREE.Vector3(from.x, from.y, from.z);
@@ -173,6 +188,9 @@
           b.last.copy(at);
           b.glow.material.color.set(colors[0]);
           flying = b;
+          tracked = grown;
+          marker.visible = grown && !flushing;
+          marker.position.set(to.x, Math.max(0.35, to.y), to.z);
           teeEmptyUntil = clock + T + 0.4;
           if (flushing) return;
           // The instant "you did it": well inside 300 ms of the hit.
@@ -180,15 +198,18 @@
           fx.ring(new THREE.Vector3(TEE.x, DECK_Y + 0.25, TEE.z), colors[0], { from: 0.3, to: 4.5, dur: 0.6 });
           range.celebrate(0.35 + plan.power * 0.3);
           sfx(plan.tier === 'mega' ? 'hitBig' : 'hit');
-          director.follow(() => b.mesh.position);
+          director.follow(() => b.mesh.position, grown ? { target: to, linger: 0.55 } : null);
         });
         tl.tween(0, T, (u) => {
           const p = EV.flightPoint(plan, from, to, u);
+          p.y += Math.sin(Math.PI * u) * lift;
           b.mesh.position.set(p.x, p.y, p.z);
           b.mesh.rotation.x -= 0.4;
           b.mesh.scale.setScalar(1 + Math.sin(Math.PI * u) * 0.35 * plan.power);
-          // Comet tail: fill the gap since the last frame.
-          const steps = reducedMotion ? 2 : 6;
+          // Comet tail: fill the gap since the last frame. A grown-up's is thin, with dots that stay behind
+          // to show the whole path.
+          const steps = reducedMotion ? 2 : grown ? 3 : 6;
+          if (grown && Math.floor(u * 22) !== Math.floor((u - 0.02) * 22)) fx.spark(p.x, p.y, p.z, 0, 0, 0, 0xffffff, 0.5, T + 0.9 - u * T, 0, 1.2);
           for (let i = 0; i < steps; i += 1) {
             const k = i / steps;
             fx.spark(b.last.x + (p.x - b.last.x) * k, b.last.y + (p.y - b.last.y) * k, b.last.z + (p.z - b.last.z) * k,
@@ -200,7 +221,13 @@
           }
           b.last.set(p.x, p.y, p.z);
         });
-        tl.at(T, () => {
+        tl.at(T, ({ flushing }) => {
+          marker.visible = false;
+          if (grown && !flushing) {
+            // "It landed there."
+            fx.ring(to, 0xffffff, { from: 0.5, to: 6, dur: 0.7, flat: to.y < 2.5, power: 1.4 });
+            fx.burst(to, { count: 30, colors: [0xffffff, colors[0]], speed: 8, life: 0.7, gravity: 10 });
+          }
           if (bounce) return;
           b.mesh.visible = false;
           if (flying === b) flying = null;
@@ -263,6 +290,8 @@
     let trophyT = -1;
 
     const probe = new THREE.Vector3();
+    const faceAt = {};
+    const faceList = [];
     /** World point that appears at normalised screen position (x, y in -1..1), `dist` from the camera. */
     function screenPoint(x, y, dist, out = new THREE.Vector3()) {
       probe.set(x, y, 0.5).unproject(camera).sub(camera.position).normalize();
@@ -299,17 +328,27 @@
       if (flushing) { settle(stars); return; }
       opts.speak?.(ev.headline);
       range.celebrate(ev.tier === 'mega' || ev.trophy ? 1 : 0.6);
+      const face = game?.mascot?.faceSphere?.(faceAt) || null;
+      // If the moment is the character's, frame them: light from behind, confetti and stars from both sides.
+      const close = face && Math.hypot(at.x - face.x, at.y - face.y) < face.r * 3;
+      const back = at.clone();
+      back.z = (close ? Math.min(at.z, face.z) : at.z) - 4;
+      const side = (s) => (close ? new THREE.Vector3(face.x + s * (face.r + 3), face.y - face.r, face.z - 0.5) : at.clone().setX(at.x + s * 3));
       if (!quiet) {
         const colors = [0xffc82e, 0xff3fa4, 0x22e4ff, 0xffffff];
-        fx.burst(at, { count: ev.tier === 'nice' ? 60 : 120, colors, speed: ev.tier === 'nice' ? 9 : 14, life: 1.1 });
-        if (ev.tier !== 'nice' || ev.trophy) fx.confettiBurst(at, { count: ev.tier === 'mega' || ev.trophy ? 220 : 90 });
+        fx.burst(back, { count: ev.tier === 'nice' ? 50 : 90, colors, speed: ev.tier === 'nice' ? 10 : 16, size: 0.55, life: 1.1, power: 1.2 });
+        if (ev.tier !== 'nice' || ev.trophy) {
+          const count = ev.tier === 'mega' || ev.trophy ? 110 : 45;
+          fx.confettiBurst(side(-1), { count, speed: 9, up: 13 });
+          fx.confettiBurst(side(1), { count, speed: 9, up: 13 });
+        }
         sfx(ev.trophy ? 'fanfare' : 'chime');
       }
       const shown = Math.min(5, stars);
       const to = screenPoint(0.84, 0.82, 14);
       for (let i = 0; i < shown; i += 1) {
-        const from = at.clone();
-        from.x += (i - (shown - 1) / 2) * 1.6;
+        const from = side(i % 2 ? -1 : 1);
+        from.y += Math.floor(i / 2) * 1.2;
         fx.flyStar(from, to, { delay: 0.25 + i * 0.14, done: () => { settle(i === shown - 1 ? stars - (shown - 1) : 1); sfx('ding'); } });
       }
       if (ev.trophy) { trophyT = -0.9; paintScore(); }
@@ -435,6 +474,7 @@
     function resetShotState() {
       balls.forEach((b) => { b.mesh.visible = false; });
       flying = null;
+      marker.visible = false;
       acting = null;
       pendingStars = 0;
       pendingTrophies = 0;
@@ -505,7 +545,9 @@
       if (!p) return;
       const kind = Cast.avatarKind(players, i);
       if (whoFace.dataset.kind !== kind) { whoFace.dataset.kind = kind; whoFace.src = avatarUrl(kind); }
-      if (whoName.textContent !== p.name) {
+      const sig = `${kind}|${p.name}`;
+      if (who.dataset.sig !== sig) {
+        who.dataset.sig = sig;
         whoName.textContent = p.name;
         who.className = `k3-who k3-face-${kind}`;
         void who.offsetWidth;
@@ -605,12 +647,28 @@
       if (Math.abs(camera.fov - director.fov) > 0.01) { camera.fov = director.fov; camera.updateProjectionMatrix(); }
       camera.updateMatrixWorld();
       // A ball passing close to the camera (a hit during a close-up) shrinks instead of filling the screen.
-      if (ballPos) flying.mesh.scale.multiplyScalar(Math.min(1, Math.max(0.15, camera.position.distanceTo(ballPos) / 22)));
+      // Far away it grows a little, so it stays easy to spot.
+      if (ballPos) flying.mesh.scale.multiplyScalar(Math.min(tracked ? 1.7 : 1.25, Math.max(0.15, camera.position.distanceTo(ballPos) / 22)));
+      ballShadow.visible = Boolean(ballPos && tracked);
+      if (ballShadow.visible) {
+        ballShadow.position.set(ballPos.x, 0.5, ballPos.z);
+        ballShadow.scale.setScalar(3.4 - Math.min(2, ballPos.y * 0.12));
+      }
+      // When the character is the target (its mouth, say) the ring would sit on its face: leave it out.
+      marker.children.forEach((c) => { c.visible = !(marker.visible && fx.onFace(marker.position, 1.6)); });
+      if (marker.visible) {
+        marker.quaternion.copy(camera.quaternion);
+        if (marker.position.y < 2) marker.rotation.set(-Math.PI / 2, 0, 0);
+        marker.scale.setScalar(1.5 + Math.sin(clock * 11) * 0.25);
+      }
       if (trophyT > -1) {
         trophyT += dt;
         trophy.visible = trophyT >= 0 && trophyT < 2.6;
         if (trophy.visible) {
-          screenPoint(0.6, -0.2, 15, trophy.position);
+          // On whichever side the character is not.
+        const face = game?.mascot?.faceSphere?.(faceAt);
+        const right = face ? probe.set(face.x, face.y, face.z).project(camera).x : 0;
+        screenPoint(right > 0.1 ? -0.6 : 0.6, -0.2, 15, trophy.position);
           trophy.rotation.y = trophyT * 3;
           const s = TL.Ease.outBack(Math.min(1, trophyT * 2.5)) * Math.min(1, (2.6 - trophyT) * 3);
           trophy.scale.setScalar(Math.max(0.001, s * 1.25));
@@ -623,6 +681,10 @@
     function draw(dt) {
       const h = renderer.domElement.height;
       fx.setViewScale(h / (2 * Math.tan((camera.fov * Math.PI) / 360)));
+      faceList.length = 0;
+      const face = screen === 'play' && game?.mascot?.group.visible !== false ? game?.mascot?.faceSphere?.(faceAt) : null;
+      if (face) faceList.push(face);
+      fx.setFaces(faceList, camera);
       fx.update(dt, clock);
       renderer.info.reset();
       post.render(scene, camera);
@@ -729,6 +791,7 @@
         fx.dispose();
         post.dispose();
         ballMat.dispose();
+        markerGeo.dispose();
         key.shadow.map?.dispose();
         kit.dispose();
         renderer.dispose();

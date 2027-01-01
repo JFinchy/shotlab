@@ -17,7 +17,7 @@
       if (uThreshold > 0.0) {
         float l = max(c.r, max(c.g, c.b));
         c *= smoothstep(uThreshold * 0.75, uThreshold * 1.6, l);
-        c = min(c, vec3(8.0));
+        c = min(c, vec3(2.6)); // one hot pixel never floods the frame
       }
       gl_FragColor = vec4(c, 1.0);
     }`;
@@ -62,7 +62,7 @@
     const make = (fragmentShader, uniforms, extra = {}) => new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false, ...extra });
     const down = make(DOWN, { tMap: { value: null }, uTexel: { value: new THREE.Vector2() }, uThreshold: { value: 0 } });
     const up = make(UP, { tMap: { value: null }, uTexel: { value: new THREE.Vector2() } }, { blending: THREE.AdditiveBlending, transparent: true });
-    const out = make(COMPOSITE, { tScene: { value: null }, tBloom: { value: null }, uBloom: { value: 0.46 }, uExposure: { value: 1.08 } });
+    const out = make(COMPOSITE, { tScene: { value: null }, tBloom: { value: null }, uBloom: { value: 0.42 }, uExposure: { value: 1.08 } });
     const LEVELS = 5;
     let sceneTarget = null;
     let mips = [];

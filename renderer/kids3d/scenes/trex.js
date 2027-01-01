@@ -124,7 +124,7 @@
 
     // Orbiting stars while he is dizzy.
     const dizzy = new THREE.Group();
-    dizzy.position.set(AT.x, 11, AT.z + 0.5);
+    dizzy.position.set(AT.x, 12.6, AT.z);
     group.add(dizzy);
     const dizzyStars = [0, 1, 2, 3, 4].map(() => kit.mesh(kit.star(), kit.neon(0xffd84a, 2), { parent: dizzy, cast: false }));
     dizzy.visible = false;
@@ -158,9 +158,9 @@
         tl.at(T, ({ flushing }) => {
           fx.burst(belly, { count: 60, colors: [0xffffff, 0xffc82e, 0x22e4ff], speed: 11, life: 0.8 });
           fx.ring(belly, 0xffc82e, { to: 5, flat: false });
-          rex.react(ev.defeated ? 'dizzy' : ev.tier === 'nice' ? 'giggle' : 'spin', ev.defeated ? 2.6 : 1.5);
+          rex.react(ev.defeated ? 'dizzy' : ev.tier === 'nice' ? 'giggle' : 'dance', ev.defeated ? 2.6 : ev.tier === 'nice' ? 1.5 : 2.3);
           if (!flushing) env.sfx(ev.tier === 'nice' ? 'boing' : 'giggle');
-          env.director.hero({ pos: [4.5, 9.4, 0.5], look: [0, 8.7, -22], fov: 49 }, ev.defeated ? 4.6 : 2.6);
+          env.director.hero({ pos: [4.5, 9.4, 1.5], look: [0, 8.4, -22], fov: 49 }, ev.defeated ? 4.8 : 2.8);
         });
         // Hearts pop one after another.
         const lost = Math.max(0, ev.hpBefore - ev.hpAfter);
@@ -182,7 +182,7 @@
           tl.tween(T + 2.4, 0.6, (u) => { flop = 1 - u; }, TL.Ease.outBack);
           tl.at(T + 2.9, ({ flushing }) => {
             dizzy.visible = false;
-            rex.react('cheer', 1.8);
+            rex.react('dance', 2.6);
             fx.confettiBurst(new THREE.Vector3(AT.x, 13, AT.z + 2), { count: 160 });
             if (!flushing) env.sfx('cheer');
           });
@@ -192,9 +192,10 @@
       update(t, dt, ball) {
         rex.watch(ball);
         rex.update(t, dt);
-        // Flop backwards with a laugh (never a hurt or sad pose).
-        rex.group.rotation.x = -flop * 0.38;
-        rex.group.rotation.z = flop * 0.16;
+        // Plops down and rolls to one side with a laugh, face still toward the player.
+        rex.group.rotation.x = -flop * 0.07;
+        rex.group.rotation.z = flop * 0.2;
+        rex.group.position.y = 0.8 - flop * 0.3;
         hearts.forEach((h, i) => {
           h.pop = Math.max(0, h.pop - dt * 2.4);
           h.group.rotation.y = Math.sin(t * 1.4 + i * 0.7) * 0.35;

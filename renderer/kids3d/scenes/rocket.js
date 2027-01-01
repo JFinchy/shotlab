@@ -265,9 +265,12 @@
           rocket.position.x = PAD.x;
           fx.burst(new THREE.Vector3(PAD.x, 1.4, PAD.z), { count: 120, colors: [0xffffff, 0xffb060, 0x9fb0ff], speed: 13, size: 1.5, life: 1.2, gravity: -1, power: 0.7, flat: 0.85 });
           if (!flushing) { env.sfx('rumble'); ring(env.reducedMotion ? 8 : 16, 9, 1.25); }
-          env.director.hero({ pos: [4, 9.5, -3], look: [PAD.x, 8, PAD.z], fov: 52, track: () => ({ x: rocket.position.x + 0.5, y: Math.max(5, rocket.position.y * 0.82 + 3), z: PAD.z }) }, 3.4);
-          comet.react(ev.tier === 'nice' ? 'cheer' : 'spin', 2.2);
+          // Look just above the rocket's middle, so it rides under the big word.
+          env.director.hero({ pos: [4, 9.5, 1], look: [PAD.x, 8, PAD.z], fov: 52, track: () => ({ x: rocket.position.x + 0.5, y: Math.max(5, rocket.position.y + 3.6), z: PAD.z }) }, 3.4);
+          comet.react('cheer', 1.6);
         });
+        // His own party piece once the camera is back down with him.
+        tl.at(T + 3.9, () => { if (ev.tier !== 'nice') comet.react('dance', 3); });
         const climb = ev.moon ? 1.5 : 1.15;
         tl.tween(T + 0.35, climb, (u) => {
           if (ev.moon) {

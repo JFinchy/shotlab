@@ -21,6 +21,9 @@
     let mode = { name: 'bay', pose: BAY };
     let hold = 0;
     let follow = null;
+    let target = null; // where a followed ball is heading
+    let linger = 0; // how long to stay on the landing before a hero shot takes over
+    let queued = null;
     let clock = 0;
 
     const director = {
@@ -35,19 +38,30 @@
         if (mode.name === 'bay') mode = { name: 'bay', pose: director.home };
       },
       home: BAY,
-      follow(getPoint) {
+      follow(getPoint, options) {
         if (director.reducedMotion) return;
         follow = getPoint;
+        target = options?.target || null;
+        linger = options?.linger || 0;
+        queued = null;
         mode = { name: 'follow', pose: null };
         hold = 4;
       },
       /** Frame the payoff for `seconds`, then return to the bay. */
       hero(pose, seconds = 3) {
+        if (mode.name === 'follow' && linger > 0) {
+          queued = { pose, seconds, in: linger };
+          linger = 0;
+          return;
+        }
+        queued = null;
         follow = typeof pose.track === 'function' ? pose.track : null;
         mode = { name: 'hero', pose };
         hold = seconds;
       },
       release() {
+        queued = null;
+        linger = 0;
         follow = null;
         hold = 0;
         mode = { name: 'bay', pose: director.home };
@@ -64,6 +78,10 @@
       },
       update(dt) {
         clock += dt;
+        if (queued) {
+          queued.in -= dt;
+          if (queued.in <= 0) { const q = queued; queued = null; director.hero(q.pose, q.seconds); }
+        }
         if (mode.name !== 'bay') {
           hold -= dt;
           if (hold <= 0) director.release();
@@ -73,7 +91,14 @@
         let tFov;
         let kPos = 16;
         let kLook = 30;
-        if (mode.name === 'follow' && follow) {
+        if (mode.name === 'follow' && follow && target) {
+          // A grown-up's shot: hang behind and above the ball, looking between it and where it will land.
+          const p = follow();
+          tPos = { x: p.x * 0.5 + target.x * 0.15, y: Math.max(12.5, p.y * 0.55 + 9.5), z: Math.min(9.5, Math.max(1, p.z + 21)) };
+          tLook = { x: p.x * 0.55 + target.x * 0.45, y: p.y * 0.5 + target.y * 0.35 + 2.2, z: p.z * 0.45 + target.z * 0.55 };
+          tFov = 48;
+          kPos = 30; kLook = 60;
+        } else if (mode.name === 'follow' && follow) {
           const p = follow();
           // Stay high and close to the deck edge, so the floor of the bay never hides a rolling ball.
           tPos = { x: p.x * 0.55, y: Math.max(12.5, p.y * 0.5 + 9), z: Math.min(9, Math.max(-2, p.z + 21)) };

@@ -125,10 +125,10 @@
       bubbles.forEach((b, i) => {
         b.life = 2.2 + Math.random();
         b.delay = i * 0.045;
-        b.mesh.position.set(AT.x + (Math.random() - 0.5) * 2, 4.8, AT.z + 4.2);
-        // Out of his mouth and away to both sides, so they never pile up in front of his face.
+        // Out of the corners of his mouth and away to both sides, so they never pile up in front of his face.
         const side = i % 2 ? 1 : -1;
-        b.v.set(side * (3 + Math.random() * 13), 1 + Math.random() * 8, 3 + Math.random() * 6);
+        b.mesh.position.set(AT.x + side * (2.6 + Math.random()), 3.6, AT.z + 3);
+        b.v.set(side * (6 + Math.random() * 13), -1 + Math.random() * 9, Math.random() * 4);
         b.size = 0.3 + Math.random() * 0.6;
         b.mesh.scale.setScalar(0.001);
       });
@@ -188,7 +188,7 @@
           });
           tl.at(T + 1.9, () => {
             munch.jawTarget = 0.16;
-            munch.react('spin', 2);
+            munch.react('dance', 2.4);
             fx.confettiBurst(new THREE.Vector3(AT.x, 12, AT.z + 2), { count: 180 });
           });
         }

@@ -266,7 +266,7 @@
             if (!flushing) env.sfx('pins');
             excited = 1;
           }
-          if (!ev.gutter) pip.react(ev.label ? 'spin' : 'cheer', 1.9);
+          if (!ev.gutter) pip.react(ev.label ? 'dance' : 'cheer', ev.label ? 2.6 : 1.9);
           else pip.react('giggle', 1);
         });
         tl.tween(hitAt, 0.5, (u) => {

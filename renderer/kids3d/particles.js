@@ -11,6 +11,7 @@
     attribute vec4 aInfo; // birth, life, size, gravity
     uniform float uTime;
     uniform float uScale;
+    uniform vec4 uFace[3]; // on screen: x, y, radius (all over depth), far limit
     varying vec3 vColor;
     varying float vFade;
     void main() {
@@ -30,6 +31,14 @@
       gl_PointSize = min(190.0, aInfo.z * (1.0 - u * 0.55) * uScale / max(1.0, -mv.z));
       vColor = aColor;
       vFade = (1.0 - u * u) * smoothstep(0.0, 0.06, u + 0.05);
+      // Never over a face.
+      float depth = -mv.z;
+      for (int i = 0; i < 3; i++) {
+        vec4 f = uFace[i];
+        if (f.z <= 0.0 || depth > f.w) continue;
+        float d = length(mv.xy / max(0.5, depth) - f.xy) - 0.35 * gl_PointSize / uScale;
+        vFade *= smoothstep(f.z * 0.9, f.z * 1.25, d);
+      }
     }`;
 
   const SPARK_FRAG = `
@@ -45,6 +54,25 @@
     const { THREE } = kit;
     let time = 0;
     const tmpColor = new THREE.Color();
+    const Keepout = root.ShotLabKids3DKeepout;
+    // Faces in camera space, refreshed every frame by the stage.
+    let faces = [];
+    let eye = null;
+    const inView = new THREE.Vector3();
+    /** Would a shape of world radius `radius` centred here cover a face, as the camera sees it? */
+    function onFace(point, radius = 0) {
+      if (!faces.length || !eye) return false;
+      inView.copy(point).applyMatrix4(eye.matrixWorldInverse);
+      return Keepout.covers(inView, faces, radius);
+    }
+    /** Move a world point off any face, as the camera sees it. Returns true when it was on one. */
+    function clearOfFaces(point, size) {
+      if (!faces.length || !eye) return false;
+      inView.copy(point).applyMatrix4(eye.matrixWorldInverse);
+      if (!Keepout.pushOut(inView, faces, size)) return false;
+      point.copy(inView).applyMatrix4(eye.matrixWorld);
+      return true;
+    }
 
     // ---- sparks
     const geo = new THREE.BufferGeometry();
@@ -60,9 +88,11 @@
     geo.setAttribute('aColor', color);
     geo.setAttribute('aInfo', info);
     const sparkMat = new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uScale: { value: 800 } },
+      uniforms: { uTime: { value: 0 }, uScale: { value: 800 }, uFace: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] } },
       vertexShader: SPARK_VERT, fragmentShader: SPARK_FRAG,
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      transparent: true, depthWrite: false,
+      // "Brightest wins" instead of adding up, so a thousand sparks in one spot never turn into a white wall.
+      blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     });
     const points = new THREE.Points(geo, sparkMat);
     points.frustumCulled = false;
@@ -85,7 +115,7 @@
     }
 
     /** Round burst of sparks. `colors` is a hex or a list. */
-    function burst(at, { count = 60, colors = 0xffffff, speed = 10, size = 0.6, life = 1, gravity = 6, power = 2, flat = 0, up = 0, delay = 0 } = {}) {
+    function burst(at, { count = 60, colors = 0xffffff, speed = 10, size = 0.6, life = 1, gravity = 6, power = 1.5, flat = 0, up = 0, delay = 0 } = {}) {
       const list = Array.isArray(colors) ? colors : [colors];
       const n = reducedMotion ? Math.ceil(count * 0.4) : count;
       for (let i = 0; i < n; i += 1) {
@@ -134,6 +164,7 @@
       cLive = 5;
     }
 
+    const shown = new THREE.Vector3();
     function updateConfetti(dt) {
       if (cLive <= 0) return;
       let any = false;
@@ -149,7 +180,9 @@
         p.r.x += p.w.x * dt; p.r.y += p.w.y * dt; p.r.z += p.w.z * dt;
         if (p.p.y < 0.1) { p.p.y = 0.1; p.v.set(0, 0, 0); p.w.set(0, 0, 0); p.r.set(Math.PI / 2, 0, p.r.z); }
         q.setFromEuler(p.r);
-        confetti.setMatrixAt(i, m4.compose(p.p, q, p.life > 0 ? one : zero));
+        shown.copy(p.p);
+        const hidden = p.life <= 0 || clearOfFaces(shown, 0.012);
+        confetti.setMatrixAt(i, m4.compose(shown, q, hidden ? zero : one));
       }
       confetti.instanceMatrix.needsUpdate = true;
       if (!any) cLive = 0;
@@ -166,6 +199,7 @@
     });
     let rHead = 0;
     function ring(at, hex, { from = 0.4, to = 7, dur = 0.7, flat = true, power = 2.2 } = {}) {
+      if (onFace(at, 2)) return; // a ring centred on a face would draw right across it
       const r = rings[rHead];
       rHead = (rHead + 1) % rings.length;
       r.mesh.position.copy(at);
@@ -177,7 +211,7 @@
 
     // ---- reward stars that fly to the score
     const starMat = new THREE.MeshBasicMaterial();
-    starMat.color.set(0xffc82e).multiplyScalar(1.9);
+    starMat.color.set(0xffc82e).multiplyScalar(1.25);
     const stars = Array.from({ length: 10 }, () => {
       const mesh = new THREE.Mesh(kit.star(), starMat);
       mesh.visible = false;
@@ -207,10 +241,11 @@
         at.y += Math.sin(Math.PI * u) * 3;
         s.mesh.visible = u < 1;
         s.mesh.position.copy(at);
+        clearOfFaces(s.mesh.position, 0.05);
         // Face the player and roll, so it always reads as a star.
         s.mesh.rotation.set(0, Math.sin(s.t * 9) * 0.45, s.t * 5);
         s.mesh.scale.setScalar((0.5 + Math.sin(Math.PI * Math.min(1, u * 1.6)) * 0.6) * (1 - u * 0.5));
-        spark(at.x, at.y, at.z, 0, 0, 0, 0xffd45a, 0.75, 0.35, 0, 1.6);
+        spark(s.mesh.position.x, s.mesh.position.y, s.mesh.position.z, 0, 0, 0, 0xffd45a, 0.6, 0.3, 0, 1.25);
         if (u >= 1) { s.mesh.visible = false; s.active = false; const d = s.done; s.done = null; d?.(); }
       }
       updateConfetti(dt);
@@ -238,8 +273,18 @@
       ringGeo.dispose(); rings.forEach((r) => r.mesh.material.dispose()); starMat.dispose();
     }
 
+    /** `list` holds { x, y, z, r } in world space; `camera` must have current matrices. */
+    function setFaces(list, camera) {
+      eye = camera;
+      faces = list.slice(0, Keepout.MAX_FACES).map((f) => Keepout.project(inView.set(f.x, f.y, f.z).applyMatrix4(camera.matrixWorldInverse), f.r)).filter(Boolean);
+      sparkMat.uniforms.uFace.value.forEach((v, i) => {
+        const f = faces[i];
+        if (f) v.set(f.x, f.y, f.r, f.depth); else v.set(0, 0, 0, 0);
+      });
+    }
+
     return {
-      spark, burst, confettiBurst, ring, flyStar, update, dispose,
+      spark, burst, confettiBurst, ring, flyStar, update, dispose, setFaces, clearOfFaces, onFace,
       setViewScale: (v) => { sparkMat.uniforms.uScale.value = v; },
     };
   }

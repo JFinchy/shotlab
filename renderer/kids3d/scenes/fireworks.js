@@ -259,9 +259,9 @@
           // 0.45 s apart keeps bursts well under three a second.
           launch(tl, first + k * 0.45, to, PALETTES[c], b.size, shape, k % 3);
         }
-        tl.at(first + 0.55, () => env.director.hero({ pos: [0, 10, 0], look: [SKY_X[b.color] * 0.35, 15.5, -38], fov: 60 }, 2.4 + count * 0.45));
+        tl.at(first + 0.55, () => env.director.hero({ pos: [0, 10, 0], look: [SKY_X[b.color] * 0.35, 13, -38], fov: 60 }, 2.4 + count * 0.45));
         tl.at(first + 0.72, ({ flushing }) => {
-          dragon.react(ev.mega || finale ? 'spin' : 'cheer', 1.8);
+          dragon.react(ev.mega || finale ? 'dance' : 'cheer', ev.mega || finale ? 2.8 : 1.8);
           env.celebrate(ev, new THREE.Vector3(SKY_X[b.color] * 0.4, 9, -24), { flushing });
           if (ev.mega) fx.confettiBurst(new THREE.Vector3(0, 12, -18), { count: 220 });
         });
