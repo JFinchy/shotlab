@@ -706,6 +706,7 @@ function isQuarantinedKidsShot(raw) {
 /** The one place Kids Zone is switched on or off, so the time it was on is always on record. */
 function setKidsFlag(on) {
   runtime.kidsMode = on;
+  if (on) shotVideo.controller.hide('kids'); // a swing replay still up would cover the Kids Zone
   if (!runtime.kidsState) runtime.kidsState = defaultKidsState();
   const prev = runtime.kidsState.windows;
   const next = on ? openKidsWindow(prev, Date.now()) : closeKidsWindow(prev, Date.now() + KIDS_EXIT_GRACE_MS);
@@ -1195,6 +1196,7 @@ const shotVideo = createShotVideoService({
     isQuarantinedKidsShot(doc) ||
     runtime.shotRoutingMode === 'gamelab_arcade' ||
     isQuarantinedGameLabShot(doc, getGameLabQuarantineSet()),
+  isKidsShot: (doc) => isQuarantinedKidsShot(doc),
   notify: (evt) => notifyAll(evt),
   overlay: {
     show: (payload) => (replayOverlay ? replayOverlay.show(payload) : false),
@@ -2211,6 +2213,10 @@ function routeIncomingShot(doc) {
   // Club data for a practice shot hit just before switching modes still belongs to that shot.
   if ((runtime.kidsMode || runtime.shotRoutingMode === 'gamelab_arcade') && isResendOfPracticeShot(doc)) {
     return { route: 'analysis', result: ingestRawShot(doc, { select: false, allowAutoSwitch: false, isResend: true }) };
+  }
+  // The same for a course shot: it was already scored there, and must not count again as a Kids Zone hit.
+  if (typeof doc?.ts === 'string' && gameLabHandledTs.has(doc.ts)) {
+    return { route: 'gamelab', result: handleGameLabArcadeShot(doc) };
   }
   if (runtime.kidsMode || isQuarantinedKidsShot(doc)) {
     return { route: 'kids', result: handleKidsShot(doc) };

@@ -5718,7 +5718,9 @@
     // Optimistically update in-memory state immediately so rapid taps/shots never drop stars
     applyKidsLocal(patch);
 
-    // The 3D stage times its own sound and voice to the animation.
+    // The 3D stage times its own sound and voice to the animation. Build it before asking: on the shot that
+    // opens the Kids Zone it does not exist yet, and both would sound.
+    ensureKidsStage();
     const audio = window.ShotLabAudio;
     if (!kidsStage && ks.soundOn && audio) {
       if (outcome.trophyWon) audio.playKidsFanfare?.();
@@ -5772,6 +5774,7 @@
       $('mat-glance-overlay')?.classList.add('hidden');
     }
     closeDrawer();
+    document.activeElement?.blur?.(); // Enter must not press the button hiding under the Kids Zone
     kidsZoneOpen = true;
     $('kids-zone-overlay')?.classList.remove('hidden');
     if (HAS_IPC && typeof api.setKidsMode === 'function') {
@@ -5789,7 +5792,12 @@
     $('kids-zone-overlay')?.classList.add('hidden');
     window.ShotLabAudio?.stopSpeech?.();
     if (HAS_IPC && typeof api.setKidsMode === 'function') {
-      await api.setKidsMode(false);
+      const res = await api.setKidsMode(false);
+      // Only the course takes Game Lab shots. Browsing the Start screen's tiles can leave an arcade route to
+      // "go back to", which would keep the next practice balls out of the stats.
+      if (res?.shotRoutingMode?.startsWith('gamelab') && activeMode !== 'gamelab' && !kidsZoneOpen) {
+        await api.setShotRoutingMode?.('practice');
+      }
     }
     if (activeMode === 'gamelab' && state) {
       gameLabCtrl?.render(state);
@@ -7261,7 +7269,8 @@
 
   // Space on a focused button fires its click on keyup; stop that while Kids Zone owns Space.
   window.addEventListener('keyup', (ev) => {
-    if (kidsZoneOpen && (ev.key === ' ' || ev.code === 'Space')) {
+    // A dialog over the Kids Zone (Start, Show / hide) keeps Space for its own buttons.
+    if (kidsZoneOpen && (ev.key === ' ' || ev.code === 'Space') && !document.querySelector('dialog[open]')) {
       const tag = (ev.target?.tagName || '').toUpperCase();
       if (tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') ev.preventDefault();
     }

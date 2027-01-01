@@ -33,6 +33,7 @@ function createShotVideoService(deps) {
     resolveClipFileOnDisk,
     resolveClipMediaUrl,
     isQuarantined = () => false,
+    isKidsShot = () => false,
     notify = () => {},
     overlay = null,
     shell = null,
@@ -312,7 +313,10 @@ function createShotVideoService(deps) {
       return true;
     }
     if (evtName === 'replay') {
-      controller.handle(parseReplayEvent(doc));
+      const replay = parseReplayEvent(doc);
+      // The pop-up never covers the Kids Zone, and a Kids Zone swing is not played back after it either.
+      if (replay?.action === 'show' && (getRuntime().kidsMode || isKidsShot(doc))) return true;
+      controller.handle(replay);
       return true;
     }
     if (evtName === 'phases') {

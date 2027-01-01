@@ -326,6 +326,8 @@
 
     function renderFrame() {
       if (!mounted || disposed || contextLost || !renderer || !scene || !camera) return false;
+      // The Kids Zone covers the course and draws its own 3D scene: one at a time on the GPU.
+      if (typeof document !== 'undefined' && document.getElementById?.('kids-zone-overlay')?.classList?.contains('hidden') === false) return false;
       if (controls && typeof controls.update === 'function') {
         controls.update();
       }

@@ -130,6 +130,19 @@ test('club data re-sent after entering stays with the practice shot and is not a
   assert.strictEqual(main.runtime.kidsState.quarantineIds.includes(first.ts), false);
 });
 
+test('club data re-sent after entering does not turn a course shot into a kid hit', () => {
+  const main = loadMain();
+  main.call('shotlab:set-shot-routing-mode', 'gamelab_arcade');
+  const first = shot();
+  assert.strictEqual(main.routeIncomingShot(first).route, 'gamelab');
+  main.call('shotlab:set-kids-mode', true);
+  const again = main.routeIncomingShot({ ...first, club_data: { speed: 90, path: 2, face_to_target: 1 } });
+  assert.strictEqual(again.route, 'gamelab');
+  assert.strictEqual(again.result, null);
+  assert.strictEqual(main.kidsShots().length, 0);
+  assert.strictEqual(main.saved(), 0);
+});
+
 test('a kids shot sent twice counts once, including after leaving', () => {
   const main = loadMain();
   main.call('shotlab:set-kids-mode', true);

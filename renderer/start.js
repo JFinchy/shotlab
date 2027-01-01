@@ -231,7 +231,11 @@
     store = { ...store, lastActivity: id };
     save();
     closeStart();
-    run(() => (resume ? setPresentation(bigScreenWanted) : enter(id, { present: true })));
+    run(() => {
+      if (!resume) return enter(id, { present: true });
+      setPresentation(false); // a big screen still up behind the tiles reopens on its first slide too
+      setPresentation(bigScreenWanted);
+    });
   }
 
   function toggle(id, chipId) {
@@ -519,6 +523,10 @@
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || ev.repeat) return;
     if (document.querySelector('dialog[open]')) return;
     const low = ev.key.toLowerCase();
+    // Inside a 3D Kids Zone game, H is the way back to its game picker (the stage handles it); from the
+    // picker it comes here. Home always does.
+    const stage = window.ShotLabKids3D?.current;
+    if (low === 'h' && stage && !stage.isPicking() && !$('kids-zone-overlay')?.classList.contains('open')) return;
     if (low === 'h' || ev.key === 'Home') openStart();
     else if (low === 't') openQuick();
     else return;

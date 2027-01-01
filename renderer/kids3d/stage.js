@@ -730,6 +730,15 @@
       const n = Number(ev.key);
       if (n >= 1 && model && n <= model.games.length) pick(model.games[n - 1].id);
       else if (ev.key.toLowerCase() === 'h') showPicker();
+      else if (screen === 'picker' && ev.key.startsWith('Arrow')) {
+        // Arrows move between the game cards (the last one played first); Enter then picks, as on any button.
+        const list = [...cards.children];
+        const at = list.indexOf(document.activeElement);
+        const step = ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? -1 : 1;
+        const next = at < 0 ? model.games.findIndex((g) => g.id === model.activeGame) : (at + step + list.length) % list.length;
+        ev.preventDefault();
+        list[Math.max(0, next)]?.focus({ focusVisible: true });
+      }
     };
     window.addEventListener('keydown', onKey);
     // A lost context (driver reset, sim taking the GPU) usually comes back: keep the page and rebuild when it
