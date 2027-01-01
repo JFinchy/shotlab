@@ -38,7 +38,19 @@
   // Behind the picker: out over the range, with the targets and the city.
   const PICKER_VIEW = { pos: [0, 17, -4], look: [0, 4, -60], fov: 54 };
 
+  /** A start that fails (no WebGL after all) leaves nothing on the page. */
   function create(opts) {
+    const made = {};
+    try {
+      return build(opts, made);
+    } catch (err) {
+      try { made.renderer?.dispose(); made.renderer?.forceContextLoss(); } catch {}
+      made.host?.remove();
+      throw err;
+    }
+  }
+
+  function build(opts, made) {
     const THREE = root.THREE;
     const TL = root.ShotLabKids3DTimeline;
     const Quality = root.ShotLabKids3DQuality;
@@ -51,6 +63,7 @@
     // ------------------------------------------------------------ DOM
     const host = el('div', 'k3', document.body);
     host.id = 'kids-stage';
+    made.host = host;
     const canvas = el('canvas', 'k3-canvas', host);
     const hud = el('div', 'k3-hud', host);
     const who = el('div', 'k3-who', hud);
@@ -82,7 +95,7 @@
     button(parent, 'k3-pbtn', '+2', 'Super hit (Shift+Space)', () => opts.onHit('super'));
     const gear = button(parent, 'k3-pbtn', '\u2699\uFE0F', 'Grown-up controls', () => opts.onDrawer());
     const gearDot = el('span', 'k3-dot', gear);
-    button(parent, 'k3-pbtn', '\u2715', 'Exit Kids Zone (Esc)', () => opts.onExit());
+    opts.bindExit(button(parent, 'k3-pbtn', '\u2715', 'Hold to leave Kids Zone (Esc)', () => {}));
 
     const picker = el('div', 'k3-picker', host);
     el('h2', 'k3-title', picker, 'Pick a game!');
@@ -91,10 +104,11 @@
     const pickerParent = el('div', 'k3-parent', picker);
     const pGear = button(pickerParent, 'k3-pbtn', '\u2699\uFE0F', 'Grown-up controls', () => opts.onDrawer());
     const pGearDot = el('span', 'k3-dot', pGear);
-    button(pickerParent, 'k3-pbtn', '\u2715', 'Exit Kids Zone (Esc)', () => opts.onExit());
+    opts.bindExit(button(pickerParent, 'k3-pbtn', '\u2715', 'Hold to leave Kids Zone (Esc)', () => {}));
 
     // ------------------------------------------------------------ renderer
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
+    made.renderer = renderer;
     renderer.setPixelRatio(1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -355,7 +369,7 @@
       if (ev.trophy) { trophyT = -0.9; paintScore(); }
     }
 
-    const env = { kit, fx, range, director, reducedMotion, sfx, celebrate };
+    const env = { kit, fx, range, director, reducedMotion, sfx, celebrate, now: () => clock };
 
     // ------------------------------------------------------------ pictures rendered from the 3D models
     function snapshot(w, h, draw) {
@@ -473,6 +487,7 @@
     }
 
     function resetShotState() {
+      game?.hush?.();
       balls.forEach((b) => { b.mesh.visible = false; });
       flying = null;
       marker.visible = false;
@@ -722,6 +737,23 @@
       if (next.level !== quality) { quality = next.level; resize(); }
     }
 
+    /** Finish what is running without showing or sounding it, and stand the game at its real state. */
+    function settleShows() {
+      acts.flush();
+      resetShotState();
+      if (game && model) {
+        game.sync(model.stateOf(gameId));
+        game.synced = null;
+      }
+    }
+    // Nothing plays while the window is hidden, and nothing is saved up to play when it comes back.
+    const onVisibility = () => {
+      if (disposed || !document.hidden) return;
+      settleShows();
+      paint();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     const observer = new ResizeObserver(() => resize());
     const onKey = (ev) => {
       if (disposed || opts.isBlocked?.() || ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -786,7 +818,17 @@
       play(ev) {
         if (!model) return;
         if (screen !== 'play' || gameId !== ev.gameId) showGame(ev.gameId);
-        const tl = acts.start({ concurrent: Boolean(game.concurrent) });
+        const concurrent = Boolean(game.concurrent);
+        const big = Boolean(ev.mega || ev.trophy || ev.burst?.finale);
+        const how = TL.showPlan({ hidden: document.hidden, concurrent, big, running: acts.count, bigRunning: acts.bigCount });
+        if (how === 'quiet') {
+          // The app has scored it: only the score and the state change here.
+          if (document.hidden) settleShows();
+          else if (!acts.busy) game.sync(model.stateOf(gameId));
+          paint();
+          return;
+        }
+        const tl = acts.start({ concurrent, big });
         pendingStars += Math.max(1, ev.stars || 1);
         if (ev.trophy) pendingTrophies += 1;
         acting = ev;
@@ -813,6 +855,7 @@
         cancelAnimationFrame(raf);
         observer.disconnect();
         window.removeEventListener('keydown', onKey);
+        document.removeEventListener('visibilitychange', onVisibility);
         canvas.removeEventListener('webglcontextlost', onLost);
         canvas.removeEventListener('webglcontextrestored', onRestored);
         clearTimeout(lostTimer);

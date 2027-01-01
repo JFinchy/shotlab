@@ -107,6 +107,34 @@
     }
   }
 
+  /** Independent shows running at once, at most: more would pile bursts on bursts. */
+  const MAX_SHOWS = 2;
+
+  /** Animate a shot, or only score it: never while hidden, and no extra show while enough are running. */
+  function showPlan({ hidden = false, concurrent = false, running = 0, big = false, bigRunning = 0 } = {}) {
+    // A big show makes room by ending a small one, never another big one: mashing would cut each off unseen.
+    return hidden || (concurrent && running >= MAX_SHOWS && (!big || bigRunning >= MAX_SHOWS)) ? 'quiet' : 'animate';
+  }
+
+  /**
+   * Large bursts at least `gap` seconds apart whatever asks for them (the comfort limit in docs/KIDS_ZONE.md).
+   * `next(now)` books a slot and returns the wait for it, or null when it would come too late to be worth it.
+   */
+  class BurstGate {
+    constructor(gap = 0.45, maxWait = 0.9) {
+      this.gap = gap;
+      this.maxWait = maxWait;
+      this.last = -Infinity;
+    }
+
+    next(now) {
+      const at = Math.max(now, this.last + this.gap);
+      if (at - now > this.maxWait) return null;
+      this.last = at;
+      return at - now;
+    }
+  }
+
   /**
    * Acts in flight. Starting a new act first finishes the running ones, unless both are `concurrent`
    * (independent effects such as fireworks).
@@ -114,13 +142,18 @@
   class Acts {
     constructor() { this.list = []; }
 
-    start({ concurrent = false } = {}) {
+    start({ concurrent = false, big = false } = {}) {
       this.list = this.list.filter((a) => {
         if (concurrent && a.concurrent) return true;
         a.timeline.flush();
         return false;
       });
-      const act = { timeline: new Timeline(), concurrent };
+      // Over the limit, the oldest small show ends (or the oldest, if there is no small one).
+      while (concurrent && this.list.length >= MAX_SHOWS) {
+        const small = this.list.findIndex((a) => !a.big);
+        this.list.splice(Math.max(0, small), 1)[0].timeline.flush();
+      }
+      const act = { timeline: new Timeline(), concurrent, big };
       this.list.push(act);
       return act.timeline;
     }
@@ -137,10 +170,14 @@
 
     clear() { this.list = []; }
 
+    get count() { return this.list.length; }
+
+    get bigCount() { return this.list.filter((a) => a.big).length; }
+
     get busy() { return this.list.length > 0; }
   }
 
-  const api = { Ease, spring, clamp01, Timeline, Acts };
+  const api = { Ease, spring, clamp01, Timeline, Acts, BurstGate, showPlan, MAX_SHOWS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.ShotLabKids3DTimeline = api;
 })(typeof window !== 'undefined' ? window : globalThis);

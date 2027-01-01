@@ -125,7 +125,36 @@
       return new THREE.Vector3(SKY_X[color] * 1.15 + (r() - 0.5) * (k ? 26 : 7), 18 + size * 1.5 + (r() - 0.5) * (k ? 8 : 2), -46 - r() * 6);
     }
 
-    function explode(at, palette, size, shape, { flushing = false } = {}) {
+    const gate = new TL.BurstGate();
+    let waiting = []; // bursts held back so they stay apart
+
+    /** A finished-early show leaves only its glow in the sky; a lit one waits its turn. */
+    function explode(at, palette, size, shape, { flushing = false, pose = false } = {}) {
+      if (flushing) { remember(at, palette, size); return; }
+      if (pose) { burst(at, palette, size, shape); remember(at, palette, size); return; }
+      const now = env.now();
+      const wait = gate.next(now);
+      if (wait === null) remember(at, palette, size);
+      else if (wait > 0) waiting.push({ due: now + wait, args: [at.clone(), palette, size, shape] });
+      else fire(at, palette, size, shape);
+    }
+
+    function fire(at, palette, size, shape) {
+      burst(at, palette, size, shape);
+      remember(at, palette, size);
+      env.sfx(size >= 3 ? 'boomBig' : 'boom');
+    }
+
+    function remember(at, palette, size) {
+      const m = memory[mHead];
+      mHead = (mHead + 1) % memory.length;
+      m.sprite.position.copy(at);
+      m.sprite.material.color.set(palette[0]);
+      m.sprite.scale.setScalar(5 + size * 2.4);
+      m.age = 0.001;
+    }
+
+    function burst(at, palette, size, shape) {
       const speed = 11 + size * 5.5;
       const life = 1.5 + size * 0.25;
       const scale = 0.85 + size * 0.28;
@@ -170,14 +199,7 @@
       }
       // Lingering crackle.
       fx.burst(at, { count: 60, colors: palette, speed: speed * 1.7, life: 1.2, gravity: 6, size: 0.55, delay: 0.7, power: 2.4 });
-      const m = memory[mHead];
-      mHead = (mHead + 1) % memory.length;
-      m.sprite.position.copy(at);
-      m.sprite.material.color.set(palette[0]);
-      m.sprite.scale.setScalar(5 + size * 2.4);
-      m.age = 0.001;
       punch = Math.min(1, punch + 0.4 + size * 0.15);
-      if (!flushing) env.sfx(size >= 3 ? 'boomBig' : 'boom');
     }
 
     /** Launch a shell from a tube and burst it at `to`. */
@@ -186,13 +208,15 @@
       sHead = (sHead + 1) % shells.length;
       const from = new THREE.Vector3(CRATE.x + [-1.9, 0, 1.9][tube], 5.2, CRATE.z);
       tl.at(at, ({ flushing }) => {
+        if (flushing) return;
         shell.visible = true;
         shell.position.copy(from);
         fx.burst(from, { count: 25, colors: [0xffffff, 0xffc82e], speed: 6, life: 0.4, up: 6 });
         tubes[tube].userData.kick = 1;
-        if (!flushing) env.sfx('whistle');
+        env.sfx('whistle');
       });
-      tl.tween(at, 0.72, (u) => {
+      tl.tween(at, 0.72, (u, { flushing }) => {
+        if (flushing) { shell.visible = false; return; }
         shell.position.lerpVectors(from, to, u);
         shell.position.x += Math.sin(u * 18) * 0.18 * (1 - u);
         if (u < 1) fx.spark(shell.position.x, shell.position.y, shell.position.z, (Math.random() - 0.5) * 1.5, -2, (Math.random() - 0.5) * 1.5, palette[0], 1.1, 0.5, 1, 2.2);
@@ -214,9 +238,9 @@
       },
       /** A still show for the preview card. */
       pose() {
-        explode(new THREE.Vector3(-9, 14, -38), PALETTES.pink, 1, 'sphere', { flushing: true });
-        explode(new THREE.Vector3(9, 16, -42), PALETTES.gold, 1, 'star', { flushing: true });
-        explode(new THREE.Vector3(2, 9, -40), PALETTES.blue, 1, 'sphere', { flushing: true });
+        explode(new THREE.Vector3(-9, 14, -38), PALETTES.pink, 1, 'sphere', { pose: true });
+        explode(new THREE.Vector3(9, 16, -42), PALETTES.gold, 1, 'star', { pose: true });
+        explode(new THREE.Vector3(2, 9, -40), PALETTES.blue, 1, 'sphere', { pose: true });
       },
       play(ev, tl, shots) {
         const b = ev.burst;
@@ -226,9 +250,10 @@
         const T = shots.fire(tl, ev, drop, { short: true });
         tl.at(0, () => dragon.react('ready', T));
         tl.at(T, ({ flushing }) => {
+          if (flushing) return;
           fx.burst(drop, { count: 45, colors: palette, speed: 8, life: 0.6 });
           fx.ring(drop, palette[0], { to: 5, flat: false });
-          if (!flushing) env.sfx('fuel');
+          env.sfx('fuel');
         });
         if (ev.litFuse) {
           tl.at(T, () => {
@@ -259,14 +284,20 @@
           // 0.45 s apart keeps bursts well under three a second.
           launch(tl, first + k * 0.45, to, PALETTES[c], b.size, shape, k % 3);
         }
-        tl.at(first + 0.55, () => env.director.hero({ pos: [0, 10, 0], look: [SKY_X[b.color] * 0.35, 13, -38], fov: 60 }, 2.4 + count * 0.45));
+        tl.at(first + 0.55, ({ flushing }) => !flushing && env.director.hero({ pos: [0, 10, 0], look: [SKY_X[b.color] * 0.35, 13, -38], fov: 60 }, 2.4 + count * 0.45));
         tl.at(first + 0.72, ({ flushing }) => {
           dragon.react(ev.mega || finale ? 'dance' : 'cheer', ev.mega || finale ? 2.8 : 1.8);
           env.celebrate(ev, new THREE.Vector3(SKY_X[b.color] * 0.4, 9, -24), { flushing });
-          if (ev.mega) fx.confettiBurst(new THREE.Vector3(0, 12, -18), { count: 220 });
+          if (ev.mega && !flushing) fx.confettiBurst(new THREE.Vector3(0, 12, -18), { count: 220 });
         });
       },
+      hush() { waiting = []; },
       update(t, dt, ball) {
+        waiting = waiting.filter((w) => {
+          if (env.now() < w.due) return true;
+          fire(...w.args);
+          return false;
+        });
         punch = Math.max(0, punch - dt * 1.4);
         dragon.watch(ball || shells.find((s) => s.visible)?.position || null);
         dragon.update(t, dt);

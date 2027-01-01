@@ -5601,7 +5601,7 @@
       ['R', 'Reset 3D Camera in ShotLab Links'],
       ['I', 'Replay Last Shot in ShotLab Links (I or Esc stops)'],
       ['E', 'Expand / Shrink the Last Shot Card'],
-      ['Esc', 'Close Popover / Drawer / Mat Glance / Kids Zone'],
+      ['Esc', 'Close Popover / Drawer / Mat Glance (hold to leave Kids Zone)'],
     ];
     const simRows = lastHotkeys.map((h) => [h.keys, h.label]);
     $('keys-dlg-body').innerHTML = `<table class="data-table"><tbody>${[...baseKeys, ...simRows].map(([k, l]) => `<tr><td><strong class="mono" style="color:var(--cyan);">${esc(k)}</strong></td><td>${esc(l)}</td></tr>`).join('')}</tbody></table>`;
@@ -5638,6 +5638,9 @@
     if (kidsZoneOpen) renderKidsZone();
   }
 
+  // X, Esc and K leave only when held.
+  const kidsExit = window.ShotLabHold.install(() => closeKidsZone());
+
   // ---- 3D stage: a pure view. It gets a model plus one event per shot; rules and scoring stay above. ----
   function ensureKidsStage() {
     const K3 = window.ShotLabKids3D;
@@ -5649,7 +5652,7 @@
         onTurn: (idx) => patchKidsState({ activeTurnIdx: idx, adultUpId: null }),
         onAdultUp: (id) => patchKidsState({ adultUpId: getKidsStateObj().adultUpId === id ? null : id }),
         onDrawer: () => setKidsDrawer(!kidsDrawerOpen),
-        onExit: () => closeKidsZone(),
+        bindExit: (button) => kidsExit.bind(button),
         onFail: () => dropKidsStage(),
         onRestart: () => { disposeKidsStage(); if (kidsZoneOpen) renderKidsZone(); },
         isBlocked: () => Boolean(document.querySelector('dialog[open]')),
@@ -5660,6 +5663,7 @@
     } catch (err) {
       console.warn('[ShotLab] Kids Zone 3D unavailable:', err);
       kidsStageFailed = true;
+      document.getElementById('kids-stage')?.remove();
     }
     return kidsStage;
   }
@@ -5788,6 +5792,7 @@
   async function closeKidsZone() {
     if (!kidsZoneOpen) return;
     kidsZoneOpen = false;
+    kidsExit.cancel();
     disposeKidsStage();
     kidsStageFailed = false; // try the 3D view again next time
     $('kids-zone-overlay')?.classList.add('hidden');
@@ -5946,7 +5951,7 @@
             </label>
             <button type="button" class="btn btn-sm" id="kz-btn-safety-tog">${allSafe ? '🛡 Safety Ready ✓' : `🛡 Safety Gate (${safeCount}/3)`}</button>
             ${stage ? '<button type="button" class="btn btn-sm btn-cyan" id="kz-btn-close-drawer">Close panel ▶</button>' : ''}
-            <button type="button" class="btn btn-sm btn-crimson" id="kz-btn-exit">✕ Exit Kids Zone [Esc]</button>
+            <button type="button" class="btn btn-sm btn-crimson" id="kz-btn-exit" title="Hold to leave Kids Zone">✕ Hold to exit [Esc]</button>
           </div>
         </header>
 
@@ -6078,7 +6083,7 @@
       </div>
     `;
 
-    $('kz-btn-exit').onclick = closeKidsZone;
+    kidsExit.bind($('kz-btn-exit'));
     if ($('kz-btn-close-drawer')) $('kz-btn-close-drawer').onclick = () => setKidsDrawer(false);
     wireCoachCard();
     $('kz-chk-sound').onchange = (e) => patchKidsState({ soundOn: Boolean(e.target.checked) });
@@ -7295,7 +7300,7 @@
       return;
     }
     if (ev.key === 'Escape') {
-      if (kidsZoneOpen) { if (kidsDrawerOpen) setKidsDrawer(false); else closeKidsZone(); return; }
+      if (kidsZoneOpen) { if (ev.repeat) return; if (kidsDrawerOpen) setKidsDrawer(false); else kidsExit.key(ev); return; }
       if (matGlanceOpen) { matGlanceOpen = false; $('mat-glance-overlay').classList.add('hidden'); }
       closeShotLogPopover();
       hideMetricPopover();
@@ -7313,7 +7318,7 @@
     }
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     if (kidsZoneOpen) {
-      if (k === 'k') closeKidsZone();
+      if (k === 'k') kidsExit.key(ev);
       else if (k === 'b' && !ev.shiftKey) { if (!ev.repeat) coachDidIt(); }
       else if (ev.key === ' ' || ev.code === 'Space') {
         // Parent controls: Space = nice hit, Shift+Space = super hit for the current player.
@@ -7330,7 +7335,7 @@
     else if (k === 'v') { $('btn-present-mode')?.click(); }
     else if (k === 'z') { if (!ev.repeat && (state?.shotRoutingMode !== 'gamelab_arcade' || gameOnScreen())) undoLastShot(); }
     else if (k === 'l') { $('btn-shot-log')?.click(); }
-    else if (k === 'k') { openKidsZone(); }
+    else if (k === 'k') { if (!ev.repeat) openKidsZone(); }
     else if (k === 'd') { $('btn-drills').click(); }
     else if (k === 'p') {
       ev.preventDefault();

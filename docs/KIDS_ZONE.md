@@ -58,12 +58,16 @@ the rest under "More".
   down. A new shot finishes the running animation at once and never drops it (fireworks overlap instead).
 - **Keys.** `1`-`5` pick a game (or arrows and `Enter` on the picker), `Space` / `Shift+Space` are manual hits,
   `H` returns to the picker and from there to the Start screen, `Home` goes straight to it, `T` opens
-  Show / hide (Sound and Voice), `Esc` closes the panel and then the Kids Zone.
+  Show / hide (Sound and Voice), `Esc` closes the panel.
+- **Leaving by accident.** The X buttons, `Esc` and `K` leave only when held for about a second, with a ring
+  that fills on screen. A tap just says "Hold to leave".
 - **Faces stay clear.** Sparks, confetti, reward stars and rings are kept off a character's face
   (`keepout.js`); give a new character a `faceSphere`.
 - **Sounds.** Synth recipes in `renderer/kidsSounds.js`, all through one bus that stays below about -7.5 dBFS.
   One hit sound per shot and no grade chime. Turning off Impact sound in Settings also mutes the hit.
-- **Comfort.** No full-screen flashes, and firework bursts are at least 0.45 s apart. With the system's reduced
+- **Comfort.** No full-screen flashes, and firework bursts are at least 0.45 s apart however fast the balls
+  come: at most two shows run at once, and a hit beyond that, or while the window is hidden, only scores.
+  With the system's reduced
   motion setting the camera does not chase the ball, characters move less and particle counts drop.
 - **Performance.** At most 60 fps and about 1440p worth of pixels, 30 fps when idle, stopped when the window is
   hidden. If frames keep running late it lowers resolution, then also drops shadows, thins particles and caps

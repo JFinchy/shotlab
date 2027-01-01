@@ -73,3 +73,30 @@
 .kzp-more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 10px; border: 1px solid var(--border); font-weight: 800; color: #fff; }
 .kzp-more > * + * { margin-top: 10px; }
 .kzp-more .kz-main-grid { grid-template-columns: minmax(0, 1fr); }
+
+/* Leaving Kids Zone: press and hold. The ring fills while held (holdToExit.js). */
+.hold-exit {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 100000;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 28px;
+  border-radius: 24px;
+  background: rgba(12, 8, 40, 0.88);
+  color: #fff;
+  font-size: 22px;
+  font-weight: 800;
+  pointer-events: none;
+}
+.hold-exit.holding, .hold-exit.hint { display: flex; }
+.hold-exit svg { width: 120px; height: 120px; transform: rotate(-90deg); }
+.hold-exit circle { fill: none; stroke-width: 12; }
+.hold-exit-track { stroke: rgba(255, 255, 255, 0.2); }
+.hold-exit-fill { stroke: #ffc82e; stroke-linecap: round; stroke-dasharray: 264; stroke-dashoffset: 264; }
+.hold-exit.holding .hold-exit-fill { animation: hold-exit-fill 1s linear forwards; }
+@keyframes hold-exit-fill { to { stroke-dashoffset: 0; } }
