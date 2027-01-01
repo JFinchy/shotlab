@@ -161,6 +161,10 @@
 
     let key = 'kid';
     let excited = 0;
+    const axis = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    const lean = new THREE.Quaternion();
+    const roll = new THREE.Quaternion();
 
     const pinPosition = (i, L) => ({ x: PIN_X[i] * L.sx, z: L.pin - PIN_ROW[i] * L.sz });
 
@@ -189,6 +193,7 @@
       p.holder.scale.setScalar(L.scale);
       p.tumble.position.set(0, 1.6, 0);
       p.tumble.rotation.set(0, 0, 0);
+      p.tumble.quaternion.identity();
       p.shadow.visible = true;
       p.smile.visible = true;
       p.oh.visible = false;
@@ -198,18 +203,28 @@
 
     const setRack = (up, opts) => up.forEach((u, i) => standPin(i, u, opts));
 
-    function knock(i, lineX, order) {
-      const p = pins[i];
-      if (!p.holder.visible) return;
-      const at = pinPosition(i, LANES[key]);
-      const side = at.x - lineX * LANES[key].sx || (i % 2 ? 0.4 : -0.4);
-      const r = (n) => { const v = Math.sin((i + 1) * 12.9898 + n * 78.233) * 43758.5453; return v - Math.floor(v); };
-      p.fall = {
-        delay: PIN_ROW[i] * 0.05 + order * 0.012,
-        t: 0,
-        v: new THREE.Vector3(side * 2.4 + (r(1) - 0.5) * 5, 5 + r(2) * 7, -3 - r(3) * 7),
-        w: new THREE.Vector3(-6 - r(4) * 6, (r(5) - 0.5) * 10, -Math.sign(side) * (3 + r(6) * 7)),
-      };
+    /** Topple the pins the rules knocked, in the order they would take each other out. */
+    function knockDown(knocked, lineX) {
+      const L = LANES[key];
+      const spots = PIN_X.map((_, i) => pinPosition(i, L));
+      root.ShotLabKids3DPins.chain(spots, knocked, lineX * L.sx, { ballReach: BALL_R + 0.6 * L.scale }).forEach((k, n) => {
+        const p = pins[k.i];
+        if (!p.holder.visible) return;
+        const byBall = k.from < 0;
+        const vary = ((k.i * 7) % 10) / 10;
+        p.fall = {
+          delay: k.at,
+          t: 0,
+          n,
+          dir: { x: k.dirX, z: k.dirZ },
+          angle: 0.05,
+          spin: byBall ? 7 : 4.2 + vary,
+          speed: byBall ? 8 + vary * 3 : 3.5 + vary * 2.5,
+          hop: byBall ? 7.5 + vary * 2 : 1.5 + vary * 3,
+          height: 0,
+          twist: (vary - 0.5) * (byBall ? 9 : 4),
+        };
+      });
     }
 
     const scene = {
@@ -257,9 +272,9 @@
         }, TL.Ease.linear);
         const hitAt = T + rollTime;
         tl.at(hitAt, ({ flushing }) => {
-          ev.knocked.forEach((i, n) => knock(i, ev.lineX, n));
+          knockDown(ev.knocked, ev.lineX);
           const at = new THREE.Vector3(endX, FLOOR + 2, L.pin);
-          env.director.hero({ pos: [key === 'kid' ? 3 : 2.4, 9.4, L.pin + 18], look: [0.8, 2.6, L.pin - 2], fov: 45 }, ev.after.done ? 3 : 2.4);
+          env.director.hero({ pos: [key === 'kid' ? 3.4 : 2.6, 9.6, L.pin + 20], look: [2.2, 2.6, L.pin - 2], fov: 48 }, ev.after.done ? 3 : 2.4);
           if (ev.knocked.length) {
             fx.burst(at, { count: 90, colors: [0xffffff, 0xffc82e, 0xff3f6a], speed: 14, life: 0.8, gravity: 10 });
             fx.ring(new THREE.Vector3(endX, FLOOR + 0.1, L.pin), 0xffc82e, { to: 9 });
@@ -293,23 +308,36 @@
           }
           const f = p.fall;
           if (f) {
-            if (f.delay > 0) { f.delay -= dt; return; }
+            if (f.delay > 0) {
+              f.delay -= dt;
+              return;
+            }
             f.t += dt;
             p.shadow.visible = false;
             p.smile.visible = false;
             p.oh.visible = true;
-            f.v.y -= 22 * dt;
-            p.holder.position.addScaledVector(f.v, dt);
-            p.tumble.rotation.x += f.w.x * dt;
-            p.tumble.rotation.y += f.w.y * dt;
-            p.tumble.rotation.z += f.w.z * dt;
-            if (p.holder.position.y < FLOOR - 0.9) {
-              p.holder.position.y = FLOOR - 0.9;
-              f.v.y = Math.abs(f.v.y) * 0.34;
-              f.v.x *= 0.7; f.v.z *= 0.7;
-              f.w.multiplyScalar(0.55);
+            // Topples about its foot the way it was pushed, faster the further it leans, and slides on.
+            f.spin += Math.sin(f.angle) * 16 * dt;
+            f.angle += f.spin * dt;
+            const FLAT = Math.PI / 2;
+            if (f.angle > FLAT) {
+              f.angle = FLAT;
+              f.spin = f.spin > 2.5 ? -f.spin * 0.3 : 0;
+              f.speed *= 0.85;
             }
-            const gone = (f.t - 1.5) / 0.4;
+            f.hop -= 24 * dt;
+            f.height = Math.max(0, f.height + f.hop * dt);
+            if (f.height === 0 && f.hop < 0) f.hop = f.hop < -4 ? -f.hop * 0.3 : 0;
+            f.speed *= Math.exp(-1.7 * dt);
+            p.holder.position.x += f.dir.x * f.speed * dt;
+            p.holder.position.z += f.dir.z * f.speed * dt;
+            axis.set(f.dir.z, 0, -f.dir.x).normalize();
+            lean.setFromAxisAngle(axis, f.angle);
+            roll.setFromAxisAngle(up, f.twist * Math.min(0.9, f.t));
+            p.tumble.quaternion.multiplyQuaternions(lean, roll);
+            // The middle of the pin swings down around its foot; lying flat it rests on its belly.
+            p.tumble.position.set(f.dir.x * Math.sin(f.angle) * 1.6, 0.7 + Math.cos(f.angle) * 0.9 + f.height, f.dir.z * Math.sin(f.angle) * 1.6);
+            const gone = (f.t - 1.35) / 0.4;
             if (gone > 0) p.holder.scale.setScalar(Math.max(0.001, LANES[key].scale * (1 - gone)));
             if (gone >= 1) { p.holder.visible = false; p.fall = null; p.up = false; }
             return;
