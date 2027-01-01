@@ -1278,6 +1278,24 @@
     return searchOrigin(true) || searchOrigin(false) || { x: 0, y: 0 };
   }
 
+  /**
+   * Yards the hole plays from a tee box. Normally the card yardage; where that spot would be in a hazard
+   * (an island green's short tees) the tee is moved to dry ground, and this is the distance from there.
+   */
+  function getPlayedYardage(hole, teePresetId = 'back') {
+    if (!hole) return 0;
+    if (hole.stadiumArena) return getHoleYardage(hole, 'back'); // every player hits from the same bay
+    const nominal = getHoleYardage(hole, teePresetId);
+    const pinX = hole.green?.cx ?? 0;
+    const pinY = hole.green?.cy ?? hole.yds ?? 0;
+    if (nominal >= Math.max(20, hole.yds || 100) - 0.1) return nominal;
+    const total = Math.max(20, Math.hypot(pinX, pinY) || hole.yds);
+    const ideal = clamp(total - Math.max(18, nominal), 0, total - 16) / total;
+    const origin = computeTeeOrigin(hole, teePresetId);
+    if (Math.hypot(origin.x - pinX * ideal, origin.y - pinY * ideal) <= 5) return nominal;
+    return Math.round(Math.hypot(pinX - origin.x, pinY - origin.y));
+  }
+
   function getAllTeeOrigins(hole) {
     if (!hole) return [];
     const isMultiTee = Boolean(hole.teeYardages && typeof hole.teeYardages === 'object');
@@ -1604,6 +1622,10 @@
       holeScores: startHoles.map(() => null),
       shotLog: [],
       lastFlight: null,
+      // The most recent recorded shot with everything needed to show or replay it. Unlike lastFlight it
+      // survives hole changes; a new round clears it.
+      lastShot: null,
+      shotSeq: 0,
       statusMessage: startCourse.id === DEFAULT_COURSE_ID
         ? 'Tee it up on #1 Sawgrass Island (137y) — hit Launch Pro shot or click Test Swing.'
         : `Tee it up at ${startCourse.name} · #${startHoles[0].num} ${startHoles[0].name} (${startHoles[0].yds}y)`,
@@ -1830,6 +1852,7 @@
       const holes = activeHoles();
       state.holeScores = holes.map(() => null);
       state.shotLog = [];
+      state.lastShot = null;
       state.ctpAttempts = 0;
       state.ctpBestFt = null;
       state.ctpAvgFt = null;
@@ -2076,8 +2099,41 @@
       return true;
     }
 
+    /* Each game keeps its own round: changing game puts one away and brings the other back as it was left.
+       Choosing the game already on screen starts it again. */
+    const parked = new Map();
+    let lastCourseMode = 'solo';
+    const hasPlay = (s) => s.strokeNum > 0 || s.shotLog.length > 0 || s.ctpAttempts > 0
+      || s.holeScores.some((v) => v !== null && v !== undefined);
+    const roundOf = (mode) => (mode === state.gameMode ? state : parked.get(mode)?.copy) || null;
+    const roundInProgress = (mode) => Boolean(roundOf(mode) && hasPlay(roundOf(mode)));
+
+    /** The game (and course) the course activity would show: a scramble does not replace it. */
+    function courseRound() {
+      let mode = state.gameMode === 'scramble' ? lastCourseMode : state.gameMode;
+      // Closest-to-Pin with nothing hit is not a round to come back to: the course is a round of golf.
+      if (mode === 'ctp' && state.gameMode === 'scramble' && !roundInProgress(mode)) mode = 'solo';
+      return { gameMode: mode, courseId: roundOf(mode)?.courseId || state.courseId };
+    }
+
     function setGameMode(mode) {
       if (!GAME_MODES[mode]) return state.gameMode;
+      const from = state.gameMode;
+      let kept = null;
+      if (mode !== from) {
+        if (from !== 'scramble') lastCourseMode = from;
+        if (hasPlay(state)) parked.set(from, { copy: snapshot(), undo: [...undoStack], redo: [...redoStack] });
+        else parked.delete(from);
+        kept = parked.get(mode) || null;
+        parked.delete(mode);
+      }
+      forgetHistory();
+      if (kept) {
+        restore(kept.copy);
+        undoStack.push(...kept.undo);
+        redoStack.push(...kept.redo);
+        return state.gameMode;
+      }
       state.gameMode = mode;
       if ((mode === 'match' || mode === 'skins') && state.ghostMode === 'off') {
         state.ghostMode = 'scratch';
@@ -2586,7 +2642,98 @@
       };
     }
 
+    /* Undo: the game as it was before each scored shot. Only good while nothing else has moved the round on,
+       so changing the hole, mode, players, tee or conditions empties it. */
+    const UNDO_LIMIT = 30;
+    const MUTATED_IN_PLACE = ['holeScores', 'shotLog', 'scrambleCandidates', 'ctpResults', 'match', 'stadium', 'shapeResults'];
+    const undoStack = [];
+    const redoStack = [];
+
+    function snapshot() {
+      const copy = { ...state };
+      for (const key of MUTATED_IN_PLACE) copy[key] = structuredClone(state[key]);
+      return copy;
+    }
+
+    function restore(copy) {
+      // The shot counter only goes up, so a redrawn card never takes a new shot for an old one. Gimme, foam
+      // balls and handedness are choices made since, not part of the stroke.
+      const { shotSeq, gimmeFt, foamMode, handedness } = state;
+      Object.assign(state, copy, { shotSeq, gimmeFt, foamMode, handedness });
+      for (const key of MUTATED_IN_PLACE) state[key] = structuredClone(copy[key]);
+    }
+
+    function forgetHistory() {
+      undoStack.length = 0;
+      redoStack.length = 0;
+    }
+
+    /** What Undo would take back: the last scored shot, or null. */
+    function lastUndoable() {
+      const top = undoStack[undoStack.length - 1];
+      return top ? { ...top.shot } : null;
+    }
+
+    const canRedo = () => redoStack.length > 0;
+
+    /** Take the last scored shot back: turn, score, lie, ball and aim return to how they were before it. */
+    function undoShot() {
+      const entry = undoStack.pop();
+      if (!entry) return null;
+      redoStack.push({ ...entry, after: snapshot() });
+      restore(entry.before);
+      return { ...entry.shot };
+    }
+
+    /** Put back the shot just undone (the toast's Restore). */
+    function redoShot() {
+      const entry = redoStack.pop();
+      if (!entry) return null;
+      undoStack.push({ shot: entry.shot, before: snapshot() });
+      restore(entry.after);
+      return { ...entry.shot };
+    }
+
+    /**
+     * Score a shot for whoever is up right now (synchronously: nothing on screen can delay or re-assign it),
+     * then remember it for the "Last shot" card and replay.
+     */
     function applyShot(shotOrRaw) {
+      const up = state.gameMode === 'scramble' ? (state.players[state.activePlayerIdx] || state.players[0]) : null;
+      const player = up ? { id: up.id, name: up.name, color: up.color } : null;
+      // Closest-to-Pin still waiting on the last hole: move on first, so Undo comes back to this one.
+      if (state.gameMode === 'ctp' && !state.ctpComplete && state.ctpPendingNextHole !== null) advanceCtpHole();
+      const before = snapshot();
+      const res = scoreShot(shotOrRaw);
+      if (res?.recorded && res.flight) {
+        const flight = res.flight;
+        state.shotSeq += 1;
+        flight.seq = state.shotSeq;
+        flight.shotId = shotOrRaw?.id == null ? null : String(shotOrRaw.id);
+        const rawHole = activeHoles()[flight.holeIdx];
+        state.lastShot = {
+          seq: state.shotSeq,
+          flight,
+          hole: getEffectiveHole(rawHole),
+          courseId: state.courseId,
+          holeIdx: flight.holeIdx,
+          gimmeFt: state.gimmeFt,
+          mode: state.gameMode,
+          player,
+          verdict: res.verdict || '',
+          cycleComplete: Boolean(res.scrambleCycleComplete),
+        };
+        undoStack.push({
+          before,
+          shot: { shotId: flight.shotId, player: player?.name || '', club: flight.club, carryYds: flight.carryYds },
+        });
+        if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+        redoStack.length = 0;
+      }
+      return res;
+    }
+
+    function scoreShot(shotOrRaw) {
       if (state.gameMode === 'ctp' && state.ctpComplete) {
         return { recorded: false, reason: 'ctp_complete', summary: getScorecardSummary() };
       }
@@ -3256,13 +3403,25 @@
       loadHole((state.holeIdx + 1) % holes.length);
     }
 
+    /** For the ways a player moves the round on by hand: what was scored before can no longer be undone. */
+    const movingOn = (fn) => (...args) => {
+      forgetHistory();
+      return fn(...args);
+    };
+
     return {
       state,
       currentHole,
-      loadHole,
-      selectHole: loadHole,
-      resetRound,
-      setCourse,
+      lastUndoable,
+      canRedo,
+      courseRound,
+      roundInProgress,
+      undoShot,
+      redoShot,
+      loadHole: movingOn(loadHole),
+      selectHole: movingOn(loadHole),
+      resetRound: movingOn(resetRound),
+      setCourse: movingOn(setCourse),
       getCourse: () => activeCourse(),
       getCourses,
       getCourseHoles: (cid) => getCourseHoles(cid || state.courseId),
@@ -3274,24 +3433,57 @@
       setAimLateralYards,
       nudgeAimTarget,
       setGimmeFt,
-      setTeePreset,
+      setTeePreset: movingOn(setTeePreset),
       setGameMode,
       setMode: setGameMode,
-      setGhostMode,
-      setConditions,
-      resetStadiumRack,
+      setGhostMode: movingOn(setGhostMode),
+      setConditions: movingOn(setConditions),
+      resetStadiumRack: movingOn(resetStadiumRack),
       getEffectiveHole: () => currentHole(),
-      setPlayers,
+      setPlayers: movingOn(setPlayers),
       setShapeOptions,
-      useDropZone,
+      useDropZone: movingOn(useDropZone),
       getScorecardSummary,
       applyShot,
       advanceCtpHole,
       simulateTestSwing,
       simulateShapeDemo,
-      nextHole,
-      advanceHole: nextHole,
+      nextHole: movingOn(nextHole),
+      advanceHole: movingOn(nextHole),
     };
+  }
+
+  /** World yards to 2.5D canvas pixels, shared by the drawing and the overlay's keep-clear points. */
+  function holeCanvasProjector(hole, w, h) {
+    const maxY = hole.yds + 38;
+    const maxLat = Math.max(46, Math.round(hole.yds * 0.28));
+    const proj = (xYds, yYds, zFt = 0) => {
+      const t = Math.max(-0.08, Math.min(1.12, yYds / maxY));
+      const sy = Math.round(h - 26 - t * (h - 76));
+      const perspScale = 1.0 - t * 0.42;
+      const sx = Math.round(w / 2 + (xYds / maxLat) * (w * 0.43) * perspScale);
+      const liftPx = Math.round((zFt / 110) * (h * 0.28) * (0.65 + 0.35 * (1 - t)));
+      return { x: sx, y: sy - liftPx, groundY: sy, scale: perspScale };
+    };
+    return { proj, maxY, maxLat };
+  }
+
+  /** Ball, flag and aim line on the 2.5D canvas, in 0..1 of its size. */
+  function getHoleSightPoints(gameState, w = 640, h = 360) {
+    const holes = getCourseHoles(gameState?.courseId);
+    const hole = holes[gameState?.holeIdx] || holes[0];
+    if (!hole || !(w > 0) || !(h > 0)) return [];
+    const { proj } = holeCanvasProjector(hole, w, h);
+    const ball = gameState.ballPos || { x: 0, y: 0 };
+    const pin = { x: hole.green?.cx ?? 0, y: hole.green?.cy ?? hole.yds };
+    const target = gameState.aimTarget || pin;
+    const at = (kind, x, y, zFt = 0) => {
+      const p = proj(x, y, zFt);
+      return { kind, x: p.x / w, y: p.y / h };
+    };
+    const out = [at('ball', ball.x, ball.y), at('pin', pin.x, pin.y), at('pin', pin.x, pin.y, 24), at('target', target.x, target.y)];
+    for (let i = 1; i < 24; i += 1) out.push(at('aim', ball.x + (target.x - ball.x) * (i / 24), ball.y + (target.y - ball.y) * (i / 24)));
+    return out;
   }
 
   /**
@@ -3324,17 +3516,7 @@
     const h = cssH || 340;
     const holes = getCourseHoles(gameState.courseId);
     const hole = holes[gameState.holeIdx] || holes[0];
-    const maxY = hole.yds + 38;
-    const maxLat = Math.max(46, Math.round(hole.yds * 0.28));
-
-    const proj = (xYds, yYds, zFt = 0) => {
-      const t = Math.max(-0.08, Math.min(1.12, yYds / maxY));
-      const sy = Math.round(h - 26 - t * (h - 76));
-      const perspScale = 1.0 - t * 0.42;
-      const sx = Math.round(w / 2 + (xYds / maxLat) * (w * 0.43) * perspScale);
-      const liftPx = Math.round((zFt / 110) * (h * 0.28) * (0.65 + 0.35 * (1 - t)));
-      return { x: sx, y: sy - liftPx, groundY: sy, scale: perspScale };
-    };
+    const { proj, maxY, maxLat } = holeCanvasProjector(hole, w, h);
 
     const drawEllipseProj = (cx, cy, rx, ry, fill, stroke = null) => {
       ctx.beginPath();
@@ -3748,6 +3930,8 @@
     resolveTeePreset,
     getTeePresets,
     getHoleYardage,
+    getPlayedYardage,
+    getHoleSightPoints,
     getAllTeeOrigins,
     inNativeZone,
     classifyLandingLie,

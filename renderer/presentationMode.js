@@ -113,6 +113,9 @@
     };
   }
 
+  // The big-screen numbers and their look live in presentation10ft.js.
+  const bigApi = () => root?.ShotLabPresent10ft || require('./presentation10ft');
+
   function createPresentationController(deps = {}) {
     const {
       getState = () => null,
@@ -126,8 +129,6 @@
       saveConfig = () => {},
       showToast = () => {},
       esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
-      fmtSg = (v) => (typeof v === 'number' && Number.isFinite(v) ? `SG ${v >= 0 ? '+' : ''}${v.toFixed(2)}` : '—'),
-      sgCol = (v) => (typeof v === 'number' && Number.isFinite(v) ? (v >= 0.04 ? 'var(--green)' : v <= -0.1 ? 'var(--red-hi)' : 'var(--text)') : 'var(--text-dim)'),
     } = deps;
 
     let open = false;
@@ -147,6 +148,7 @@
     let videoCleanupFns = [];
     let videoLoopsDone = 0;
     let videoDomObserver = null;
+    let stopIdleWatch = null;
     let lastStageClickPauseMs = 0;
     let localConfig = null;
     let lastAdvanceDir = 1;
@@ -360,71 +362,11 @@
 
     function renderHeroKpisHtml(snap) {
       const shot = snap?.currentShot;
-      if (!shot) {
-        return '<div class="pres-empty-card"><h2>Waiting for Shot</h2><p class="muted">Hit a ball on your Launch Pro or press Test Shot to launch telemetry.</p></div>';
-      }
-      const m = shot.metrics || {};
-      const fl = shot.flight || {};
-      const shape = shot.shotShape || {};
-      const del = shot.delivery || {};
-      const sc = shot.scorecard || {};
-      const sg = shot.strokesGained || {};
       const svgApi = typeof window !== 'undefined' ? window.ShotLabSVG : root.ShotLabSVG;
-      const handedness = snap?.settings?.handedness || 'RH';
-      const shapeSvg = svgApi?.renderShotShapeIcon
-        ? svgApi.renderShotShapeIcon(shape.svgParams || {}, { width: 132, height: 132, handedness })
+      const shapeSvg = shot && svgApi?.renderShotShapeIcon
+        ? svgApi.renderShotShapeIcon(shot.shotShape?.svgParams || {}, { width: 160, height: 160, handedness: snap?.settings?.handedness || 'RH' })
         : '';
-      const gradeCol = svgApi?.gradeColor ? svgApi.gradeColor(sc.overallGrade) : '#10b981';
-      const scoreRing = `
-        <div class="pres-score-ring-badge" style="border-color:${esc(gradeCol)};">
-          <span class="kicker" style="margin:0;">SCORE</span>
-          <span class="pres-score-num">${esc(sc.score ?? '—')}</span>
-        </div>`;
-      const off = fl.offlineYds;
-      const offStr = typeof off === 'number' ? `${Math.abs(off).toFixed(1)}y ${off < 0 ? 'L' : 'R'}` : '—';
-      const spinVal = m.backSpin ?? m.totalSpin;
-      // the same numbers as the practice header: monitor carry and total when reported, rounded to agree
-      const carryNum = m.effectiveCarry ?? fl.carryYds;
-      const totalNum = m.totalYds ?? fl.totalYds;
-      const shown = {
-        carry: carryNum != null ? Math.round(carryNum) : null,
-        total: totalNum != null ? Math.round(totalNum) : null,
-      };
-      const cards = [
-        { k: 'CARRY', v: shown.carry != null ? `${shown.carry}y` : '—', sub: shown.total != null ? `Total ${shown.total}y` : '' },
-        { k: 'OFFLINE', v: offStr, sub: shape.name || '' },
-        { k: 'SMASH', v: m.smash != null ? m.smash.toFixed(2) : '—', sub: shot.strike?.label || '' },
-        { k: 'BALL / CLUB', v: m.ballSpeed != null ? `${m.ballSpeed.toFixed(1)} mph` : '—', sub: m.clubSpeed != null ? `Club ${m.clubSpeed.toFixed(1)} mph` : 'Ball-only read' },
-        { k: 'LAUNCH / SPIN', v: m.vla != null ? `${m.vla.toFixed(1)}°` : '—', sub: spinVal != null ? `${Math.round(spinVal)} rpm` : '' },
-        { k: 'PATH / F2P', v: m.path != null ? `${m.path >= 0 ? '+' : ''}${m.path.toFixed(1)}°` : '—', sub: m.faceToPath != null ? `F2P ${m.faceToPath >= 0 ? '+' : ''}${m.faceToPath.toFixed(1)}°` : '' },
-        { k: 'APEX / DESCENT', v: fl.apexFt != null ? `${Math.round(fl.apexFt)} ft` : '—', sub: fl.descentAngleDeg != null ? `${Math.round(fl.descentAngleDeg)}° land` : '' },
-        { k: 'STROKES GAINED', v: fmtSg(sg.sg, { prefix: '' }), sub: del.name || '', col: sgCol(sg.sg) },
-      ];
-      return `
-        <div class="pres-hero-board">
-          <div class="pres-hero-top">
-            <div class="flex-row" style="gap:14px;">
-              <div class="pres-club-pill">${esc(shot.activeClub || '—')}</div>
-              <div>
-                <div class="kicker">SHOT SHAPE &amp; DELIVERY</div>
-                <div class="pres-hero-title">${esc(shape.name || 'Shot Logged')}</div>
-                <div class="muted" style="font-size:13px;">${esc(shape.description || del.tagline || '')}</div>
-              </div>
-            </div>
-            <div class="flex-row" style="gap:14px;">
-              ${shapeSvg}
-              ${scoreRing}
-            </div>
-          </div>
-          <div class="pres-hero-grid">
-            ${cards.map((c) => `
-              <div class="pres-hero-tile">
-                <span class="kicker">${esc(c.k)}</span>
-                <div class="pres-hero-val mono"${c.col ? ` style="color:${c.col};"` : ''}>${esc(c.v)}</div>
-                <div class="muted mono" style="font-size:12px;">${esc(c.sub)}</div>
-              </div>`).join('')}
-          </div>
-        </div>`;
+      return bigApi().heroHtml(shot, { shapeSvg });
     }
 
     function renderFaultCoachHtml(snap) {
@@ -434,7 +376,7 @@
       const fc = shot?.faultCoach;
       const del = shot?.delivery;
       return `
-        <div class="pres-stage-panel">
+        <div class="pres-stage-panel ft-coach">
           <div class="head-row">
             <div>
               <span class="kicker">MAT FOCUS · STRICT 2-CUE CAP &amp; ROOT-CAUSE COACH</span>
@@ -455,7 +397,7 @@
             </div>
           </div>
           ${(fc?.recommendedDrills || []).length ? `
-            <div class="sub-well mt-12">
+            <div class="sub-well mt-12 ft-drills">
               <span class="kicker">RECOMMENDED DRILLS</span>
               <div class="grid-2 mt-8">
                 ${fc.recommendedDrills.slice(0, 2).map((d) => `
@@ -484,58 +426,9 @@
           shotShape: s.shotShape?.name,
         })).filter((p) => typeof p.carryYds === 'number' && typeof p.offlineYds === 'number'),
       };
-      const svgPlot = svgApi?.renderDispersionPlot ? svgApi.renderDispersionPlot(dispData, { width: 520, height: 340 }) : '';
+      const svgPlot = svgApi?.renderDispersionPlot ? svgApi.renderDispersionPlot(dispData, { width: 420, height: 340 }) : '';
       const ss = snap?.sessionStats || {};
-      return `
-        <div class="pres-stage-panel">
-          <div class="head-row">
-            <div>
-              <span class="kicker">SESSION DISPERSION &amp; SCORING SNAPSHOT</span>
-              <h2 style="margin:2px 0 0;">DECADE Shot Dispersion (${esc(dispData.n || 0)} shots)</h2>
-            </div>
-            <div class="flex-row">
-              <span class="badge badge-cyan">Session: ${esc(ss.count || 0)} shots</span>
-              <span class="badge badge-green">Avg Sc: ${esc(ss.avgScore != null ? Math.round(ss.avgScore) : '—')}</span>
-              <span class="badge">Avg Carry: ${esc(ss.avgCarry != null ? `${Math.round(ss.avgCarry)}y` : '—')}</span>
-            </div>
-          </div>
-          <div class="grid-2 mt-12" style="align-items:center;">
-            <div class="disp-svg-wrap" style="display:flex;justify-content:center;">${svgPlot}</div>
-            <div class="sub-well">
-              <span class="kicker">RECENT TAPE HIGHLIGHTS</span>
-              <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
-                ${realShots.slice(0, 6).map((s) => `
-                  <div class="flex-row" style="justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:4px;">
-                    <span><strong class="mono">${esc(s.activeClub)}</strong> · ${esc(s.shotShape?.name || '—')}</span>
-                    <span class="mono">${Math.round(s.flight?.carryYds || 0)}y · Sc <strong>${esc(s.scorecard?.score ?? '—')}</strong></span>
-                  </div>`).join('') || '<div class="muted">No shots recorded yet.</div>'}
-              </div>
-            </div>
-          </div>
-        </div>`;
-    }
-
-    function renderChallengeHtml() {
-      const ch = getChallengeSummary();
-      if (!ch) {
-        return `
-          <div class="pres-stage-panel">
-            <span class="kicker">CHALLENGE ARENA &amp; SHORT GAME</span>
-            <h2>No Challenge Active</h2>
-            <p class="muted">Switch Practice → Challenge Arena (8 Modes) to stream live Pressure-5, Tight Window, or Combine targets here.</p>
-          </div>`;
-      }
-      return `
-        <div class="pres-stage-panel">
-          <span class="kicker">CHALLENGE ARENA · LIVE STATUS</span>
-          <h2>${esc(ch.name || 'Challenge Mode')}</h2>
-          <div class="grid-3 mt-12">
-            <div class="pres-hero-tile"><span class="kicker">SCORE</span><div class="pres-hero-val mono">${esc(ch.score ?? '—')}</div></div>
-            <div class="pres-hero-tile"><span class="kicker">STREAK</span><div class="pres-hero-val mono">${esc(ch.streak ?? 0)}</div></div>
-            <div class="pres-hero-tile"><span class="kicker">TARGET</span><div class="pres-hero-val mono" style="font-size:22px;">${esc(ch.target || '—')}</div></div>
-          </div>
-          ${ch.status ? `<div class="sub-well mt-12">${esc(ch.status)}</div>` : ''}
-        </div>`;
+      return bigApi().dispersionHtml({ shots: dispData.n, sessionShots: ss.count, avgScore: ss.avgScore, avgCarry: ss.avgCarry }, svgPlot);
     }
 
     function renderSlideIntoSlot(slideId, slotEl, snap, cfg, isNewSlide, isAnchorSlot = false) {
@@ -570,6 +463,7 @@
         } else {
           entry.el.classList.add('pres-live-mounted');
         }
+        bigApi().decorate(slotEl, slideId, snap);
         if (slideId === 'swing_video' && isNewSlide) {
           if (isAnchorSlot) autoplayAnchorVideos();
           else bindVideoSlideLifecycle();
@@ -581,7 +475,8 @@
       if (slideId === 'hero_kpis') slotEl.innerHTML = renderHeroKpisHtml(snap);
       else if (slideId === 'fault_coach') slotEl.innerHTML = renderFaultCoachHtml(snap);
       else if (slideId === 'dispersion') slotEl.innerHTML = renderDispersionHtml(snap);
-      else if (slideId === 'challenge_arena') slotEl.innerHTML = renderChallengeHtml(snap);
+      else if (slideId === 'challenge_arena') slotEl.innerHTML = bigApi().challengeHtml(getChallengeSummary());
+      bigApi().decorate(slotEl, slideId, snap);
       if (isNewSlide) triggerSlideTransition(slotEl, cfg.transition);
     }
 
@@ -596,9 +491,9 @@
             <span class="mono muted" id="pres-shot-ticker" style="font-size:12px;">Waiting for shot…</span>
           </div>
           <div class="flex-row" style="gap:6px;">
-            <button type="button" class="btn btn-xs" id="pres-btn-prev" title="Previous Slide [←]">◀ Prev</button>
+            <button type="button" class="btn btn-xs" id="pres-btn-prev" title="Previous Slide [←] (on the course, arrows aim)">◀ Prev</button>
             <button type="button" class="btn btn-xs btn-cyan" id="pres-btn-pause" title="Pause / Resume Cycling [Space]">❚❚ Pause</button>
-            <button type="button" class="btn btn-xs" id="pres-btn-next" title="Next Slide [→]">Next ▶</button>
+            <button type="button" class="btn btn-xs" id="pres-btn-next" title="Next Slide [→] (on the course, arrows aim)">Next ▶</button>
             <button type="button" class="btn btn-xs btn-amber" id="pres-btn-setup" title="Choose checked tiles, videos &amp; games [S]">⚙ Playlist</button>
             <button type="button" class="btn btn-xs btn-crimson" id="pres-btn-close" title="Exit Presentation Mode [Esc / V]">✕ Exit [Esc]</button>
           </div>
@@ -786,6 +681,7 @@
     }
 
     function updateControlsUi() {
+      $('present-overlay')?.classList.toggle('is-paused', paused);
       const cfg = currentConfig();
       const deck = resolveDeck(cfg);
       const slideId = deck.rotatingSlides[currentIdx % Math.max(1, deck.rotatingSlides.length)];
@@ -793,10 +689,13 @@
 
       const ticker = $('pres-shot-ticker');
       if (ticker) {
-        if (shot) {
+        if (shot?.scorecard?.cards?.some((c) => c.source === 'foam_na')) {
+          // Foam balls: ball numbers are not real, so the ticker leaves them out like the tiles do.
+          ticker.textContent = `${shot.activeClub} · Foam balls · Sc ${shot.scorecard.score ?? '—'}`;
+        } else if (shot && !shot.isPreviewSeed) {
           const off = shot.flight?.offlineYds;
           const offTxt = typeof off === 'number' ? `${Math.abs(off).toFixed(1)}y ${off < 0 ? 'L' : 'R'}` : '—';
-          ticker.textContent = `${shot.activeClub} · ${Math.round(shot.flight?.carryYds ?? 0)}y · ${offTxt} · Smash ${shot.metrics?.smash?.toFixed?.(2) ?? '—'} · Sc ${shot.scorecard?.score ?? '—'}`;
+          ticker.textContent = `${shot.activeClub} · ${Math.round(shot.metrics?.effectiveCarry ?? shot.flight?.carryYds ?? 0)}y · ${offTxt} · Smash ${shot.metrics?.smash?.toFixed?.(2) ?? '—'} · Sc ${shot.scorecard?.score ?? '—'}`;
         } else {
           ticker.textContent = 'Ready — hit a ball or press Test Shot';
         }
@@ -832,6 +731,8 @@
         else if (flightHoldActive) st.textContent = `${name} · Following ball flight…`;
         else if (slideId === 'swing_video' && cfg.triggerMode === 'storyboard') {
           st.textContent = `${name} · Loop ${Math.min(cfg.videoLoops, videoLoopsDone + 1)}/${cfg.videoLoops}`;
+        } else if (deck.rotatingSlides.length <= 1) {
+          st.textContent = name; // nothing to rotate to, so no timing to report
         } else {
           st.textContent = `${name} · ${cfg.dwellSec}s ${cfg.triggerMode === 'storyboard' ? 'Storyboard' : 'Timer'}`;
         }
@@ -956,7 +857,14 @@
         ? Math.max(cfg.dwellSec * 2, 16) * 1000
         : cfg.dwellSec * 1000;
       const pct = Math.min(100, (elapsed / Math.max(1000, maxWaitMs)) * 100);
-      if (bar) bar.style.width = `${pct.toFixed(1)}%`;
+      if (bar) bar.style.width = deck.rotatingSlides.length > 1 ? `${pct.toFixed(1)}%` : '0%';
+
+      // Do not rotate away from the course while a result is held or a replay is running; afterwards the
+      // next turn gets the slide's full time.
+      if (slideId === 'game_3d' && isGameFlightAnimating()) {
+        resetSlideClock();
+        return;
+      }
 
       if (elapsed >= maxWaitMs && deck.rotatingSlides.length > 1) {
         advanceSlide(1);
@@ -975,7 +883,10 @@
       flightHoldActive = false;
       queuedSlideId = null;
       skippedVideoForShotId = null;
+      currentIdx = 0; // always open on the first slide, not where the last one was left
       ov.classList.remove('hidden');
+      stopIdleWatch?.();
+      stopIdleWatch = typeof window !== 'undefined' ? bigApi().watchIdle(ov) : null;
       renderStage(true);
       if (tickTimer) clearInterval(tickTimer);
       tickTimer = setInterval(onTick, 100);
@@ -994,6 +905,8 @@
         tickTimer = null;
       }
       restoreAllMounted();
+      stopIdleWatch?.();
+      stopIdleWatch = null;
       const drawer = $('pres-setup-drawer');
       if (drawer) drawer.classList.add('hidden');
       const ov = $('present-overlay');
@@ -1080,6 +993,8 @@
       jumpToSlide,
       togglePause,
       toggleSetupDrawer,
+      /** Someone is using the slide (aiming): give it its full time again. */
+      holdSlide: resetSlideClock,
       onShotArrived,
       onStateUpdate,
       getActiveSlideId: () => resolveDeck(currentConfig()).rotatingSlides[currentIdx] || null,

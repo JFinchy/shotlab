@@ -271,7 +271,7 @@ test('presentation dispersion leaves short shots out', () => {
   const render = require('node:vm').runInNewContext(`(${fn})`, {
     window: { ShotLabSVG: { renderDispersionPlot: (data) => { plotted = data; return ''; } } },
     getReviewData: () => null,
-    esc: String,
+    bigApi: () => require('../renderer/presentation10ft'),
   });
   const of = (id, isShort) => ({ id, isShort, metrics: { effectiveCarry: 100 }, flight: { offlineYds: 1 } });
   render({ shots: [of('full', false), of('chip', true)] });

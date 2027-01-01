@@ -75,6 +75,32 @@ swing video need the optional companion bridge (below).
 Flipping Floater, Early Cast, Toe / Heel / Thin / Fat strikes, Tour Push Draw, Pure Compression, ...) and click
 **Test Shot**. Demo shots are kept out of your stats.
 
+## Start screen
+
+ShotLab opens by asking what you are doing today: Practice, Work on my swing, Play the course, Family scramble,
+Kids Zone or Short game. Your last choice is already selected, so **Enter** gets you going. If a ball is hit while the
+screen is up, the highlighted activity starts and the shot is recorded as usual. Just looking through the tiles
+changes nothing.
+
+- The course and the scramble each keep their own round: switching tiles brings it back where it was. **New round** on
+  the tile starts over, after asking once.
+- A view picked in the big screen's **Playlist** drawer stays that activity's default.
+
+- Each activity remembers what goes on the TV and its sound, voice, foam-ball and replay switches. A tile shows the six
+  used most, with the rest behind **More**. Flip a chip to change it for today; **Save as my default** keeps it. What you
+  set in **Settings** stays set.
+- **Play the course** and **Family scramble** start on the big screen and stay on the course, with the last shot's card.
+  The course names who is up and where they are aiming; the arrow keys aim, **Enter** goes to the next hole, **I**
+  replays the last shot. **Short game** starts on the desktop view, where its target and grade are.
+- **Z** takes back the last shot. On the course it takes back the stroke as well (turn, score and lie), and
+  **Restore** on the notice puts it back.
+- **H** (or **Home**, or the logo) brings the screen back. **T** opens **Show / hide**, the same switches while you play.
+  Inside a Kids Zone game, **H** goes to its game picker first; **Home** always comes straight here.
+- Arrow keys, **Enter** and the number keys do everything, with a mouse as an alternative.
+- It stays out of the way if ShotLab restarts mid-session, and **Show when ShotLab opens** turns it off at launch.
+- The big screen is made to be read from the mat: a few large numbers per view, with the control bars fading out until
+  the mouse or a key is used.
+
 ## Getting shots in
 
 Any one of these works:
@@ -170,7 +196,7 @@ Click a heading to expand it.
 - **Track A (`ShotLab Links 3D Live`):** Nine-hole Three.js WebGL arcade + automatic 2.5D Canvas fallback, shot-axis Chase camera with 600ms landing hold & smooth polar orbital crane turn, 4-player Family Scramble with age-scaled tees, CTP-10, dry drop zones, and SQLite quarantine.
 - **Track B (`Unreal 5.8/5.9 MCP Bridge`):** Live inspector for the companion bridge (`:8765` SSE, shot-source status, GSPro club, rig state) plus a UE5 telemetry frame. The Unreal plugin and course scripts it mentions live in the companion repo, not in ShotLab.
 - **Track C (`GSPro Course OPCD Prep`):** 66-course / 8-category Drills Hub library, 5-stage OPCD v4 build tracker, 40–108y Wedge Matrix hole plan, and schema-validated course draft generator.
-- **Kids Zone (`[K]`) & Short Game ≤100y Suite:** Cooperative *Volcano Rocket Launch / Giant T-Rex / Hungry Monster / Strike Bowling* isolated by a 4-layer Dad-Stats SQLite firewall, plus Putting Gate, Fiberbuilt Mat-Fat Detector, and calibrated 4-clock Wedge Matrix.
+- **Kids Zone (`[K]`) & Short Game ≤100y Suite:** Cooperative *Rocket Launch / Giant T-Rex / Hungry Monster / Bowling / Fireworks* for kids and grown-ups, with personal scaling and skill badges ([docs/KIDS_ZONE.md](docs/KIDS_ZONE.md)), kept out of practice stats by a 4-layer SQLite firewall. Plus Putting Gate, Fiberbuilt Mat-Fat Detector, and calibrated 4-clock Wedge Matrix.
 - **P1–P10 Swing Video Replay:** In-app H.264 proxy playback with P1–P10 phase scrubbing/editing and a non-activating `TopMost` Replay Overlay (`http://127.0.0.1:8766`).
 
 </details>
@@ -226,7 +252,7 @@ Click a heading to expand it.
 <details>
 <summary><b>Audio caddie, tempo metronome and Mat Glance</b></summary>
 
-- **Audio Caddie** (`renderer/audio.js`): Zero-dependency **Web Audio R/Y/G grade chimes** plus concise **Web Speech eyes-free callouts** (cancels stale utterances so callouts never back up; adapts automatically to Quiet Mode start-line/path readouts vs. full-flight carry/smash/cue readouts).
+- **Audio Caddie** (`renderer/audio.js`): Zero-dependency **Web Audio impact sound and R/Y/G grade chimes** (two separate switches) plus concise **Web Speech eyes-free callouts** (cancels stale utterances so callouts never back up; adapts automatically to Quiet Mode start-line/path readouts vs. full-flight carry/smash/cue readouts).
 - **Tour Tempo 3-Tone Cadence Metronome**: Built-in Web Audio 3-beat trainer (Takeaway `440 Hz` → Top `660 Hz` → Impact `988 Hz`) with **`24/8` Tour (3:1)**, **`27/9` Smooth (3:1)**, **`21/7` Brisk (3:1)**, and **`18/9` Short Game (2:1)** presets.
 - **Mat Glance**: High-contrast, large-type full-screen view designed to be read from the hitting mat without stepping back to the desk.
 

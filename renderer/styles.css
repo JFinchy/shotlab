@@ -727,6 +727,9 @@ dialog.studio-dlg::backdrop {
 }
 .toast.show, .toast:popover-open { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
 .toast-action { flex-shrink: 0; }
+/* On the big screen the notice and its Restore button are read and pressed from the mat. */
+body:has(.present-overlay:not(.hidden)) .toast { font-size: clamp(20px, 1.6vw, 34px); padding: 0.8em 1.1em; gap: 0.9em; right: 28px; bottom: 28px; border-width: 2px; }
+body:has(.present-overlay:not(.hidden)) .toast-action { font-size: 1em; padding: 0.4em 1em; }
 
 @media print {
   .topbar, .mode-banner, .shell, .drawer, .drawer-backdrop, .tension-vignette,
@@ -820,7 +823,7 @@ dialog.studio-dlg::backdrop {
   padding: 14px; border-radius: 14px; background: rgba(11, 15, 28, 0.96);
   border: 1px solid rgba(56, 189, 248, 0.35); display: flex; flex-direction: column; gap: 10px;
 }
-.kz-game-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.kz-game-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
 .kz-game-tab {
   padding: 10px 8px; border-radius: 10px; border: 1px solid var(--border-hi);
   background: rgba(15, 23, 42, 0.9); color: #e2e8f0; cursor: pointer; font-weight: 800; font-size: 13px;
@@ -938,6 +941,8 @@ dialog.studio-dlg::backdrop {
 .gl-vp-pill.shot { border-color: rgba(34, 211, 238, 0.46); gap: 8px; flex-wrap: wrap; }
 .gl-vp-pill.water { border-color: rgba(251, 113, 133, 0.58); gap: 8px; flex-wrap: wrap; }
 .gl-vp-meta-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+/* Who is up and where they aim: big screen only (the desktop view has its own panels for this). */
+.gl-vp-turn, .gl-vp-turn-only { display: none; }
 .gl-vp-elev {
   display: inline-flex; align-items: center; gap: 2px;
   padding: 1px 5px; border-radius: 5px; font-size: 10px; font-weight: 700;
@@ -1794,60 +1799,6 @@ dialog.studio-dlg.studio-dlg-wide {
   flex-direction: column;
   justify-content: center;
 }
-.pres-hero-board {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 14px;
-}
-.pres-hero-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 12px 16px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid var(--border-hi);
-}
-.pres-club-pill {
-  font-family: var(--mono);
-  font-size: 30px;
-  font-weight: 900;
-  padding: 10px 18px;
-  border-radius: 12px;
-  background: var(--green-bg);
-  border: 1px solid var(--green-bd);
-  color: #fff;
-}
-.pres-hero-title {
-  font-size: clamp(22px, 2.8vw, 34px);
-  font-weight: 900;
-  color: #fff;
-}
-.pres-hero-grid {
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-.pres-hero-tile {
-  background: rgba(12, 17, 29, 0.92);
-  border: 1px solid var(--border-hi);
-  border-radius: 12px;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.pres-hero-val {
-  font-size: clamp(24px, 3.1vw, 40px);
-  font-weight: 900;
-  color: #fff;
-  margin: 4px 0;
-}
 .pres-cue-big {
   font-size: 16px;
   padding: 8px 10px;
@@ -1855,11 +1806,6 @@ dialog.studio-dlg.studio-dlg-wide {
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.04);
 }
-.pres-empty-card {
-  margin: auto;
-  text-align: center;
-}
-
 .pres-setup-drawer {
   position: absolute;
   top: 14px;
@@ -1911,25 +1857,6 @@ dialog.studio-dlg.studio-dlg-wide {
   font-weight: 800;
   color: var(--cyan);
   margin-right: 4px;
-}
-.pres-score-ring-badge {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-width: 96px;
-  min-height: 96px;
-  border-radius: 50%;
-  border: 4px solid var(--green);
-  background: rgba(10, 15, 25, 0.9);
-  box-shadow: 0 0 24px rgba(16, 185, 129, 0.16);
-}
-.pres-score-num {
-  font-family: var(--mono);
-  font-size: 32px;
-  font-weight: 900;
-  line-height: 1;
-  color: #fff;
 }
 .pres-check-lbl {
   display: flex;
@@ -2007,7 +1934,6 @@ dialog.studio-dlg.studio-dlg-wide {
 .pres-enter-slide { animation: presSlideIn 0.26s ease-out; }
 @media (max-width: 1020px) {
   .pres-body.is-split { grid-template-columns: 1fr; }
-  .pres-hero-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* RIG UPDATER BUTTON & DIALOG */

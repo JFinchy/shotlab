@@ -91,6 +91,8 @@
       openDrawerWithDrill = () => {},
       showToast = () => {},
       golfGameStore = null,
+      shotDwellMs = null,
+      onAim = () => {},
     } = deps;
 
     let activeTrack = 'links';
@@ -124,6 +126,17 @@
     let keydownHandler = null;
     let resizeTimer = null;
     let ctpAdvanceTimer = null;
+    // "Last shot": the record on the card, the one still in the air, and any replay in progress.
+    let lastShotCard = null;
+    let shownShot = null;
+    let pendingShot = null;
+    let replaying = false;
+    let replayKey = '';
+    let replay2dRaf = null;
+    let replay2dTimer = null;
+    let flightDone = null; // completion of the 3D flight in the air
+    const handledShotIds = new Set();
+    const unscoredShotIds = new Set(); // balls the game ignored (hole already over): Undo leaves the game alone
     let syncedFromStudio = false;
     let initialized = false;
 
@@ -159,6 +172,188 @@
     const getShortGameApi = () => (typeof window !== 'undefined' ? window.ShotLabShortGame : root.ShotLabShortGame);
     const getGolfGameApi = () => (typeof window !== 'undefined' ? window.ShotLabGolfGame : root.ShotLabGolfGame);
     const getLinks3DApi = () => (typeof window !== 'undefined' ? window.ShotLabLinks3D : root.ShotLabLinks3D);
+    const getLastShotApi = () => (typeof window !== 'undefined' ? window.ShotLabLastShot : root.ShotLabLastShot);
+    const dwellMs = () => {
+      const ms = Number(shotDwellMs ?? getLastShotApi()?.DWELL_MS ?? 0);
+      return Number.isFinite(ms) && ms > 0 ? ms : 0;
+    };
+
+    /** What the card must not cover, as 0..1 of the course view. */
+    function sightPoints() {
+      const cvs3d = $('links-3d-canvas');
+      const cvs2d = $('links-canvas');
+      const use3d = rendererMode === '3d' && Boolean(links3d?.isMounted?.() && links3d.getSightPoints);
+      const cvs = use3d ? cvs3d : cvs2d;
+      const wrap = cvs?.parentElement;
+      if (!wrap?.clientWidth || !wrap.clientHeight) return [];
+      const points = use3d
+        ? links3d.getSightPoints()
+        : getGolfGameApi()?.getHoleSightPoints?.(golfGameStore?.state, cvs.clientWidth, cvs.clientHeight) || [];
+      return points.map((p) => ({
+        kind: p.kind,
+        x: (cvs.offsetLeft + p.x * cvs.clientWidth) / wrap.clientWidth,
+        y: (cvs.offsetTop + p.y * cvs.clientHeight) / wrap.clientHeight,
+      }));
+    }
+
+    /** A flyover or hole reload drops a flight without finishing it; finish it here so nothing stays stuck. */
+    function settleDroppedFlight() {
+      if (!flight3dActive || !flightDone || links3d?.isFlightActive?.() !== false) return;
+      flightDone();
+    }
+
+    function ensureLastShotCard() {
+      if (lastShotCard) return lastShotCard;
+      const CardApi = typeof window !== 'undefined' ? window.ShotLabLastShotCard : root.ShotLabLastShotCard;
+      const wrap = ($('links-3d-canvas') || $('links-canvas'))?.parentElement;
+      if (!CardApi || !wrap) return null;
+      const GG = getGolfGameApi();
+      lastShotCard = CardApi.createLastShotCard({
+        container: wrap,
+        onReplay: () => toggleReplay(),
+        env: { heightFt: GG?.getHoleTerrainHeightFt, lieAt: GG?.classifyLandingLie, sightPoints },
+      });
+      return lastShotCard;
+    }
+
+    /** Keep the card on the newest shot that has finished; `rec` is the store's latest recorded shot. */
+    function noteShot(rec) {
+      if (!rec) {
+        shownShot = null;
+        pendingShot = null;
+        cancelReplay();
+        return;
+      }
+      if (rec === pendingShot || rec === shownShot) return;
+      cancelReplay();
+      // A newer shot before the last one finished: that one counts as finished now.
+      if (pendingShot) shownShot = pendingShot;
+      pendingShot = rec;
+    }
+
+    function commitShot(rec) {
+      if (!rec || pendingShot !== rec) return;
+      shownShot = rec;
+      pendingShot = null;
+    }
+
+    function renderLastShotCard() {
+      const LS = getLastShotApi();
+      const card = LS ? ensureLastShotCard() : null;
+      if (!card) return;
+      const gs = golfGameStore?.state;
+      if (!shownShot || !gs) {
+        card.render(null);
+        return;
+      }
+      const inFlight = Boolean(pendingShot && (flight3dActive || linksAnimRaf));
+      const holding = Boolean(ctpAdvanceTimer || links3d?.isDwelling?.());
+      const phase = inFlight ? 'flight' : holding ? 'dwell' : 'ready';
+      card.render({
+        shot: shownShot,
+        phase,
+        replaying,
+        model: LS.buildCard(shownShot, LS.turnFromState(gs), phase, pendingShot),
+      });
+    }
+
+    function stop2dReplay() {
+      if (replay2dRaf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(replay2dRaf);
+      if (replay2dTimer !== null) clearTimeout(replay2dTimer);
+      replay2dRaf = null;
+      replay2dTimer = null;
+    }
+
+    function endReplay() {
+      replaying = false;
+      replayKey = '';
+      renderLastShotCard();
+    }
+
+    function cancelReplay() {
+      if (!replaying) return false;
+      const was2d = replay2dRaf !== null || replay2dTimer !== null;
+      stop2dReplay();
+      links3d?.cancelReplay?.();
+      if (was2d) getGolfGameApi()?.renderGolfHoleCanvas?.($('links-canvas'), golfGameStore?.state, 1.0);
+      endReplay();
+      return true;
+    }
+
+    /** 2.5D fallback: draw the recorded hole and flight, then put the current turn back. */
+    function replay2d(rec) {
+      const GG = getGolfGameApi();
+      const cvs = $('links-canvas');
+      if (!GG || !cvs) return false;
+      const view = {
+        ...golfGameStore.state,
+        courseId: rec.courseId,
+        holeIdx: rec.holeIdx,
+        lastFlight: rec.flight,
+        ghostFlight: null,
+        ballPos: rec.flight.to,
+        lie: rec.flight.lie,
+      };
+      const finish = () => {
+        replay2dTimer = null;
+        GG.renderGolfHoleCanvas(cvs, golfGameStore?.state, 1.0);
+        endReplay();
+      };
+      const hold = () => {
+        GG.renderGolfHoleCanvas(cvs, view, 1.0);
+        replay2dTimer = setTimeout(finish, 2500);
+      };
+      if (typeof requestAnimationFrame !== 'function') {
+        hold();
+        return true;
+      }
+      let t0 = null;
+      const step = (now) => {
+        if (t0 === null) t0 = now;
+        const p = Math.min(1, Math.max(0.06, (now - t0) / 1600));
+        GG.renderGolfHoleCanvas(cvs, view, p);
+        replay2dRaf = null;
+        if (p < 1) replay2dRaf = requestAnimationFrame(step);
+        else hold();
+      };
+      replay2dRaf = requestAnimationFrame(step);
+      return true;
+    }
+
+    function startReplay() {
+      if (!golfGameStore || activeTrack !== 'links' || replaying || flight3dActive || linksAnimRaf) return false;
+      // Closest-to-Pin waiting to move on: do that first, so the replay returns to the current turn.
+      if (ctpAdvanceTimer) {
+        clearTimeout(ctpAdvanceTimer);
+        ctpAdvanceTimer = null;
+        golfGameStore.advanceCtpHole?.();
+        renderLinks(getState(), false);
+      }
+      const rec = golfGameStore.state.lastShot;
+      const LS = getLastShotApi();
+      if (!rec || !LS) return false;
+      if (flyoverActive) toggleFlyover();
+      replaying = true;
+      replayKey = LS.turnKey(golfGameStore.state);
+      const use3d = rendererMode === '3d' && Boolean(links3d?.isMounted?.() && links3d.replayFlight);
+      const started = use3d ? Boolean(links3d.replayFlight(rec, () => endReplay())) : replay2d(rec);
+      if (!started) {
+        endReplay();
+        return false;
+      }
+      renderLastShotCard();
+      return true;
+    }
+
+    function toggleReplay() {
+      return replaying ? (cancelReplay(), false) : startReplay();
+    }
+
+    /** What the hole plays from this tee, where that differs from the card (a tee moved out of water). */
+    function playedYardage(GG, hole, preset) {
+      const played = Number(GG?.getPlayedYardage?.(hole, typeof preset === 'string' ? preset : preset?.id));
+      return played > 0 ? played : resolveHoleYardage(GG, hole, preset);
+    }
 
     function resolveHoleYardage(GG, hole, preset) {
       if (!hole) return 0;
@@ -249,6 +444,7 @@
     }
 
     function stopLinksAnim() {
+      cancelReplay();
       stop2dLinksAnim();
       if (ctpAdvanceTimer) {
         clearTimeout(ctpAdvanceTimer);
@@ -265,7 +461,7 @@
         ctpAdvanceTimer = null;
       }
       const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-      if (typeof requestAnimationFrame !== 'function' || reducedMotion) {
+      if (typeof requestAnimationFrame !== 'function' || (reducedMotion && !dwellMs())) {
         golfGameStore?.advanceCtpHole?.();
         renderLinks(getState(), false);
         return;
@@ -276,10 +472,11 @@
           golfGameStore?.advanceCtpHole?.();
           renderLinks(getState(), false);
         }
-      }, isWaterShot ? 650 : 550);
+      }, Math.max(isWaterShot ? 650 : 550, dwellMs()));
     }
 
     function dispose3D() {
+      cancelReplay();
       flight3dActive = false;
       flyoverActive = false;
       if (links3d) {
@@ -335,6 +532,8 @@
 
     function destroy() {
       onLeaveMode();
+      lastShotCard?.dispose();
+      lastShotCard = null;
       if (resizeObserver) {
         try { resizeObserver.disconnect(); } catch {}
         resizeObserver = null;
@@ -992,9 +1191,9 @@
             links3d.setOnFlightEvent?.((evt) => {
               const audio = typeof window !== 'undefined' ? window.ShotLabAudio : root.ShotLabAudio;
               const curSt = getState();
-              if (!audio || curSt?.settings?.audioChimes === false) return;
-              if (evt.type === 'impact' && audio.playClubImpact) {
-                audio.playClubImpact(evt.club, evt.ballSpeed, evt.strikeLocation);
+              if (!audio || curSt?.settings?.impactSound === false) return;
+              if (evt.type === 'impact') {
+                if (audio.claimImpact?.(evt.shotId) !== false) audio.playClubImpact?.(evt.club, evt.ballSpeed, evt.strikeLocation);
               } else if (evt.type === 'collision' && audio.playLandingFoley) {
                 audio.playLandingFoley(evt.kind === 'trunk' ? 'tree_trunk' : 'tree_canopy');
               } else if (evt.type === 'glass_shatter' && audio.playLandingFoley) {
@@ -1011,7 +1210,9 @@
                 }
               }
             });
+            links3d.setOnViewChange?.(() => lastShotCard?.relayout?.());
             links3d.setOnCourseClick?.((pt) => {
+              if (cancelReplay()) return;
               if (!pt || !golfGameStore || activeTrack !== 'links' || golfGameStore.state?.lie === 'holed') return;
               const tgt = golfGameStore.setAimTarget?.(pt.x, pt.y);
               if (tgt) {
@@ -1037,6 +1238,7 @@
               : gs;
             greenGridOverride = null;
             links3d.loadHole(hole, loadGs);
+            settleDroppedFlight();
             links3d.setGreenGridVisible?.(null);
             loadedHoleKey3d = hKey;
             if (minimapAimTarget && minimapAimTarget.holeKey !== hKey2d) {
@@ -1058,12 +1260,18 @@
             animatedFlightRef3d = gs.lastFlight;
             const pendingFlight = gs.lastFlight;
             const hasCtpNext = gs.gameMode === 'ctp' && gs.ctpPendingNextHole !== null && gs.ctpPendingNextHole !== undefined;
+            const record = gs.lastShot;
             flight3dActive = true;
             const wrappedOnDone = () => {
+              if (flightDone !== wrappedOnDone) return;
+              flightDone = null;
               flight3dActive = false;
+              commitShot(record);
               if (hasCtpNext) scheduleCtpAdvance(pendingFlight?.outcome === 'water');
+              renderLastShotCard();
             };
-            links3d.animateFlight(pendingFlight, wrappedOnDone);
+            flightDone = wrappedOnDone;
+            links3d.animateFlight(pendingFlight, wrappedOnDone, { dwellMs: dwellMs(), onSettle: () => renderLastShotCard() });
             const curKey = getHoleKey3d(golfGameStore?.state, golfGameStore?.currentHole?.());
             if (golfGameStore?.state === gs && curKey === hKey) {
               links3d.syncState(gs);
@@ -1082,11 +1290,6 @@
       cvs2d.style.display = 'block';
 
       if ((linksAnimRaf || ctpAdvanceTimer) && !animateNewFlight && gs.lastFlight && gs.lastFlight === linksAnimFlightRef) {
-        return;
-      }
-      if (!animateNewFlight && gs.gameMode === 'ctp' && gs.ctpPendingNextHole !== null && gs.ctpPendingNextHole !== undefined && !ctpAdvanceTimer) {
-        scheduleCtpAdvance(gs.lastFlight?.outcome === 'water');
-        GG.renderGolfHoleCanvas(cvs2d, gs, 1.0);
         return;
       }
       stopLinksAnim();
@@ -1115,6 +1318,8 @@
           linksAnimRaf = requestAnimationFrame(step);
         } else {
           linksAnimRaf = null;
+          commitShot(pendingShot);
+          renderLastShotCard();
           if (gs.gameMode === 'ctp' && gs.ctpPendingNextHole !== null && gs.ctpPendingNextHole !== undefined) {
             ctpAdvanceTimer = setTimeout(() => {
               ctpAdvanceTimer = null;
@@ -1122,7 +1327,7 @@
                 golfGameStore?.advanceCtpHole?.();
                 renderLinks(getState(), false);
               }
-            }, 450);
+            }, Math.max(450, dwellMs()));
           }
         }
       };
@@ -1135,6 +1340,15 @@
       const L3 = getLinks3DApi();
       if (!golfGameStore || !GG) return;
       const gs = golfGameStore.state;
+      noteShot(gs.lastShot);
+      // Closest-to-Pin waiting to move on with nothing left to move it (an undo put back, or the tab was left
+      // while the result was held): move on now.
+      if (!animateNewFlight && gs.gameMode === 'ctp' && gs.ctpPendingNextHole !== null && gs.ctpPendingNextHole !== undefined
+        && !ctpAdvanceTimer && !flight3dActive && !linksAnimRaf && !replaying) {
+        golfGameStore.advanceCtpHole?.();
+      }
+      // Anything that changes the current turn ends a replay before the scene is updated.
+      if (replaying && getLastShotApi()?.turnKey(gs) !== replayKey) cancelReplay();
       const hole = golfGameStore.currentHole();
       const studio = snap?.settings?.studio || {};
       const matrix = studio.wedgeMatrix || [];
@@ -1192,7 +1406,7 @@
       const routingBadge = $('gl-routing-badge');
       if (routingBadge) {
         const isArcade = isArcadeRouting(gs, activeCourse);
-        routingBadge.textContent = isArcade ? 'Arcade Quarantined · Dad DB Safe' : 'Solo · Live Stats';
+        routingBadge.textContent = isArcade ? 'Arcade Quarantined · Practice stats safe' : 'Solo · Live Stats';
         routingBadge.className = `badge ${isArcade ? 'badge-amber' : 'badge-green'}`;
       }
       const ghostSel = $('gl-ghost-select');
@@ -1217,7 +1431,7 @@
       const retryBtn = $('gl-shape-retry-btn');
       if (retryBtn && retryBtn.style) retryBtn.style.display = isShotShapes ? '' : 'none';
 
-      const holeTeeYds = resolveHoleYardage(GG, hole, activeTeePreset);
+      const holeTeeYds = playedYardage(GG, hole, activeTeePreset);
       const titleEl = $('gl-links-title');
       if (titleEl) {
         const coursePrefix = activeCourse.id !== 'shotlab_links' ? `${activeCourse.name} · ` : '';
@@ -1232,7 +1446,7 @@
           holesEl.dataset.sig = holesSig;
           holesEl.innerHTML = activeHoles.map((h, i) => {
             const sc = gs.holeScores[i];
-            const hYds = resolveHoleYardage(GG, h, activeTeePreset);
+            const hYds = playedYardage(GG, h, activeTeePreset);
             const scoreCls = gs.holeIdx === i
               ? 'btn-cyan'
               : (typeof sc === 'number'
@@ -1436,8 +1650,17 @@
           : '';
         const flLie = fl ? String(fl.outcome === 'water' ? 'water' : (fl.outcome === 'holed' ? 'holed' : (fl.lie || fl.outcome || gs.lie || 'fairway'))).toLowerCase() : '';
 
+        const banner = getLastShotApi()?.turnBanner(gs);
+        const turnHtml = banner ? `
+              <div class="gl-vp-turn mono">
+                <strong${banner.color ? ` style="color:${esc(banner.color)};"` : ''}>${esc(banner.who)}</strong>
+                <span class="gl-vp-stroke">${esc(banner.shot)}</span>
+                <span class="gl-vp-aim">${esc(banner.aim)}</span>
+                <span class="gl-vp-keys">${esc(banner.hint)}</span>
+              </div>` : '';
+
         const vpLeftTop = is3dActive ? `
-          <div class="gl-vp-pill">
+          <div class="gl-vp-pill gl-vp-hole">
             <svg width="24" height="24" viewBox="0 0 22 22" aria-hidden="true">
               <circle cx="11" cy="11" r="9.5" fill="rgba(15,23,42,0.88)" stroke="rgba(56,189,248,0.5)" stroke-width="1.2"/>
               <g transform="rotate(${esc(windDeg)} 11 11)">
@@ -1451,12 +1674,15 @@
                 <span class="vp-sub">${esc(remTxt)} left</span>
                 <span class="gl-vp-elev ${elevCls}">${esc(elevTxt)}</span>
                 <span class="gl-vp-wind">${esc(hole.windLabel)}</span>
-              </div>
+              </div>${turnHtml}
             </div>
-          </div>` : '<div></div>';
+          </div>` : `
+          <div><div class="gl-vp-pill gl-vp-hole gl-vp-turn-only">
+            <div><div class="gl-vp-meta-row mono"><span class="vp-sub">${esc(remTxt)} left</span></div>${turnHtml}</div>
+          </div></div>`;
 
         const vpRightTop = `
-          <div class="gl-vp-pill mono">
+          <div class="gl-vp-pill gl-vp-tee mono">
             <span class="gl-tee-dot" style="background:${esc(activeTeePreset.color)};"></span>
             <span><strong>${esc(activeTeePreset.shortLabel)}</strong>${esc(ratingSlopeTxt)}</span>
             <span class="vp-sub">${esc(is3dActive ? `3D · ${camLabel}` : '2.5D Fallback')}</span>
@@ -1466,16 +1692,16 @@
           <div class="gl-vp-pill ${fl.outcome === 'water' ? 'water' : 'shot'} mono">
             <strong>${esc(fl.club)}</strong>
             <span>${esc(fl.carryYds)}y carry</span>
-            ${flTotalTxt ? `<span>${esc(flTotalTxt)}</span>` : ''}
-            <span>${esc(fl.apexFt)}ft apex</span>
-            ${flSpeedTxt ? `<span>${esc(flSpeedTxt)}</span>` : ''}
+            ${flTotalTxt ? `<span class="vp-extra">${esc(flTotalTxt)}</span>` : ''}
+            <span class="vp-extra">${esc(fl.apexFt)}ft apex</span>
+            ${flSpeedTxt ? `<span class="vp-extra">${esc(flSpeedTxt)}</span>` : ''}
             ${flOfflineTxt ? `<span>${esc(flOfflineTxt)}</span>` : ''}
             <span class="gl-vp-lie-badge ${esc(flLie)}">${esc(flLie.toUpperCase())}</span>
             ${flOutcomeTxt ? `<span class="vp-sub">${esc(flOutcomeTxt)}</span>` : ''}
           </div>` : '';
 
         const vpHint = is3dActive
-          ? '<div class="gl-vp-hint mono">Click Course to Aim · [←→↑↓] Move Target · [M] Map · [G] Grid · [F] Flyover · [R] Reset</div>'
+          ? '<div class="gl-vp-hint mono">Click Course to Aim · [←→↑↓] Move Target · [M] Map · [G] Grid · [F] Flyover · [R] Reset · [I] Replay · [E] Card</div>'
           : '';
 
         vpHud.innerHTML = `
@@ -1662,15 +1888,7 @@
             };
           }
           const nextBtn = $('mg-btn-next');
-          if (nextBtn) {
-            nextBtn.onclick = () => {
-              stopLinksAnim();
-              linksAnimFlightRef = null;
-              minimapAimTarget = null;
-              golfGameStore.nextHole();
-              renderLinks(getState(), false);
-            };
-          }
+          if (nextBtn) nextBtn.onclick = () => goToNextHole();
         }
       }
 
@@ -1688,7 +1906,10 @@
 
       renderScorecard(gs, activeCourse, activeHoles, activeTeePreset, GG);
       renderShotShapesDeck(gs, activeCourse, activeHoles, snap);
-      updateViewport3DOr2D(hole, gs, animateNewFlight, webglAvail);
+      // A replay owns the viewport until it ends.
+      if (!replaying) updateViewport3DOr2D(hole, gs, animateNewFlight, webglAvail);
+      if (pendingShot && !flight3dActive && !linksAnimRaf) commitShot(pendingShot);
+      renderLastShotCard();
 
       const minimapCvs = $('gl-minimap-canvas');
       if (minimapCvs) {
@@ -2296,6 +2517,19 @@
 
     function handleIncomingShot(shot) {
       if (!golfGameStore || !shot || activeTrack !== 'links') return false;
+      // A connector may send a shot again when its club data lands, even after the next shot: score it once.
+      const shotId = shot.id === undefined || shot.id === null ? '' : String(shot.id);
+      if (shotId) {
+        if (handledShotIds.has(shotId)) return false;
+        handledShotIds.add(shotId);
+        if (handledShotIds.size > 500) handledShotIds.delete(handledShotIds.values().next().value);
+      }
+      // A real shot always wins: drop any replay and any pending Closest-to-Pin move (scoring does it).
+      cancelReplay();
+      if (ctpAdvanceTimer) {
+        clearTimeout(ctpAdvanceTimer);
+        ctpAdvanceTimer = null;
+      }
       const snap = getState();
       if (typeof golfGameStore.setShapeOptions === 'function') {
         const isFoam = (shot.practiceMode || snap?.practiceMode || snap?.settings?.practiceMode) === 'almost';
@@ -2323,7 +2557,55 @@
         }
         return true;
       }
+      if (shotId) unscoredShotIds.add(shotId);
       return false;
+    }
+
+    /** The stroke Undo would take back in the game, or null. */
+    function undoableShot() {
+      return activeTrack === 'links' ? golfGameStore?.lastUndoable?.() || null : null;
+    }
+
+    /** Undo (or redo) a stroke in the game and bring the screen back in line with it. */
+    function rewind(step) {
+      if (!golfGameStore?.[step]) return null;
+      // Nothing to put back (the round has moved on): leave a ball in the air alone.
+      if (step === 'redoShot' ? golfGameStore.canRedo?.() === false : !golfGameStore.lastUndoable?.()) return null;
+      // Anything still moving belongs to a turn that is about to change.
+      cancelReplay();
+      if (ctpAdvanceTimer) {
+        clearTimeout(ctpAdvanceTimer);
+        ctpAdvanceTimer = null;
+      }
+      stop2dLinksAnim();
+      links3d?.cancelAnimations?.();
+      flight3dActive = false;
+      flightDone = null;
+      const shot = golfGameStore[step]();
+      if (!shot) return null;
+      pendingShot = null;
+      shownShot = null;
+      minimapAimTarget = null;
+      linksAnimFlightRef = golfGameStore.state.lastFlight;
+      animatedFlightRef3d = golfGameStore.state.lastFlight;
+      loadedHoleKey3d = null; // reload, so the undone tracer goes too
+      renderLinks(getState(), false);
+      return shot;
+    }
+
+    function goToNextHole() {
+      stopLinksAnim();
+      linksAnimFlightRef = null;
+      minimapAimTarget = null;
+      golfGameStore.nextHole();
+      renderLinks(getState(), false);
+    }
+
+    /** The presentation overlay, when the course is one of the views on it right now. */
+    function courseOnBigScreen() {
+      const ov = $('present-overlay');
+      const open = Boolean(ov?.classList && !ov.classList.contains('hidden'));
+      return open && ov.querySelector?.('.links-canvas-wrap') ? ov : null;
     }
 
     function isGreenGridEffectivelyVisible() {
@@ -2350,6 +2632,7 @@
     }
 
     function resetCamera() {
+      cancelReplay();
       if (activeTrack === 'links' && links3d && links3d.isMounted()) {
         flyoverActive = false;
         links3d.resetCamera();
@@ -2366,6 +2649,7 @@
     }
 
     function toggleGreenGrid(forceVal = null) {
+      cancelReplay();
       const is3d = Boolean(links3d && links3d.isMounted());
       if (!is3d) {
         syncGridAndFlyoverButtons(false);
@@ -2381,23 +2665,32 @@
     }
 
     function toggleFlyover() {
+      cancelReplay();
       if (!links3d || !links3d.isMounted() || activeTrack !== 'links') {
         flyoverActive = false;
         syncGridAndFlyoverButtons(false);
         return false;
       }
       if (flyoverActive || links3d.isFlyoverActive?.()) {
-        flight3dActive = false;
         flyoverActive = false;
         links3d.cancelAnimations?.();
+        settleDroppedFlight();
         syncGridAndFlyoverButtons(true);
         return false;
+      }
+      // Closest-to-Pin waiting to move on: do that first, so the flyover is of the hole that is next.
+      if (ctpAdvanceTimer) {
+        clearTimeout(ctpAdvanceTimer);
+        ctpAdvanceTimer = null;
+        golfGameStore.advanceCtpHole?.();
+        renderLinks(getState(), false);
       }
       const started = Boolean(links3d.startFlyover?.(() => {
         flyoverActive = false;
         syncGridAndFlyoverButtons(Boolean(links3d && links3d.isMounted()));
       }));
       flyoverActive = started && Boolean(links3d.isFlyoverActive?.());
+      settleDroppedFlight();
       syncGridAndFlyoverButtons(Boolean(links3d && links3d.isMounted()));
       return started;
     }
@@ -2470,6 +2763,32 @@
       return minimapAimTarget;
     }
 
+    /** [I] replays the last shot (or stops the replay), [E] expands or shrinks its card, on the Game Lab course and the presentation slide. */
+    function handleReplayKey(ev, k) {
+      const tag = String(ev.target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || ev.target?.isContentEditable || ev.repeat) return;
+      if (typeof document !== 'undefined' && document.querySelector?.('dialog[open]')) return;
+      if (activeTrack !== 'links') return;
+      const shown = (id) => {
+        const el = $(id);
+        return Boolean(el && el.classList && !el.classList.contains('hidden'));
+      };
+      if (shown('mat-glance-overlay') || shown('kids-zone-overlay')) return;
+      if (shown('present-overlay')) {
+        if (!$('present-overlay').querySelector?.('.links-canvas-wrap')) return;
+      } else {
+        const modeEl = $('mode-gamelab');
+        if (modeEl && modeEl.classList && !modeEl.classList.contains('active')) return;
+      }
+      if (!replaying && !golfGameStore?.state?.lastShot) return;
+      ev.preventDefault?.();
+      ev.stopImmediatePropagation?.();
+      ev.stopPropagation?.();
+      if (k === 'i') toggleReplay();
+      else if (k === 'e') lastShotCard?.toggleSize?.();
+      else cancelReplay();
+    }
+
     function init() {
       if (initialized) return;
       initialized = true;
@@ -2485,6 +2804,7 @@
         document.querySelectorAll('#gl-links-view-seg button').forEach((b) => {
           b.onclick = () => {
             const nextView = b.dataset.glView === '2d' ? '2d' : '3d';
+            cancelReplay();
             rendererMode = nextView;
             api.updateStudioState?.({ gameLab: { rendererMode: nextView } });
             renderLinks(getState(), false);
@@ -2493,6 +2813,7 @@
         document.querySelectorAll('#gl-cam-seg button').forEach((b) => {
           b.onclick = () => {
             const nextCam = ['tee', 'chase', 'pin', 'broadcast'].includes(b.dataset.glCam) ? b.dataset.glCam : 'tee';
+            cancelReplay();
             cameraMode = nextCam;
             if (links3d && links3d.isMounted()) links3d.setCameraMode(nextCam);
             api.updateStudioState?.({ gameLab: { cameraMode: nextCam } });
@@ -2504,6 +2825,7 @@
       if ($('gl-atmo-select')) {
         $('gl-atmo-select').onchange = (e) => {
           const val = String(e.target.value || 'daylight');
+          cancelReplay();
           if (links3d && links3d.isMounted() && links3d.setAtmosphere) {
             links3d.setAtmosphere(val);
           }
@@ -2551,23 +2873,41 @@
         keydownHandler = (ev) => {
           if (!ev || ev.metaKey || ev.ctrlKey || ev.altKey) return;
           const k = String(ev.key || '').toLowerCase();
+          if (k === 'i' || k === 'e' || (k === 'escape' && replaying)) {
+            handleReplayKey(ev, k);
+            return;
+          }
           const isArrow = k === 'arrowleft' || k === 'arrowright' || k === 'arrowup' || k === 'arrowdown';
-          if (k !== 'm' && k !== 'g' && k !== 'f' && !isArrow) return;
+          // On the big screen the course takes the arrows (aim). Once the hole is over, Enter is the next hole.
+          const bigCourse = courseOnBigScreen();
+          const holed = golfGameStore?.state?.lie === 'holed';
+          // A button reached by keyboard keeps its own Enter.
+          const onButton = /^(BUTTON|A)$/.test(String(ev.target?.tagName || '')) && Boolean(ev.target.matches?.(':focus-visible'));
+          const nextKey = k === 'enter' && holed && !ev.repeat && !onButton && golfGameStore.state.gameMode !== 'ctp';
+          if (k !== 'm' && k !== 'g' && k !== 'f' && !isArrow && !nextKey) return;
           const tag = String(ev.target?.tagName || '').toUpperCase();
           if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || ev.target?.isContentEditable) return;
           if (typeof document !== 'undefined' && document.querySelector?.('dialog[open]')) return;
           const modeEl = $('mode-gamelab');
-          if (modeEl && modeEl.classList && !modeEl.classList.contains('active')) return;
+          if (!bigCourse && modeEl && modeEl.classList && !modeEl.classList.contains('active')) return;
           if (activeTrack !== 'links') return;
           const mgOv = $('mat-glance-overlay');
           if (mgOv && mgOv.classList && !mgOv.classList.contains('hidden')) return;
           const kzOv = $('kids-zone-overlay');
           if (kzOv && kzOv.classList && !kzOv.classList.contains('hidden')) return;
           const presOv = $('present-overlay');
-          if (presOv && presOv.classList && !presOv.classList.contains('hidden')) return;
+          if (presOv && presOv.classList && !presOv.classList.contains('hidden')) {
+            // Only aim and next-hole reach past the presentation; with the hole over, arrows change view.
+            if (!bigCourse || !(nextKey || (isArrow && !holed))) return;
+          }
           ev.preventDefault?.();
           ev.stopImmediatePropagation?.();
           ev.stopPropagation?.();
+          if (nextKey) {
+            goToNextHole();
+            return;
+          }
+          if (bigCourse) onAim();
           if (k === 'm') toggleMinimap();
           else if (k === 'g') toggleGreenGrid();
           else if (k === 'f') toggleFlyover();
@@ -2617,7 +2957,16 @@
           stopLinksAnim();
           linksAnimFlightRef = null;
           minimapAimTarget = null;
-          api.updateStudioState?.({ gameLab: { gameMode: mode } });
+          // A round brought back shows as it was: its last result on the card, nothing flying again.
+          const gs = golfGameStore?.state;
+          if (gs) {
+            shownShot = gs.lastShot || null;
+            pendingShot = null;
+            linksAnimFlightRef = gs.lastFlight;
+            animatedFlightRef3d = gs.lastFlight;
+            loadedHoleKey3d = null;
+          }
+          api.updateStudioState?.({ gameLab: { gameMode: mode, ...(gs?.courseId ? { linksCourseId: gs.courseId } : {}) } });
           syncRoutingMode(getState());
           renderLinks(getState(), false);
         };
@@ -2864,7 +3213,16 @@
       handleIncomingShot,
       buildCourseDraftSnippet,
       buildNeighborhoodDraftSnippet: buildCourseDraftSnippet,
-      isFlightAnimating: () => Boolean(linksAnimRaf || (flight3dActive && links3d?.isMounted?.())),
+      // Also true while the result is held and during a replay, so presentation mode does not move on.
+      isFlightAnimating: () => Boolean(linksAnimRaf || replaying || links3d?.isDwelling?.() || (flight3dActive && links3d?.isMounted?.())),
+      toggleReplay,
+      cancelReplay,
+      isReplaying: () => replaying,
+      undoableShot,
+      undoShot: () => rewind('undoShot'),
+      redoShot: () => rewind('redoShot'),
+      isUnscoredShot: (id) => unscoredShotIds.has(id),
+      getLastShotShown: () => shownShot,
       ensureLinksTrack: () => {
         if (activeTrack !== 'links') activeTrack = 'links';
       },

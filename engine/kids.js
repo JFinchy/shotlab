@@ -104,6 +104,7 @@ function analyzeKidsShot(rawShot) {
       vla: isSuper ? 24 : 4,
       offlineYds: 0,
       starsEarned: isSuper ? 2 : 1,
+      tier: isSuper ? 'super' : 'hit',
       powerPct: isSuper ? 78 : 42,
       cheerLabel: isSuper ? 'SUPER SHOT!!' : 'NICE HIT!',
     };
