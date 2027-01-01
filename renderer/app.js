@@ -92,6 +92,9 @@
   let coachLastTs = null; // last shot object counted (identity)
   let coachTargetId = null; // Coach Card: kid chosen by tapping a name chip (cleared on the next shot)
   let kidsPatchPending = 0; // in-flight kids-state patches (keeps optimistic state from being clobbered)
+  let kidsStage = null; // 3D stage (renderer/kids3d); null = the SVG page is the Kids Zone
+  let kidsStageFailed = false;
+  let kidsDrawerOpen = false; // parent controls slid in over the 3D stage
   let kidsArcade = window.ShotLabKids ? window.ShotLabKids.createKidsArcadeState() : null;
   let localKidsFallback = {
     teamName: 'Team Rocket Dinos',
@@ -5576,6 +5579,55 @@
     if (kidsZoneOpen) renderKidsZone();
   }
 
+  // ---- 3D stage: a pure view. It gets a model plus one event per shot; rules and scoring stay above. ----
+  function ensureKidsStage() {
+    const K3 = window.ShotLabKids3D;
+    if (kidsStage || kidsStageFailed || !K3?.isAvailable()) return kidsStage;
+    try {
+      kidsStage = K3.create({
+        onPickGame: (id) => patchKidsState({ activeGame: id }),
+        onHit: (tier) => fireKidsManual(tier),
+        onTurn: (idx) => patchKidsState({ activeTurnIdx: idx, adultUpId: null }),
+        onAdultUp: (id) => patchKidsState({ adultUpId: getKidsStateObj().adultUpId === id ? null : id }),
+        onDrawer: () => setKidsDrawer(!kidsDrawerOpen),
+        onExit: () => closeKidsZone(),
+        onFail: () => dropKidsStage(),
+        isBlocked: () => Boolean(document.querySelector('dialog[open]')),
+        sfx: (name) => window.ShotLabAudio?.playKidsSfx?.(name),
+        speak: (text) => { if (getKidsStateObj().voiceOn) window.ShotLabAudio?.speakKidsCheer?.(text); },
+      });
+    } catch (err) {
+      console.warn('[ShotLab] Kids Zone 3D unavailable:', err);
+      kidsStageFailed = true;
+    }
+    return kidsStage;
+  }
+
+  function disposeKidsStage() {
+    try { kidsStage?.dispose(); } catch (err) { console.warn('[ShotLab] Kids Zone 3D dispose:', err); }
+    kidsStage = null;
+    kidsDrawerOpen = false;
+    $('kids-zone-overlay')?.classList.remove('kz-drawer', 'open');
+    document.getElementById('kids-stage')?.remove();
+  }
+
+  // The 3D view broke: fall back to the SVG page for the rest of this run.
+  function dropKidsStage() {
+    kidsStageFailed = true;
+    disposeKidsStage();
+    if (kidsZoneOpen) renderKidsZone();
+  }
+
+  function withKidsStage(fn) {
+    if (!kidsStage) return;
+    try { fn(kidsStage); } catch (err) { console.warn('[ShotLab] Kids Zone 3D:', err); dropKidsStage(); }
+  }
+
+  function setKidsDrawer(open) {
+    kidsDrawerOpen = Boolean(open) && Boolean(kidsStage);
+    $('kids-zone-overlay')?.classList.toggle('open', kidsDrawerOpen);
+  }
+
   function handleIncomingKidsShot(kidShot) {
     if (!kidsZoneOpen || !kidShot || !window.ShotLabKids) return;
     const KZ = window.ShotLabKids;
@@ -5589,6 +5641,8 @@
     const gameId = ks.activeGame || 'rocket';
     const bests = ks.playerBests || {};
 
+    const EV = window.ShotLabKids3DEvents;
+    const before = EV?.displayState(gameId, kidsArcade, swinger.id);
     const outcome = KZ.applyKidsShotToGame(kidsArcade, gameId, kidShot, swinger, { playerBest: bests[swinger.id] || 0, players: kidsList });
     const nextStars = (ks.stars || 0) + (outcome.starsEarned || 1);
     const nextTrophies = (ks.trophies || 0) + (outcome.trophyWon ? 1 : 0);
@@ -5604,8 +5658,9 @@
     // Optimistically update in-memory state immediately so rapid taps/shots never drop stars
     applyKidsLocal(patch);
 
+    // The 3D stage times its own sound and voice to the animation.
     const audio = window.ShotLabAudio;
-    if (ks.soundOn && audio) {
+    if (!kidsStage && ks.soundOn && audio) {
       if (outcome.trophyWon) audio.playKidsFanfare?.();
       else {
         if (gameId === 'rocket') audio.playKidsWhoosh?.();
@@ -5613,11 +5668,12 @@
         audio.playKidsStarChime?.(outcome.starsEarned);
       }
     }
-    if (ks.voiceOn && audio?.speakKidsCheer) {
+    if (!kidsStage && ks.voiceOn && audio?.speakKidsCheer) {
       audio.speakKidsCheer(outcome.headline);
     }
 
     renderKidsZone();
+    withKidsStage((stage) => stage.play(EV.describeShot({ gameId, before, arcade: kidsArcade, outcome, shot: kidShot, player: swinger })));
     patchKidsState(patch);
   }
 
@@ -5662,12 +5718,13 @@
       const res = await api.setKidsMode(true);
       if (state && res?.kidsState) state.kidsState = res.kidsState;
     }
-    renderKidsZone();
+    if (kidsZoneOpen) renderKidsZone();
   }
 
   async function closeKidsZone() {
     if (!kidsZoneOpen) return;
     kidsZoneOpen = false;
+    disposeKidsStage();
     $('kids-zone-overlay')?.classList.add('hidden');
     window.ShotLabAudio?.stopSpeech?.();
     if (HAS_IPC && typeof api.setKidsMode === 'function') {
@@ -5798,6 +5855,9 @@
     const kidsDrills = (state?.drillsHub?.drills || []).filter((d) => d.isKidsZone);
     const ls = kidsArcade.lastShot;
     if (ls && ls !== coachLastTs) { coachLastTs = ls; coachSwingCount += 1; }
+    const stage = ensureKidsStage();
+    ov.classList.toggle('kz-drawer', Boolean(stage));
+    ov.classList.toggle('open', Boolean(stage) && kidsDrawerOpen);
 
     ov.innerHTML = `
       <div class="kz-shell">
@@ -5815,6 +5875,7 @@
               <input type="checkbox" id="kz-chk-voice" ${ks.voiceOn ? 'checked' : ''} /> 🗣 Cheer Voice
             </label>
             <button type="button" class="btn btn-sm" id="kz-btn-safety-tog">${allSafe ? '🛡 Safety Ready ✓' : `🛡 Safety Gate (${safeCount}/3)`}</button>
+            ${stage ? '<button type="button" class="btn btn-sm btn-cyan" id="kz-btn-close-drawer">Close panel ▶</button>' : ''}
             <button type="button" class="btn btn-sm btn-crimson" id="kz-btn-exit">✕ Exit Kids Zone [Esc]</button>
           </div>
         </header>
@@ -5899,7 +5960,7 @@
               <button type="button" class="btn btn-xs" id="kz-btn-reset-game">↻ Reset Game</button>
             </div>
 
-            <div>${KZ.renderKidsGameSvg(activeGame, kidsArcade, ls, { player: canvasPlayer, players: kidsList, score: null, playerStats: kidsArcade.players?.[canvasPlayer?.id] || null })}</div>
+            ${stage ? '' : `<div>${KZ.renderKidsGameSvg(activeGame, kidsArcade, ls, { player: canvasPlayer, players: kidsList, score: null, playerStats: kidsArcade.players?.[canvasPlayer?.id] || null })}</div>`}
 
             <div class="kz-banner">
               <div class="kz-banner-head">${esc(kidsArcade.lastBanner)}</div>
@@ -5948,6 +6009,7 @@
     `;
 
     $('kz-btn-exit').onclick = closeKidsZone;
+    if ($('kz-btn-close-drawer')) $('kz-btn-close-drawer').onclick = () => setKidsDrawer(false);
     wireCoachCard();
     $('kz-chk-sound').onchange = (e) => patchKidsState({ soundOn: Boolean(e.target.checked) });
     $('kz-chk-voice').onchange = (e) => patchKidsState({ voiceOn: Boolean(e.target.checked) });
@@ -6028,6 +6090,7 @@
     $('kz-btn-reset-game').onclick = () => {
       KZ.resetKidsGame(kidsArcade, activeGame);
       renderKidsZone();
+      withKidsStage((s3) => s3.reset());
     };
     ov.querySelectorAll('[data-kz-step]').forEach((cb) => {
       cb.onchange = () => {
@@ -6038,6 +6101,23 @@
 
     $('kz-btn-manual-hit').onclick = () => fireKidsManual('hit');
     $('kz-btn-manual-super').onclick = () => fireKidsManual('super');
+
+    withKidsStage((s3) => {
+      const EV = window.ShotLabKids3DEvents;
+      const up = kidsList[upIdx] || kidsList[0];
+      s3.setModel({
+        games: KZ.KIDS_GAMES.map((g) => ({ id: g.id, short: g.short })),
+        activeGame,
+        players: kidsList,
+        upId: up?.id,
+        adultUpId: ks.adultUpId || null,
+        stars: ks.stars || 0,
+        trophies: ks.trophies || 0,
+        safetyOk: allSafe,
+        soundOn: ks.soundOn,
+        stateOf: (id) => (id === 'bowling' ? EV.bowlingLaneState(kidsArcade, up?.kind) : EV.displayState(id, kidsArcade, up?.id)),
+      });
+    });
   }
 
   function syncTempoModal() {
@@ -7136,7 +7216,7 @@
       return;
     }
     if (ev.key === 'Escape') {
-      if (kidsZoneOpen) { closeKidsZone(); return; }
+      if (kidsZoneOpen) { if (kidsDrawerOpen) setKidsDrawer(false); else closeKidsZone(); return; }
       if (matGlanceOpen) { matGlanceOpen = false; $('mat-glance-overlay').classList.add('hidden'); }
       closeShotLogPopover();
       hideMetricPopover();
