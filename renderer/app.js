@@ -5585,7 +5585,7 @@
 
   function renderKeysModal() {
     const baseKeys = [
-      ['H / Home', 'Start screen: what are you doing today? (arrows, Enter, 1–6, S save, Esc close)'],
+      ['H / Home', 'Start screen: what are you doing today? (arrows, Enter, 1–6, S save, Esc close). In a Kids Zone game, H shows its picker first'],
       ['T', 'Show / hide quick panel: views, sound, voice, foam balls, replay'],
       ['V', 'Toggle Hands-Free Presentation Mode (Space Pause, ←/→ Slide, S Playlist)'],
       ['Arrows / Enter', 'On the course, big screen too: aim (Shift for fine steps); Enter for the next hole'],
@@ -5653,7 +5653,8 @@
         onFail: () => dropKidsStage(),
         onRestart: () => { disposeKidsStage(); if (kidsZoneOpen) renderKidsZone(); },
         isBlocked: () => Boolean(document.querySelector('dialog[open]')),
-        sfx: (name) => window.ShotLabAudio?.playKidsSfx?.(name),
+        // The strike itself also follows Settings' impact sound; the games' own noises follow Kids Zone "Sound".
+        sfx: (name) => { if (!name.startsWith('hit') || state?.settings?.impactSound !== false) window.ShotLabAudio?.playKidsSfx?.(name); },
         speak: (text) => { if (getKidsStateObj().voiceOn) window.ShotLabAudio?.speakKidsCheer?.(text); },
       });
     } catch (err) {

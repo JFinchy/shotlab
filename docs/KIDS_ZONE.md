@@ -12,8 +12,9 @@ A cooperative arcade for young players (about ages 3 to 6) and a grown-up, playe
 - Game logic is pure and deterministic (testable in Node). Rendering only draws state.
 - Strict CSP: no inline handlers or scripts, no network assets.
 - Isolation: no Kids Zone shot, from a kid or a grown-up, reaches the swing database, calibration, GSPro
-  auto-switch or the OBS overlays. A ball hit just before leaving still counts as a Kids Zone shot, and club
-  data re-sent for a practice shot hit just before entering stays with that shot.
+  auto-switch, the OBS overlays or the swing-replay pop-up, which also stays off the Kids Zone. A ball hit
+  just before leaving (or within a few seconds after) still counts as a Kids Zone shot, and club data
+  re-sent for a practice or course shot hit just before entering stays with that shot.
 
 ## Players and turns
 
@@ -55,11 +56,13 @@ the rest under "More".
 - **Timing.** A hit bursts on the same frame it arrives, the ball lands in about 1.5 s and the game's payoff
   follows. A grown-up's shot flies longer, with a ground shadow, a landing ring and a camera that follows it
   down. A new shot finishes the running animation at once and never drops it (fireworks overlap instead).
-- **Keys.** `1`-`5` pick a game, `H` returns to the picker, `Space` / `Shift+Space` are manual hits, `Esc`
-  closes the panel and then the Kids Zone.
+- **Keys.** `1`-`5` pick a game (or arrows and `Enter` on the picker), `Space` / `Shift+Space` are manual hits,
+  `H` returns to the picker and from there to the Start screen, `Home` goes straight to it, `T` opens
+  Show / hide (Sound and Voice), `Esc` closes the panel and then the Kids Zone.
 - **Faces stay clear.** Sparks, confetti, reward stars and rings are kept off a character's face
   (`keepout.js`); give a new character a `faceSphere`.
 - **Sounds.** Synth recipes in `renderer/kidsSounds.js`, all through one bus that stays below about -7.5 dBFS.
+  One hit sound per shot and no grade chime. Turning off Impact sound in Settings also mutes the hit.
 - **Comfort.** No full-screen flashes, and firework bursts are at least 0.45 s apart. With the system's reduced
   motion setting the camera does not chase the ball, characters move less and particle counts drop.
 - **Performance.** At most 60 fps and about 1440p worth of pixels, 30 fps when idle, stopped when the window is

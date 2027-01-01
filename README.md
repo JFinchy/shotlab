@@ -90,6 +90,7 @@ screen is up, that activity starts and the shot is recorded as usual.
 - **Z** takes back the last shot. On the course it takes back the stroke as well (turn, score and lie), and
   **Restore** on the notice puts it back.
 - **H** (or **Home**, or the logo) brings the screen back. **T** opens **Show / hide**, the same switches while you play.
+  Inside a Kids Zone game, **H** goes to its game picker first; **Home** always comes straight here.
 - Arrow keys, **Enter** and the number keys do everything, with a mouse as an alternative.
 - It stays out of the way if ShotLab restarts mid-session, and **Show when ShotLab opens** turns it off at launch.
 - The big screen is made to be read from the mat: a few large numbers per view, with the control bars fading out until
