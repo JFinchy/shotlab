@@ -128,7 +128,7 @@
     rimR.target.position.set(0, 2, -20);
     scene.add(rimL, rimL.target, rimR, rimR.target);
 
-    const range = root.ShotLabKids3DRange.createRange(kit, scene, { reducedMotion });
+    const range = root.ShotLabKids3DRange.createRange(kit, scene, { reducedMotion, lights: { hemi, key, rimL, rimR } });
     const fx = root.ShotLabKids3DParticles.createEffects(kit, scene, { reducedMotion });
     const director = root.ShotLabKids3DCamera.createDirector({ reducedMotion });
     const post = root.ShotLabKids3DPost.createPost(THREE, renderer);
@@ -393,6 +393,7 @@
         const local = { ...env, director: { hero() {}, follow() {}, bay() {} } };
         const s = make(local);
         scene.add(s.group);
+        range.setPlace(g.id, { instant: true });
         s.sync(EV.displayState(g.id, null));
         for (let i = 0; i < 40; i += 1) s.update(1.3 + i / 30, 1 / 30, null);
         if (s.pose) {
@@ -412,6 +413,7 @@
         fx.update(0.01, 900);
       }
       card.dispose();
+      range.setPlace(gameId || 'picker', { instant: true });
     }
 
     // ------------------------------------------------------------ games
@@ -423,6 +425,7 @@
       gameId = id;
       const make = root.ShotLabKids3DScenes[id] || root.ShotLabKids3DScenes.rocket;
       game = make(env);
+      if (game.mascot) game.mascot.calm = reducedMotion;
       scene.add(game.group);
       game.sync(model.stateOf(id));
       director.bay(game.home);
@@ -445,6 +448,7 @@
       resetShotState();
       screen = 'picker';
       host.classList.add('picking');
+      range.setPlace('picker');
       director.bay(PICKER_VIEW);
       director.release();
       if (game) game.group.visible = false;
@@ -456,6 +460,7 @@
       screen = 'play';
       host.classList.remove('picking');
       loadGame(id);
+      range.setPlace(id);
       game.group.visible = true;
       director.bay(game.home);
       idle = 0;

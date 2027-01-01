@@ -20,8 +20,9 @@
     [44, -58, 10, 0x22e4ff, 0x14418f],
   ];
 
-  function createRange(kit, scene, { reducedMotion = false } = {}) {
+  function createRange(kit, scene, { reducedMotion = false, lights = null } = {}) {
     const { THREE } = kit;
+    const Places = root.ShotLabKids3DPlaces;
     const group = new THREE.Group();
     scene.add(group);
     const owned = [];
@@ -33,18 +34,17 @@
     // ---- sky
     const skyMat = own(new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { uZenith: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uLow: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() } },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `
         varying vec3 vDir;
+        uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uLow; uniform vec3 uGlow;
         void main() {
           float h = clamp(vDir.y, -0.1, 1.0);
-          vec3 zenith = vec3(0.004, 0.006, 0.030);
-          vec3 mid = vec3(0.030, 0.016, 0.125);
-          vec3 low = vec3(0.34, 0.045, 0.22);
-          vec3 c = mix(low, mid, smoothstep(0.0, 0.13, h));
-          c = mix(c, zenith, smoothstep(0.1, 0.55, h));
+          vec3 c = mix(uLow, uMid, smoothstep(0.0, 0.13, h));
+          c = mix(c, uZenith, smoothstep(0.1, 0.55, h));
           float glow = exp(-abs(h - 0.015) * 22.0);
-          c += vec3(0.55, 0.16, 0.12) * glow * (0.5 + 0.5 * exp(-vDir.x * vDir.x * 3.0));
+          c += uGlow * glow * (0.5 + 0.5 * exp(-vDir.x * vDir.x * 3.0));
           float bx = (vDir.y - 0.28 - vDir.x * 0.35) * 5.0;
           float band = exp(-bx * bx);
           c += vec3(0.020, 0.012, 0.055) * band;
@@ -112,26 +112,35 @@
         }
       }
     });
-    const bMat = own(new THREE.MeshBasicMaterial({ color: 0x120d38, fog: false }));
     const wMat = own(new THREE.MeshBasicMaterial({ map: winTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, color: 0x8a8a9a }));
+    const wFar = own(new THREE.MeshBasicMaterial({ map: winTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, color: 0x34344a }));
     const box = own(new THREE.BoxGeometry(1, 1, 1));
     box.translate(0, 0.5, 0);
     const plane = own(new THREE.PlaneGeometry(1, 1));
     plane.translate(0, 0.5, 0);
-    const BUILDINGS = 64;
-    const towers = new THREE.InstancedMesh(box, bMat, BUILDINGS);
-    const windows = new THREE.InstancedMesh(plane, wMat, BUILDINGS);
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
-    for (let i = 0; i < BUILDINGS; i += 1) {
-      const x = -210 + (i / BUILDINGS) * 420 + rnd() * 5;
-      const h = 8 + rnd() * rnd() * 30 * (Math.abs(x) > 40 ? 1 : 0.55);
-      const w = 5 + rnd() * 5;
-      const z = -190 - rnd() * 20;
-      towers.setMatrixAt(i, m4.compose(new THREE.Vector3(x, -2, z), q, new THREE.Vector3(w, h, 4)));
-      windows.setMatrixAt(i, m4.compose(new THREE.Vector3(x, -2, z + 2.1), q, new THREE.Vector3(w * 0.86, h * 0.94, 1)));
-    }
-    group.add(towers, windows);
+    const city = new THREE.Group();
+    group.add(city);
+    // Three depths of city: a hazy far one, the main one, and low dark roofs in front.
+    const towerMats = [0, 1, 2].map(() => own(new THREE.MeshBasicMaterial({ color: 0x120d38, fog: false })));
+    [
+      { count: 56, z: -236, depth: 10, tall: 44, base: 16, width: 9, windows: wFar },
+      { count: 64, z: -190, depth: 16, tall: 30, base: 8, width: 5, windows: wMat },
+      { count: 40, z: -164, depth: 8, tall: 9, base: 2.5, width: 7, windows: wMat },
+    ].forEach((layer, li) => {
+      const towers = new THREE.InstancedMesh(box, towerMats[li], layer.count);
+      const windows = new THREE.InstancedMesh(plane, layer.windows, layer.count);
+      for (let i = 0; i < layer.count; i += 1) {
+        const x = -230 + (i / layer.count) * 460 + rnd() * 6;
+        const h = layer.base + rnd() * rnd() * layer.tall * (Math.abs(x) > 40 ? 1 : 0.55);
+        const w = layer.width + rnd() * layer.width;
+        const z = layer.z - rnd() * layer.depth;
+        towers.setMatrixAt(i, m4.compose(new THREE.Vector3(x, -2, z), q, new THREE.Vector3(w, h, 2)));
+        windows.setMatrixAt(i, m4.compose(new THREE.Vector3(x, -2, z + 1.1), q, new THREE.Vector3(w * 0.86, h * 0.94, 1)));
+      }
+      city.add(towers, windows);
+    });
 
     // ---- turf
     const turfTex = kit.canvasTexture('turf', 512, 512, (g) => {
@@ -155,44 +164,64 @@
     turf.receiveShadow = true;
     group.add(turf);
 
-    // ---- giant target greens
+    // ---- giant target greens, in the shape of the place
     const ledGeo = own(new THREE.SphereGeometry(0.26, 10, 8));
     const leds = [];
-    TARGETS.forEach(([x, z, R, a, b], ti) => {
-      const t = new THREE.Group();
-      t.position.set(x, 0, z);
-      group.add(t);
-      const radii = [R, R * 0.78, R * 0.56, R * 0.34, R * 0.14];
-      radii.forEach((r, i) => {
-        const colour = i === radii.length - 1 ? 0xfff6d8 : i % 2 ? b : a;
-        const mat = own(new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45, emissive: colour, emissiveIntensity: i === radii.length - 1 ? 0.7 : 0.08, envMapIntensity: 0.5 }));
-        const disc = new THREE.Mesh(own(new THREE.CircleGeometry(r, 72)), mat);
-        disc.rotation.x = -Math.PI / 2;
-        disc.position.y = 0.04 + i * 0.035;
-        disc.receiveShadow = true;
-        t.add(disc);
-        if (i % 2 === 0 && i < radii.length - 1) {
-          const lip = new THREE.Mesh(own(new THREE.TorusGeometry(r, 0.16, 8, 96)), kit.neon(a, 1.25));
-          lip.rotation.x = -Math.PI / 2;
-          lip.position.y = 0.2 + i * 0.035;
-          t.add(lip);
-        }
+    const targets = new THREE.Group();
+    group.add(targets);
+    let targetOwned = [];
+    let targetShape = '';
+    function buildTargets(shapeName) {
+      if (shapeName === targetShape) return;
+      targetShape = shapeName;
+      targets.traverse((o) => { if (o.isInstancedMesh) o.dispose(); });
+      targetOwned.forEach((r) => r.dispose());
+      targetOwned = [];
+      targets.clear();
+      leds.length = 0;
+      const keep = (r) => { targetOwned.push(r); return r; };
+      const radius = Places.SHAPES[shapeName] || Places.SHAPES.round;
+      const outline = (R, n = 120) => Array.from({ length: n }, (_, i) => {
+        const a = (i / n) * Math.PI * 2;
+        return new THREE.Vector2(Math.cos(a) * R * radius(a), Math.sin(a) * R * radius(a));
       });
-      const glow = kit.halo(a, R * 3.4, 0.24, { flat: true });
-      glow.position.y = 0.25;
-      t.add(glow);
-      const count = Math.round(R * 4.5);
-      const ledMat = own(new THREE.MeshBasicMaterial());
-      const mesh = new THREE.InstancedMesh(ledGeo, ledMat, count);
-      const base = new THREE.Color(a);
-      for (let i = 0; i < count; i += 1) {
-        const ang = (i / count) * Math.PI * 2;
-        mesh.setMatrixAt(i, m4.makeTranslation(Math.cos(ang) * (R + 0.75), 0.3, Math.sin(ang) * (R + 0.75)));
-        mesh.setColorAt(i, base);
-      }
-      t.add(mesh);
-      leds.push({ mesh, count, base, speed: (ti % 2 ? -1 : 1) * 9 });
-    });
+      TARGETS.forEach(([x, z, R, a, b], ti) => {
+        const t = new THREE.Group();
+        t.position.set(x, 0, z);
+        t.rotation.y = ti * 0.7;
+        targets.add(t);
+        const radii = [R, R * 0.78, R * 0.56, R * 0.34, R * 0.14];
+        radii.forEach((r, i) => {
+          const colour = i === radii.length - 1 ? 0xfff6d8 : i % 2 ? b : a;
+          const mat = keep(new THREE.MeshStandardMaterial({ color: colour, roughness: 0.45, emissive: colour, emissiveIntensity: i === radii.length - 1 ? 0.7 : 0.08, envMapIntensity: 0.5 }));
+          const disc = new THREE.Mesh(keep(new THREE.ShapeGeometry(new THREE.Shape(outline(r)))), mat);
+          disc.rotation.x = -Math.PI / 2;
+          disc.position.y = 0.04 + i * 0.035;
+          disc.receiveShadow = true;
+          t.add(disc);
+          if (i % 2 === 0 && i < radii.length - 1) {
+            const curve = new THREE.CatmullRomCurve3(outline(r, 60).map((p) => new THREE.Vector3(p.x, 0, -p.y)), true);
+            const lip = new THREE.Mesh(keep(new THREE.TubeGeometry(curve, 120, 0.16, 8, true)), kit.neon(a, 1.25));
+            lip.position.y = 0.2 + i * 0.035;
+            t.add(lip);
+          }
+        });
+        const glow = kit.halo(a, R * 3.4, 0.24, { flat: true });
+        glow.position.y = 0.25;
+        t.add(glow);
+        const count = Math.round(R * 4.5);
+        const mesh = new THREE.InstancedMesh(ledGeo, keep(new THREE.MeshBasicMaterial()), count);
+        const base = new THREE.Color(a);
+        for (let i = 0; i < count; i += 1) {
+          const ang = (i / count) * Math.PI * 2;
+          const rr = (R + 0.75) * radius(ang);
+          mesh.setMatrixAt(i, m4.makeTranslation(Math.cos(ang) * rr, 0.3, -Math.sin(ang) * rr));
+          mesh.setColorAt(i, base);
+        }
+        t.add(mesh);
+        leds.push({ mesh, count, base, speed: (ti % 2 ? -1 : 1) * 9 });
+      });
+    }
 
     // LED chase: a soft comet of light circling each target; `excite` makes every ring ripple after a hit.
     const ledColor = new THREE.Color();
@@ -329,7 +358,7 @@
     bay.add(peg);
     // Bay posts with light strips and a chunky ball basket.
     const postGeo = own(new THREE.BoxGeometry(0.5, 3.2, 0.5));
-    [[-10.6, 0x22e4ff], [10.6, 0xff3fa4]].forEach(([x, c]) => {
+    [[-12.7, 0x22e4ff], [12.7, 0xff3fa4]].forEach(([x, c]) => {
       const p = new THREE.Mesh(postGeo, kit.toy(0x2b2568, { rough: 0.35, metal: 0.4 }));
       p.position.set(x, DECK_Y + 1.6, -1.2);
       bay.add(p);
@@ -354,14 +383,72 @@
       kit.ball(0.24, ballMat, { parent: bay, x: -4.9 + Math.cos(a) * r, y: DECK_Y + (i < 9 ? 0.75 : 1.0), z: -0.5 + Math.sin(a) * r });
     }
 
+    // ---- the place: colours ease over, dressing swaps
+    const sceneries = new Map();
+    let scenery = null;
+    let place = null;
+    let blend = 1;
+    const goal = new THREE.Color();
+    const skyGoal = [0, 1, 2, 3].map(() => new THREE.Vector3());
+    const skyNow = ['uZenith', 'uMid', 'uLow', 'uGlow'].map((k) => skyMat.uniforms[k].value);
+    function applyPlace(k) {
+      const p = Places.PLACES[place];
+      skyNow.forEach((v, i) => v.lerp(skyGoal[i].fromArray(p.sky[i]), k));
+      const ease = (color, hex) => color.lerp(goal.set(hex), k);
+      ease(scene.fog.color, p.fog);
+      ease(turfMat.color, p.turf);
+      towerMats.forEach((m, i) => ease(m.color, p.towers[i]));
+      if (!lights) return;
+      const light = (l, [hex, intensity]) => { ease(l.color, hex); l.intensity += (intensity - l.intensity) * k; };
+      ease(lights.hemi.color, p.hemi[0]);
+      ease(lights.hemi.groundColor, p.hemi[1]);
+      lights.hemi.intensity += (p.hemi[2] - lights.hemi.intensity) * k;
+      light(lights.key, p.key);
+      light(lights.rimL, p.rimL);
+      light(lights.rimR, p.rimR);
+    }
+    /** Move the range to a game's place (`picker` or a game id). `instant` skips the colour fade. */
+    function setPlace(id, { instant = false } = {}) {
+      const next = Places.PLACES[id] ? id : 'picker';
+      if (next !== place) {
+        place = next;
+        const p = Places.PLACES[place];
+        buildTargets(p.shape);
+        city.visible = p.city;
+        moon.visible = p.moon;
+        if (scenery) scenery.group.visible = false;
+        if (!sceneries.has(place)) {
+          const made = Places.createScenery(kit, place, { reducedMotion });
+          sceneries.set(place, made);
+          group.add(made.group);
+        }
+        scenery = sceneries.get(place);
+        scenery.group.visible = true;
+        blend = 0;
+      }
+      if (instant) { applyPlace(1); blend = 1; }
+    }
+    setPlace('picker', { instant: true });
+
     return {
-      group, bay, moon,
-      update(t, dt) { updaters.forEach((u) => u(t, dt)); },
+      group, bay, moon, setPlace,
+      get place() { return place; },
+      update(t, dt) {
+        if (blend < 1) {
+          blend = Math.min(1, blend + dt * 1.6);
+          applyPlace(blend >= 1 ? 1 : Math.min(1, dt * 6));
+        }
+        scenery?.update(t, dt);
+        updaters.forEach((u) => u(t, dt));
+      },
       /** Ripple the LED rings (a few gentle pulses, never a full-screen flash). */
       celebrate(amount = 1) { excite = Math.min(1, Math.max(excite, amount * (reducedMotion ? 0.3 : 1))); },
       setPixelScale(px) { starMat.uniforms.uPx.value = px; },
       dispose() {
+        sceneries.forEach((x) => x.dispose());
+        sceneries.clear();
         group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); });
+        targetOwned.forEach((r) => r.dispose());
         owned.forEach((r) => r.dispose());
         group.removeFromParent();
       },

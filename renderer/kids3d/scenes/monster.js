@@ -140,7 +140,7 @@
     const scene = {
       group,
       mascot: munch,
-      home: { pos: [0, 11.6, 11.5], look: [0, 5.2, -20], fov: 46 },
+      home: { pos: [-4.6, 13.4, 9.5], look: [0.5, 4.4, -20], fov: 45 },
       thumb: { pos: [4.5, 8, -5], look: [0, 5.4, -20], fov: 42 },
       sync(state) {
         setSnacks(state.snacks >= state.goal ? state.goal : state.snacks);

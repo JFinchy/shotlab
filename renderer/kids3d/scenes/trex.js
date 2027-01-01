@@ -133,7 +133,7 @@
     const scene = {
       group,
       mascot: rex,
-      home: { pos: [0, 11.6, 11.5], look: [0, 5.2, -21], fov: 46 },
+      home: { pos: [4, 10.6, 10.5], look: [-0.5, 5.8, -21], fov: 45 },
       thumb: { pos: [5, 8, -6], look: [0, 6.2, -22], fov: 42 },
       sync(state) {
         setHearts(state.hp <= 0 ? 0 : state.hp);

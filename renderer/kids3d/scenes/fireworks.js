@@ -205,7 +205,7 @@
       group,
       mascot: dragon,
       concurrent: true,
-      home: { pos: [0, 12, 8.5], look: [0, 7, -24], fov: 50 },
+      home: { pos: [0, 11.3, 9.5], look: [0, 9.8, -28], fov: 54 },
       thumb: { pos: [1, 6.5, -1], look: [0, 10.5, -30], fov: 52 },
       sync(state) {
         lit = state.fuseLit;

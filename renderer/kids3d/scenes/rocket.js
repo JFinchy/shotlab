@@ -178,14 +178,14 @@
 
     // ---- Comet
     const comet = root.ShotLabKids3DCast.puppy(kit);
-    comet.group.position.set(6.6, 0, -19);
+    comet.group.position.set(8, 0, -20);
     comet.group.scale.setScalar(1.25);
     comet.group.rotation.y = -0.3;
     group.add(comet.group);
     const cShadow = kit.blobShadow(6);
-    cShadow.position.set(6.6, 0.07, -19);
+    cShadow.position.set(8, 0.07, -20);
     group.add(cShadow);
-    const plinth = kit.mesh(own(new THREE.CylinderGeometry(2.4, 2.7, 0.35, 32)), kit.toy(0x3a2d8f, { rough: 0.35 }), { parent: group, x: 6.6, y: 0.17, z: -19, receive: true });
+    const plinth = kit.mesh(own(new THREE.CylinderGeometry(2.4, 2.7, 0.35, 32)), kit.toy(0x3a2d8f, { rough: 0.35 }), { parent: group, x: 8, y: 0.17, z: -20, receive: true });
     plinth.scale.setScalar(1);
     comet.group.position.y = 0.34;
 
@@ -223,12 +223,10 @@
     const scene = {
       group,
       mascot: comet,
-      home: { pos: [0, 11.6, 11.5], look: [0, 5.6, -22], fov: 47 },
+      home: { pos: [-3.4, 11.8, 11.5], look: [0.9, 6.2, -23], fov: 48 },
       thumb: { pos: [8, 7.5, -2], look: [1.4, 5, -23], fov: 40 },
       sync(state) {
         puffs.forEach((q) => { q.life = 0; q.mesh.visible = false; });
-        // The rocket's moon is the only moon in this sky.
-        if (env.range?.moon) env.range.moon.visible = false;
         bestY = state.bestPct ? heightFor(state.bestPct) : null;
         best.visible = bestY !== null;
         if (bestY !== null) best.position.y = bestY + 2;
@@ -355,7 +353,6 @@
       },
       idleSparkle: () => new THREE.Vector3(MOON.x + (Math.random() - 0.5) * 7, MOON.y + (Math.random() - 0.5) * 7, MOON.z + 1),
       dispose() {
-        if (env.range?.moon) env.range.moon.visible = true;
         root.ShotLabKids3DKit.disposeOwned(group, owned);
       },
     };
