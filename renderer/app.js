@@ -291,7 +291,8 @@
       activeFeelId: null,
       activeDrillId: null,
       audioCaddie: false,
-      audioChimes: true,
+      impactSound: true,
+      gradeChime: true,
       tempoPreset: 'off',
       tempoSound: 'tones',
       tempoGapSec: 0,
@@ -4595,7 +4596,8 @@
     $('set-mat-type').value = snap.settings?.studio?.matType || 'fiberbuilt';
     $('set-autoswitch-conf').value = Math.round(((snap.calibration?.autoSwitch?.minConfidence) || 0.9) * 100);
     $('set-obs-autohide').value = snap.settings?.obsAutoHideSec || 0;
-    $('set-audio-chimes').checked = Boolean(snap.settings?.audioChimes);
+    $('set-impact-sound').checked = Boolean(snap.settings?.impactSound);
+    $('set-grade-chime').checked = Boolean(snap.settings?.gradeChime);
     $('set-audio-caddie').checked = Boolean(snap.settings?.audioCaddie);
     const customLofts = snap.calibration?.customLofts || {};
     $('custom-lofts-grid').innerHTML = CLUB_ORDER.map((c) => `
@@ -5520,6 +5522,8 @@
 
   function renderKeysModal() {
     const baseKeys = [
+      ['H / Home', 'Start screen: what are you doing today? (arrows, Enter, 1–6, S save, Esc close)'],
+      ['T', 'Show / hide quick panel: views, sound, voice, foam balls, replay'],
       ['V', 'Toggle Hands-Free Presentation Mode (Space Pause, ←/→ Slide, S Playlist)'],
       ['Z / Ctrl+Z', 'Undo & Remove Last Shot from Logs'],
       ['L', 'Toggle Recent Shots Log Popover (10/pg)'],
@@ -5950,10 +5954,10 @@
     if (activeLabMode === 'flow' && fc.batchEnabled) {
       return;
     }
-    if (snap.settings?.audioChimes && audio.playClubImpact) {
+    if (snap.settings?.impactSound && audio.playClubImpact) {
       audio.playClubImpact(newest.activeClub, newest.metrics?.ballSpeed, newest.strike?.location);
     }
-    if (snap.settings?.audioChimes && audio.playGradeChime) audio.playGradeChime(newest.scorecard?.overallGrade);
+    if (snap.settings?.gradeChime && audio.playGradeChime) audio.playGradeChime(newest.scorecard?.overallGrade);
     if (snap.settings?.audioCaddie && audio.speakShot) audio.speakShot(newest, { practiceMode: newest.practiceMode || snap.settings.practiceMode, handedness: snap.settings.handedness });
   }
 
@@ -6341,12 +6345,12 @@
       showToast('Swing replay needs the SimWatch video rig running (python simwatch.py video).');
       return;
     }
-    const res = await window.shotlab.setAutoReplay(cur.mode !== 'auto');
+    const res = await api.setAutoReplay(cur.mode !== 'auto');
     if (!res || !res.ok) showToast(`Replay toggle failed: ${(res && res.error) || 'SimWatch not reachable'}`);
     else showToast(res.replay && res.replay.mode === 'auto' ? 'Auto replay ON: swing shows over GSPro after each shot' : 'Auto replay OFF: watch swings here in ShotLab (or ▶ Swing)');
   };
   $('btn-replay-last').onclick = async () => {
-    const res = await window.shotlab.replayLastSwing();
+    const res = await api.replayLastSwing();
     if (!res || !res.ok) showToast(`Replay failed: ${(res && res.error) || 'SimWatch not reachable'}`);
   };
   if ($('btn-kids-zone')) {
@@ -6763,7 +6767,8 @@
       // blank = leave the current temperature alone (undefined is skipped by updateSettings)
       airTempF: $('set-air-temp').value.trim() !== '' && Number.isFinite(Number($('set-air-temp').value)) ? Number($('set-air-temp').value) : undefined,
       obsAutoHideSec: Number($('set-obs-autohide').value) || 0,
-      audioChimes: $('set-audio-chimes').checked,
+      impactSound: $('set-impact-sound').checked,
+      gradeChime: $('set-grade-chime').checked,
       audioCaddie: $('set-audio-caddie').checked,
       autoSwitch: { minConfidence: Math.max(0.7, Math.min(0.99, (Number($('set-autoswitch-conf').value) || 90) / 100)) },
       customLofts,

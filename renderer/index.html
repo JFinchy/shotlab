@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="shotVideo.css" />
   <link rel="stylesheet" href="lastShot.css" />
+  <link rel="stylesheet" href="start.css" />
+  <link rel="stylesheet" href="presentation10ft.css" />
 </head>
 <body>
   <div class="tension-vignette" id="tension-vignette" aria-hidden="true"></div>
@@ -1377,7 +1379,8 @@
         <label class="sub-well">OBS Auto-Hide (sec, 0=stay)<input type="number" id="set-obs-autohide" min="0" max="300" step="1" style="width:100%;margin-top:4px;" /></label>
       </div>
       <div class="flex-row mt-8">
-        <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-audio-chimes" /> R/Y/G Grade Chimes</label>
+        <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-impact-sound" /> Impact Sound</label>
+        <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-grade-chime" /> R/Y/G Grade Chime</label>
         <label class="sub-well" style="flex:1;"><input type="checkbox" id="set-audio-caddie" /> Voice Caddie</label>
       </div>
       <div class="mt-12" id="replay-settings-mount"></div>
@@ -1692,6 +1695,11 @@
   <script src="lastShotCard.js"></script>
   <script src="gameLabController.js"></script>
   <script src="presentationMode.js"></script>
+  <script src="presentation10ft.js"></script>
+  <!-- Before app.js: the Start screen's key handler has to hear keys first. -->
+  <script src="../engine/startScreen.js"></script>
+  <script src="startArt.js"></script>
+  <script src="start.js"></script>
   <script src="app.js"></script>
   <script src="shotVideo.js"></script>
 </body>

@@ -1024,7 +1024,7 @@ class SwingDatabase {
     let shots = [];
     if (this.db) {
       shots = this.db.prepare(
-        "SELECT club, carry_yds, score, sg_shot, shot_type FROM shots WHERE session_id = ? AND COALESCE(deleted, 0) = 0 AND COALESCE(shot_type, '') != 'putt'"
+        "SELECT ts, club, carry_yds, score, sg_shot, shot_type FROM shots WHERE session_id = ? AND COALESCE(deleted, 0) = 0 AND COALESCE(shot_type, '') != 'putt'"
       ).all(sesRow.id);
     } else {
       shots = [...this._fallbackRows.values()].filter((r) => !r.deleted && r.shot_type !== 'putt' && r.session_id === sesRow.id);
@@ -1059,6 +1059,7 @@ class SwingDatabase {
       startedAt: sesRow.started_at,
       endedAt: sesRow.ended_at || null,
       shotCount: shots.length,
+      lastShotAt: shots.reduce((last, r) => (r.ts && String(r.ts) > (last || '') ? r.ts : last), null),
       shortGame: shots.length - full.length,
       avgScore: avgOf(full.map((r) => r.score), 0),
       avgCarry: avgOf(full.map((r) => r.carry_yds), 1),

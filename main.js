@@ -37,6 +37,7 @@ const { rowRetotaler } = require('./engine/rollHistory');
 const { rowClassifier, tapRowMatcher } = require('./engine/shotTypeHistory');
 const { DEMO_SHOTS, makeDemoShot } = require('./engine/demo_shots');
 const { defaultPracticeLayout, sanitizePracticeLayout } = require('./engine/practiceLayout');
+const { sanitizeStartState } = require('./engine/startScreen');
 const { createReplayOverlay } = require('./replayOverlay');
 const { createShotVideoService } = require('./shotVideoService');
 const { APP_USER_MODEL_ID, WINDOW_TITLE, isDevMode, menuPolicy } = require('./windowPolicy');
@@ -226,6 +227,7 @@ function defaultStudioState() {
     wedgeMatrix: defaultWedgeMatrix(),
     challengeBests: {},
     presentation: defaultPresentationConfig(),
+    startScreen: null, // filled by sanitizeStudioState, seeded from the saved presentation playlist
     gameLab: {
       activeTrack: 'links',
       selectedCourseId: null,
@@ -581,6 +583,9 @@ function sanitizeStudioState(patch = {}, prev = defaultStudioState()) {
   next.presentation = Object.hasOwn(p, 'presentation')
     ? sanitizePresentationConfig(p.presentation, base.presentation)
     : sanitizePresentationConfig(base.presentation, defaults.presentation);
+  if (typeof sanitizeStartState === 'function') {
+    next.startScreen = sanitizeStartState(Object.hasOwn(p, 'startScreen') ? p.startScreen : base.startScreen, { presentation: next.presentation });
+  }
   return next;
 }
 
@@ -623,7 +628,8 @@ const runtime = {
     activeFeelId: null,
     activeDrillId: null,
     audioCaddie: false,
-    audioChimes: true,
+    impactSound: true, // club-on-ball strike and course sound effects
+    gradeChime: true, // red / yellow / green chime
     tempoPreset: 'off',
     tempoSound: 'tones',
     tempoGapSec: 0, // rest between swings; 0 = non-stop loop
@@ -1356,7 +1362,11 @@ function loadPersistedState() {
       runtime.settings.activeFeelId = sanitizeLocalFeelId(runtime.settings.activeFeelId);
       runtime.settings.activeDrillId = engine.sanitizeAdultDrillId(runtime.settings.activeDrillId);
       runtime.settings.audioCaddie = Boolean(runtime.settings.audioCaddie);
-      runtime.settings.audioChimes = runtime.settings.audioChimes !== false;
+      // One `audioChimes` switch used to cover both sounds: carry the player's choice to each.
+      for (const key of ['impactSound', 'gradeChime']) {
+        runtime.settings[key] = typeof raw.settings[key] === 'boolean' ? raw.settings[key] : raw.settings.audioChimes !== false;
+      }
+      delete runtime.settings.audioChimes;
       if (typeof runtime.settings.tempoPreset !== 'string' || !VALID_TEMPO_PRESETS.has(runtime.settings.tempoPreset)) {
         runtime.settings.tempoPreset = 'off';
       }
@@ -3888,8 +3898,11 @@ function setupIpc() {
       if (typeof patch.audioCaddie === 'boolean') {
         runtime.settings.audioCaddie = patch.audioCaddie;
       }
-      if (typeof patch.audioChimes === 'boolean') {
-        runtime.settings.audioChimes = patch.audioChimes;
+      if (typeof patch.impactSound === 'boolean') {
+        runtime.settings.impactSound = patch.impactSound;
+      }
+      if (typeof patch.gradeChime === 'boolean') {
+        runtime.settings.gradeChime = patch.gradeChime;
       }
       if (typeof patch.tempoPreset === 'string' && VALID_TEMPO_PRESETS.has(patch.tempoPreset.trim())) {
         runtime.settings.tempoPreset = patch.tempoPreset.trim();
