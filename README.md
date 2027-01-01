@@ -75,6 +75,18 @@ swing video need the optional companion bridge (below).
 Flipping Floater, Early Cast, Toe / Heel / Thin / Fat strikes, Tour Push Draw, Pure Compression, ...) and click
 **Test Shot**. Demo shots are kept out of your stats.
 
+## Start screen
+
+ShotLab opens by asking what you are doing today: Practice, Work on my swing, Play the course, Family scramble,
+Kids Zone or Short game. Your last choice is already selected, so **Enter** gets you going. If a ball is hit while the
+screen is up, that activity starts and the shot is recorded as usual.
+
+- Each activity remembers what goes on the TV and its sound, voice, quiet-ball and replay switches. Flip a chip to
+  change it for today; **Save as my default** keeps it.
+- **H** (or **Home**, or the logo) brings the screen back. **T** opens **Show / hide**, the same switches while you play.
+- Arrow keys, **Enter** and the number keys do everything, with a mouse as an alternative.
+- It stays out of the way if ShotLab restarts mid-session, and **Show when ShotLab opens** turns it off at launch.
+
 ## Getting shots in
 
 Any one of these works:
@@ -226,7 +238,7 @@ Click a heading to expand it.
 <details>
 <summary><b>Audio caddie, tempo metronome and Mat Glance</b></summary>
 
-- **Audio Caddie** (`renderer/audio.js`): Zero-dependency **Web Audio R/Y/G grade chimes** plus concise **Web Speech eyes-free callouts** (cancels stale utterances so callouts never back up; adapts automatically to Quiet Mode start-line/path readouts vs. full-flight carry/smash/cue readouts).
+- **Audio Caddie** (`renderer/audio.js`): Zero-dependency **Web Audio impact sound and R/Y/G grade chimes** (two separate switches) plus concise **Web Speech eyes-free callouts** (cancels stale utterances so callouts never back up; adapts automatically to Quiet Mode start-line/path readouts vs. full-flight carry/smash/cue readouts).
 - **Tour Tempo 3-Tone Cadence Metronome**: Built-in Web Audio 3-beat trainer (Takeaway `440 Hz` → Top `660 Hz` → Impact `988 Hz`) with **`24/8` Tour (3:1)**, **`27/9` Smooth (3:1)**, **`21/7` Brisk (3:1)**, and **`18/9` Short Game (2:1)** presets.
 - **Mat Glance**: High-contrast, large-type full-screen view designed to be read from the hitting mat without stepping back to the desk.
 

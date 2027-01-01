@@ -992,7 +992,7 @@
             links3d.setOnFlightEvent?.((evt) => {
               const audio = typeof window !== 'undefined' ? window.ShotLabAudio : root.ShotLabAudio;
               const curSt = getState();
-              if (!audio || curSt?.settings?.audioChimes === false) return;
+              if (!audio || curSt?.settings?.impactSound === false) return;
               if (evt.type === 'impact' && audio.playClubImpact) {
                 audio.playClubImpact(evt.club, evt.ballSpeed, evt.strikeLocation);
               } else if (evt.type === 'collision' && audio.playLandingFoley) {
