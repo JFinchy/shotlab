@@ -3,7 +3,7 @@
  * Shared by Electron main (`main.js`, which validates what is saved) and the renderer (`renderer/start.js`).
  *
  * A "setup" is what one activity turns on: the big screen (presentation mode), its views, and a few switches
- * the app already has (sound, voice, quiet balls, auto replay). The live presentation config stays the one
+ * the app already has (sound, voice, foam balls, auto replay). The live presentation config stays the one
  * place the views are stored while playing; this module only keeps each activity's saved copy.
  */
 (function (root) {
@@ -12,44 +12,52 @@
   const VERSION = 1;
   const RECENT_PLAY_MS = 30 * 60 * 1000;
   const ARRIVING_SHOT_MS = 5 * 60 * 1000;
+  const TILE_CHIPS = 6;
 
   function presentationApi() {
     if (root && root.ShotLabPresentation) return root.ShotLabPresentation;
     return typeof require === 'function' ? require('../renderer/presentationMode') : null;
   }
 
-  // Tile order is also the 1–6 number-key order.
+  // Tile order is also the 1–6 number-key order. `primary` ranks the chips: the first six that apply show on the
+  // tile, the rest sit behind "More".
   const ACTIVITIES = [
     {
-      id: 'practice', name: 'Practice', blurb: 'Hit balls. Every shot, big.',
+      id: 'practice', primary: ['bigScreen', 'view:swing_video', 'impact', 'chime', 'voice', 'quiet', 'replay', 'view:range_3d'],
+      name: 'Practice', blurb: 'Hit balls. Every shot, big.',
       views: ['range_3d', 'clubface_3d', 'delivery_3d', 'swing_video', 'hero_kpis'],
       on: ['range_3d', 'clubface_3d', 'delivery_3d', 'swing_video', 'hero_kpis'],
       bigScreen: true, toggles: ['impact', 'chime', 'voice', 'quiet', 'replay'],
     },
     {
-      id: 'swing', name: 'Work on my swing', blurb: 'Your video and swing positions.',
+      id: 'swing', primary: ['bigScreen', 'view:swing_video', 'view:clubface_3d', 'view:delivery_3d', 'replay', 'quiet', 'voice', 'impact'],
+      name: 'Work on my swing', blurb: 'Your video and swing positions.',
       views: ['swing_video', 'clubface_3d', 'delivery_3d', 'fault_coach', 'metric_tiles'],
       on: ['swing_video', 'clubface_3d', 'delivery_3d', 'fault_coach'],
       bigScreen: true, toggles: ['impact', 'chime', 'voice', 'quiet', 'replay'],
     },
     {
-      id: 'course', name: 'Play the course', blurb: 'A round on your own.',
+      id: 'course', primary: ['bigScreen', 'view:game_3d', 'view:swing_video', 'impact', 'chime', 'quiet', 'voice'],
+      name: 'Play the course', blurb: 'A round on your own.',
       views: ['game_3d', 'clubface_3d', 'swing_video', 'hero_kpis', 'dispersion'],
       on: ['game_3d', 'clubface_3d', 'swing_video', 'hero_kpis'],
       bigScreen: false, toggles: ['impact', 'chime', 'voice', 'quiet', 'replay'],
     },
     {
-      id: 'scramble', name: 'Family scramble', blurb: 'Everyone hits. Best ball plays.',
+      id: 'scramble', primary: ['bigScreen', 'view:game_3d', 'view:hero_kpis', 'impact', 'voice', 'quiet', 'chime'],
+      name: 'Family scramble', blurb: 'Everyone hits. Best ball plays.',
       views: ['game_3d', 'hero_kpis', 'swing_video', 'dispersion'],
       on: ['game_3d', 'hero_kpis'],
       bigScreen: false, toggles: ['impact', 'chime', 'voice', 'quiet', 'replay'],
     },
     {
-      id: 'kids', name: 'Kids Zone', blurb: 'Games for little golfers.',
+      id: 'kids', primary: ['sound', 'voice'],
+      name: 'Kids Zone', blurb: 'Games for little golfers.',
       views: [], on: [], bigScreen: false, toggles: ['sound', 'voice'],
     },
     {
-      id: 'short', name: 'Short game', blurb: 'Wedges, chips and putts.',
+      id: 'short', primary: ['bigScreen', 'view:hero_kpis', 'view:swing_video', 'impact', 'chime', 'quiet', 'view:range_3d'],
+      name: 'Short game', blurb: 'Wedges, chips and putts.',
       views: ['hero_kpis', 'range_3d', 'clubface_3d', 'swing_video'],
       on: ['hero_kpis', 'range_3d', 'swing_video'],
       bigScreen: false, toggles: ['impact', 'chime', 'voice', 'quiet', 'replay'],
@@ -63,7 +71,7 @@
     challenge_arena: 'Challenge',
     swing_video: 'Video',
     hero_kpis: 'Big numbers',
-    clubface_3d: 'Strike',
+    clubface_3d: 'Strike spot',
     delivery_3d: 'Club path',
     metric_tiles: 'Metric grid',
     coupled_matrix: 'Lab matrix',
@@ -71,12 +79,12 @@
     dispersion: 'Dispersion',
   };
   // `sound` is Kids Zone's own switch; everywhere else impact sound and grade chime are separate.
-  const TOGGLE_LABELS = { sound: 'Sound', impact: 'Impact sound', chime: 'Grade chime', voice: 'Voice', quiet: 'Quiet balls', replay: 'Replay' };
+  const TOGGLE_LABELS = { sound: 'Sound', impact: 'Impact sound', chime: 'Grade chime', voice: 'Voice', quiet: 'Foam balls', replay: 'Replay' };
   const TOGGLE_KEYS = ['sound', 'impact', 'chime', 'voice', 'quiet', 'replay'];
   const SETUP_KEYS = ['bigScreen', 'views', 'layout', 'anchor', ...TOGGLE_KEYS];
 
   const isPlainObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
-  const isActivity = (id) => Object.hasOwn(ACTIVITY_BY_ID, id);
+  const isActivity = (id) => typeof id === 'string' && Object.hasOwn(ACTIVITY_BY_ID, id);
   const slideIds = () => presentationApi().PRESENTATION_SLIDES.map((s) => s.id);
 
   function cleanViews(list) {
@@ -173,7 +181,7 @@
   }
 
   /**
-   * Change something for today only; yesterday's changes are dropped here. Quiet balls is about the house,
+   * Change something for today only; yesterday's changes are dropped here. Foam balls is about the house,
    * not the activity, so it follows you to every activity for the rest of the day.
    */
   function setToday(state, id, patch, date) {
@@ -199,18 +207,20 @@
     };
   }
 
+  /** Does `b` change anything about `a`? A null in `b` means "unknown", which is not a change. */
   function setupsDiffer(a, b) {
     return SETUP_KEYS.some((key) => (key === 'views'
       ? !sameList(a.views, b.views)
       : key === 'anchor'
         ? (a.layout === 'split' || b.layout === 'split') && a.anchor !== b.anchor
-        : a[key] !== null && b[key] !== null && a[key] !== b[key]));
+        : b[key] !== null && a[key] !== b[key]));
   }
 
   /**
-   * The first time a switch's real value is known, make it that activity's default, so opening ShotLab never
-   * changes sound or replay on its own. `live` is { impact, chime, voice, replay, kidsSound, kidsVoice }; unknown
-   * values are left out. Quiet balls is never made a default this way (see `setToday`).
+   * Make a switch's real value that activity's default, if it has none yet, so opening ShotLab never changes
+   * sound or voice on its own. `live` is { impact, chime, voice, replay, kidsSound, kidsVoice }; unknown values
+   * are left out. Replay is only passed in when its chip is about to be flipped: until then the companion's own
+   * setting is left alone. Foam balls is never made a default this way (see `setToday`).
    */
   function seedToggles(state, live = {}) {
     let saved = null;
@@ -223,6 +233,46 @@
       }
     }
     return saved ? { ...state, saved } : state;
+  }
+
+  /**
+   * A switch set in the app's own Settings (or the Kids Zone checkboxes) stays set: it becomes the default of
+   * every activity in `ids` that has it, and today's change for it is dropped.
+   */
+  function keepSwitches(state, patch, date, ids = ACTIVITIES.filter((a) => a.id !== 'kids').map((a) => a.id)) {
+    const saved = { ...state.saved };
+    const changes = state.today.date === date ? { ...state.today.changes } : {};
+    for (const id of ids) {
+      for (const [key, value] of Object.entries(cleanSetup(patch))) {
+        if (!ACTIVITY_BY_ID[id]?.toggles.includes(key)) continue;
+        saved[id] = { ...(saved[id] || {}), [key]: value };
+        if (changes[id]) {
+          changes[id] = { ...changes[id] };
+          delete changes[id][key];
+        }
+      }
+    }
+    return { ...state, saved, today: { date, changes } };
+  }
+
+  /**
+   * What changed in the app since the last look, as a setup patch for activity `id`. Readings are the app's raw
+   * values: { impact, chime, voice, quiet, kidsSound, kidsVoice, views, layout, anchor }. Comparing with the last
+   * look (not with the default) means settings still on from yesterday are not recorded again after midnight.
+   * `tv` says the big screen is up, which is the only time its views are the player's choice.
+   */
+  function externalChanges(prev, next, id, { tv = false } = {}) {
+    const a = ACTIVITY_BY_ID[id];
+    if (!a || !prev) return {};
+    const from = id === 'kids' ? { sound: 'kidsSound', voice: 'kidsVoice' } : { impact: 'impact', chime: 'chime', voice: 'voice' };
+    const patch = {};
+    for (const [key, source] of Object.entries(from)) if (prev[source] !== next[source]) patch[key] = next[source];
+    if (prev.quiet !== next.quiet) patch.quiet = next.quiet;
+    if (tv && a.views.length) {
+      if (!sameList(prev.views, next.views)) patch.views = next.views.slice();
+      for (const key of ['layout', 'anchor']) if (prev[key] !== next[key]) patch[key] = next[key];
+    }
+    return patch;
   }
 
   /**
@@ -247,6 +297,17 @@
       chips.push({ id: key, label: TOGGLE_LABELS[key], group: 'session', on: Boolean(setup[key]) });
     }
     return chips;
+  }
+
+  /** A tile's chips, split into the six that matter most and the rest ("More"), each in on-screen order. */
+  function tileChips(id, setup, opts = {}) {
+    const chips = chipsFor(id, setup, opts);
+    const rank = (chip) => {
+      const at = ACTIVITY_BY_ID[id].primary.indexOf(chip.id);
+      return at < 0 ? Infinity : at;
+    };
+    const first = new Set([...chips].sort((a, b) => rank(a) - rank(b)).slice(0, TILE_CHIPS));
+    return { top: chips.filter((c) => first.has(c)), rest: chips.filter((c) => !first.has(c)) };
   }
 
   /** Put `view` where the activity lists it, keeping the player's own order for the rest. */
@@ -302,7 +363,7 @@
       if (ui.sub === 'shortgame') return 'short';
       return last === 'swing' ? 'swing' : 'practice';
     }
-    return isActivity(last) ? last : 'practice';
+    return isActivity(last) && last !== 'kids' ? last : 'practice';
   }
 
   const isRealShot = (s) => Boolean(s && !s.isDemo && !s.isPreviewSeed && !s.isTap);
@@ -373,7 +434,10 @@
     saveAsDefault,
     setupsDiffer,
     seedToggles,
+    keepSwitches,
+    externalChanges,
     chipsFor,
+    tileChips,
     toggleChip,
     insertView,
     matchesUi,

@@ -183,6 +183,7 @@
 .st-start .st-chip, .st-quick .st-chip { color: #9aa4b6; }
 .st-start .st-chip[aria-checked="true"], .st-quick .st-chip[aria-checked="true"] { color: #04070a; background: #f3f5f8; border-color: #f3f5f8; }
 .st-chip-label { overflow: hidden; text-overflow: ellipsis; }
+.st-start .st-chip-more { justify-content: center; border-style: dashed; color: var(--text); }
 /* The day's switches share one row where they fit. */
 .st-tile .st-group + .st-group .st-chip { flex: 1 1 auto; }
 .st-chip kbd { margin-left: auto; }

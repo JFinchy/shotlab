@@ -81,11 +81,14 @@ ShotLab opens by asking what you are doing today: Practice, Work on my swing, Pl
 Kids Zone or Short game. Your last choice is already selected, so **Enter** gets you going. If a ball is hit while the
 screen is up, that activity starts and the shot is recorded as usual.
 
-- Each activity remembers what goes on the TV and its sound, voice, quiet-ball and replay switches. Flip a chip to
-  change it for today; **Save as my default** keeps it.
+- Each activity remembers what goes on the TV and its sound, voice, foam-ball and replay switches. A tile shows the six
+  used most, with the rest behind **More**. Flip a chip to change it for today; **Save as my default** keeps it. What you
+  set in **Settings** stays set.
 - **H** (or **Home**, or the logo) brings the screen back. **T** opens **Show / hide**, the same switches while you play.
 - Arrow keys, **Enter** and the number keys do everything, with a mouse as an alternative.
 - It stays out of the way if ShotLab restarts mid-session, and **Show when ShotLab opens** turns it off at launch.
+- The big screen is made to be read from the mat: a few large numbers per view, with the control bars fading out until
+  the mouse or a key is used.
 
 ## Getting shots in
 

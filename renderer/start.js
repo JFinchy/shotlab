@@ -23,6 +23,10 @@
   let bigScreenWanted = false;
   let atLaunch = false;
   let showMore = false;
+  let tileMore = false;      // the selected tile's "More" chips are out
+  let bigScreenTouched = false; // a chip changed the big screen while the Start screen was open
+  let appliedDay = null;     // the day whose setup the app is showing
+  let lastReadings = null;   // the app's switches at the last look, to tell what someone changed
   let seenShot = null;
   let replaySeen = false;
   let applying = 0;
@@ -52,38 +56,55 @@
     };
   }
 
-  /** The app's real settings right now, limited to what activity `id` controls. */
-  function live(id) {
-    const a = S.ACTIVITY_BY_ID[id];
+  const stale = () => appliedDay !== today();
+  const liveReplay = () => snap.replayStatus.mode === 'auto';
+
+  /** The app's raw switches and big-screen views right now. */
+  function readings() {
     const settings = snap?.settings || {};
     const kids = snap?.kidsState || {};
-    const out = {};
-    if (a.views.length) Object.assign(out, S.setupFromPresentation(settings.studio?.presentation));
-    if (id === 'kids') out.sound = kids.soundOn !== false;
-    else {
-      out.impact = settings.impactSound !== false;
-      out.chime = settings.gradeChime !== false;
-    }
-    out.voice = id === 'kids' ? Boolean(kids.voiceOn) : Boolean(settings.audioCaddie);
-    if (a.toggles.includes('quiet')) out.quiet = settings.practiceMode === 'almost';
-    if (a.toggles.includes('replay') && replayAvailable()) out.replay = snap.replayStatus.mode === 'auto';
+    return {
+      impact: settings.impactSound !== false,
+      chime: settings.gradeChime !== false,
+      voice: Boolean(settings.audioCaddie),
+      quiet: settings.practiceMode === 'almost',
+      kidsSound: kids.soundOn !== false,
+      kidsVoice: Boolean(kids.voiceOn),
+      ...S.setupFromPresentation(settings.studio?.presentation),
+    };
+  }
+
+  /** The same, limited to what activity `id` controls. */
+  function live(id) {
+    const a = S.ACTIVITY_BY_ID[id];
+    const now = readings();
+    const out = id === 'kids' ? { sound: now.kidsSound, voice: now.kidsVoice } : { impact: now.impact, chime: now.chime, voice: now.voice };
+    if (a.views.length) Object.assign(out, { views: now.views, layout: now.layout, anchor: now.anchor });
+    if (a.toggles.includes('quiet')) out.quiet = now.quiet;
+    if (a.toggles.includes('replay') && replayAvailable()) out.replay = liveReplay();
     return out;
   }
 
   /** What a tile or the quick panel shows: live values for the activity being played, saved ones otherwise. */
   function shown(id) {
-    const setup = S.effectiveSetup(store, id, today());
-    if (id !== current) return setup;
+    let setup = S.effectiveSetup(store, id, today());
+    // Replay with nothing chosen yet is whatever the companion is set to.
+    if (setup.replay === null && replayAvailable()) setup = { ...setup, replay: liveReplay() };
+    // A new day: the Start screen offers today's setup, not what was left on overnight.
+    if (id !== current || (startOpen() && stale())) return setup;
     const now = { ...setup, ...live(id) };
     if (S.ACTIVITY_BY_ID[id].views.length) now.bigScreen = startOpen() ? bigScreenWanted : presentationOpen();
     return now;
   }
 
   /**
-   * What "Save as my default" would keep. The big screen is kept as the chips left it: leaving presentation
-   * with Esc is not a choice about the default.
+   * What "Save as my default" would keep. The big screen and Replay are kept as the chips left them: leaving
+   * presentation with Esc, or the companion's own replay switch, is not a choice about the default.
    */
-  const toKeep = (id) => ({ ...shown(id), bigScreen: S.effectiveSetup(store, id, today()).bigScreen });
+  function toKeep(id) {
+    const { bigScreen, replay } = S.effectiveSetup(store, id, today());
+    return { ...shown(id), bigScreen, replay };
+  }
   const canSave = (id) => S.setupsDiffer(S.defaultSetup(store, id), toKeep(id));
 
   // ---------------------------------------------------------------- changing the app
@@ -135,6 +156,7 @@
         await api.setAutoReplay(setup.replay);
       }
       snap = await api.getState();
+      lastReadings = readings(); // our own changes are not someone else's
     } finally {
       applying -= 1;
     }
@@ -177,6 +199,7 @@
       if ($('drawer-drills')?.classList.contains('open')) $('drawer-close')?.click();
       document.querySelectorAll('dialog.studio-dlg[open]').forEach((d) => d.close());
       current = id;
+      appliedDay = today();
       bigScreenWanted = setup.bigScreen;
       if (id !== 'kids' && kidsOpen()) $('btn-kids-zone')?.click();
       await apply(id, setup);
@@ -188,7 +211,7 @@
   }
 
   function start(id) {
-    const resume = id === current && S.matchesUi(id, readUi());
+    const resume = id === current && !stale() && S.matchesUi(id, readUi());
     store = { ...store, lastActivity: id };
     save();
     closeStart();
@@ -203,17 +226,21 @@
         note('Keep at least one view on.');
         return;
       }
+      // Flipping Replay is the first time ShotLab has a say in it: remember how it was, for tomorrow.
+      if (chipId === 'replay' && replayAvailable()) store = S.seedToggles(store, { replay: liveReplay() });
       store = S.setToday(store, id, patch, today());
       save();
-      // Quiet balls follows the day, so apply it now even if another activity is the one being played.
+      // Foam balls follows the day, so apply it now even if another activity is the one being played.
       const target = id === current ? id : (chipId === 'quiet' && S.ACTIVITY_BY_ID[current]?.toggles.includes('quiet') ? current : null);
       if (target) {
         const next = target === id ? { ...setup, ...patch } : { ...shown(target), quiet: patch.quiet };
-        if (target === id && 'bigScreen' in patch) {
+        const tvChange = target === id && 'bigScreen' in patch;
+        if (tvChange) {
           bigScreenWanted = patch.bigScreen;
-          if (!startOpen()) setPresentation(patch.bigScreen);
+          bigScreenTouched = true;
         }
         await apply(target, next);
+        if (tvChange && !startOpen()) setPresentation(patch.bigScreen);
       }
       render();
     });
@@ -242,8 +269,12 @@
 
   const groupHtml = (label, body) => (body ? `<div class="st-group"><span class="st-label">${esc(label)}</span><div class="st-chips">${body}</div></div>` : '');
 
-  /** Redraw without losing the focused control. */
+  const drawn = new WeakMap();
+
+  /** Redraw without losing the focused control. An unchanged redraw is skipped, so clicks and scrolling hold. */
   function keepFocus(container, html) {
+    if (drawn.get(container) === html) return;
+    drawn.set(container, html);
     const key = container.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     container.innerHTML = html;
     if (!key) return;
@@ -257,22 +288,28 @@
       const isSelected = id === selected;
       tile.classList.toggle('is-selected', isSelected);
       tile.querySelector('.st-face').setAttribute('aria-pressed', String(isSelected));
-      const tag = !atLaunch && id === current ? 'Playing now' : (id === store.lastActivity ? 'Last used' : '');
+      const playing = !atLaunch && !stale() && id === current;
+      const tag = playing ? 'Playing now' : (id === store.lastActivity ? 'Last used' : '');
       tile.querySelector('.st-tag').textContent = tag;
       const setupEl = tile.querySelector('.st-setup');
       if (!isSelected) {
-        setupEl.innerHTML = '';
+        keepFocus(setupEl, '');
         continue;
       }
       const setup = shown(id);
-      const chips = S.chipsFor(id, setup, { replayAvailable: replayAvailable() });
+      const opts = { replayAvailable: replayAvailable() };
+      const { top, rest } = S.tileChips(id, setup, opts);
+      const chips = tileMore ? S.chipsFor(id, setup, opts) : top;
       const group = (name) => chips.filter((c) => c.group === name).map((c) => chipHtml(c)).join('');
+      const more = rest.length
+        ? `<button type="button" class="st-chip st-chip-more" data-act="tile-more" data-key="tile-more" aria-expanded="${tileMore}">${tileMore ? 'Less' : 'More'}</button>`
+        : '';
       const differs = canSave(id);
       keepFocus(setupEl, `
         ${groupHtml('On the TV', group('tv'))}
-        ${groupHtml('Options', group('session'))}
+        ${groupHtml('Options', group('session') + more)}
         <div class="st-go">
-          <button type="button" class="st-go-btn" data-act="start" data-key="start">${!atLaunch && id === current ? 'Resume' : 'Start'}<kbd>Enter</kbd></button>
+          <button type="button" class="st-go-btn" data-act="start" data-key="start">${playing ? 'Resume' : 'Start'}<kbd>Enter</kbd></button>
           ${differs ? '<button type="button" class="st-save" data-act="save" data-key="save">Save as my default<small>else just today</small></button>' : ''}
         </div>
         <span class="st-note" role="status"></span>`);
@@ -327,6 +364,7 @@
   const faceOf = (id) => startDlg.querySelector(`[data-face="${id}"]`);
 
   function select(id) {
+    if (id !== selected) tileMore = false;
     selected = id;
     renderStart();
     faceOf(id).focus({ focusVisible: true });
@@ -336,6 +374,8 @@
     if (!ready || startOpen()) return;
     if (quickDlg.open) quickDlg.close();
     atLaunch = launch;
+    tileMore = false;
+    bigScreenTouched = false;
     if (!launch) {
       current = S.detectActivity(readUi(), current || store.lastActivity);
       bigScreenWanted = presentationOpen();
@@ -343,6 +383,7 @@
     selected = launch ? (store.lastActivity || 'practice') : current;
     startDlg.showModal();
     select(selected);
+    note('');
   }
 
   function closeStart() {
@@ -352,12 +393,20 @@
     document.activeElement?.blur?.(); // a stray Enter must not press whatever had focus before
   }
 
+  /** Close without starting. A big screen flipped mid-session still takes effect. */
+  function dismissStart() {
+    const launching = atLaunch;
+    closeStart();
+    run(() => { if (!launching && bigScreenTouched) setPresentation(bigScreenWanted); });
+  }
+
   function openQuick() {
     if (!ready || startOpen() || quickDlg.open) return;
     current = S.detectActivity(readUi(), current || store.lastActivity);
     showMore = false;
     quickDlg.showModal();
     renderQuick();
+    note('');
     quickDlg.querySelector('[data-chip]')?.focus({ focusVisible: true });
   }
 
@@ -384,7 +433,7 @@
     const index = S.ACTIVITIES.findIndex((a) => a.id === selected);
     if (key === 'Escape' || key === 'Home' || key.toLowerCase() === 'h') {
       ev.preventDefault();
-      closeStart();
+      dismissStart();
     } else if (/^[1-6]$/.test(key)) {
       ev.preventDefault();
       select(S.ACTIVITIES[Number(key) - 1].id);
@@ -489,7 +538,7 @@
     quickDlg.innerHTML = '<div class="st-quick-body"></div>';
     document.body.append(startDlg, quickDlg);
 
-    startDlg.addEventListener('cancel', (ev) => { ev.preventDefault(); closeStart(); });
+    startDlg.addEventListener('cancel', (ev) => { ev.preventDefault(); dismissStart(); });
     quickDlg.addEventListener('cancel', (ev) => { ev.preventDefault(); closeQuick(); });
 
     startDlg.addEventListener('click', (ev) => {
@@ -502,7 +551,11 @@
       } else if (chip) toggle(selected, chip);
       else if (act === 'start') start(selected);
       else if (act === 'save') saveDefault(selected);
-      else if (act === 'close') closeStart();
+      else if (act === 'close') dismissStart();
+      else if (act === 'tile-more') {
+        tileMore = !tileMore;
+        renderStart();
+      }
       else if (act === 'launch') {
         store = { ...store, showAtLaunch: !store.showAtLaunch };
         save();
@@ -540,7 +593,7 @@
       b.type = 'button';
       b.className = `btn ${className}`;
       b.textContent = 'Show / hide [T]';
-      b.title = 'Turn views, sound, voice, quiet balls and replay on or off [T]';
+      b.title = 'Turn views, sound, voice, foam balls and replay on or off [T]';
       b.dataset.stQuick = '1';
       b.addEventListener('click', openQuick);
       return b;
@@ -565,30 +618,40 @@
     run(() => setPresentation(bigScreenWanted));
   }
 
-  /** Changes made with the app's other controls count as today's changes for the activity being played. */
+  /** Changes made with the app's other controls count as today's changes for the activity on screen. */
   function noteOtherChanges() {
-    if (applying || startOpen() || !current) return;
-    const setup = S.effectiveSetup(store, current, today());
-    const now = live(current);
-    if (!presentationOpen()) { delete now.views; delete now.layout; delete now.anchor; }
-    delete now.replay; // the companion owns replay; it can change without anyone here asking
-    if (!S.setupsDiffer(setup, { ...setup, ...now })) return;
-    const patch = Object.fromEntries(Object.entries(now).filter(([key, value]) => S.setupsDiffer(setup, { ...setup, [key]: value })));
-    store = S.setToday(store, current, patch, today());
+    const before = lastReadings;
+    lastReadings = readings();
+    if (applying || startOpen()) return;
+    const id = S.detectActivity(readUi(), current || store.lastActivity);
+    const patch = S.externalChanges(before, lastReadings, id, { tv: presentationOpen() });
+    if (!Object.keys(patch).length) return;
+    store = S.setToday(store, id, patch, today());
     save();
   }
 
-  function rememberSwitches() {
-    const settings = snap.settings || {};
-    const kids = snap.kidsState || {};
-    const seeded = S.seedToggles(store, {
-      impact: settings.impactSound !== false,
-      chime: settings.gradeChime !== false,
-      voice: Boolean(settings.audioCaddie),
-      kidsSound: kids.soundOn !== false,
-      kidsVoice: Boolean(kids.voiceOn),
-      ...(replayAvailable() ? { replay: snap.replayStatus.mode === 'auto' } : {}),
+  /** The Settings dialog and the Kids Zone checkboxes are settings: what is set there stays set. */
+  function keepExplicitSettings() {
+    $('btn-save-settings')?.addEventListener('click', () => {
+      if (!ready) return;
+      // app.js has just sent the form; the snapshot still holds the old values.
+      const now = readings();
+      const picked = { impact: $('set-impact-sound').checked, chime: $('set-grade-chime').checked, voice: $('set-audio-caddie').checked };
+      const patch = Object.fromEntries(Object.entries(picked).filter(([key, value]) => value !== now[key]));
+      if (!Object.keys(patch).length) return;
+      store = S.keepSwitches(store, patch, today());
+      save();
     });
+    document.addEventListener('change', (ev) => {
+      const key = { 'kz-chk-sound': 'sound', 'kz-chk-voice': 'voice' }[ev.target?.id];
+      if (!ready || !key || !ev.isTrusted) return; // apply() flips these boxes too
+      store = S.keepSwitches(store, { [key]: ev.target.checked }, today(), ['kids']);
+      save();
+    });
+  }
+
+  function rememberSwitches() {
+    const seeded = S.seedToggles(store, readings());
     if (seeded !== store) {
       store = seeded;
       save();
@@ -621,6 +684,7 @@
 
   async function init() {
     build();
+    keepExplicitSettings();
     api.onState(onState);
     // Kids Zone and arcade shots arrive on their own channels.
     api.onKidsShot?.(() => setTimeout(onShotWhileShown, 0));
@@ -632,8 +696,10 @@
     store = S.sanitizeStartState(snap.settings?.studio?.startScreen, { presentation: snap.settings?.studio?.presentation });
     const firstRun = !store.lastActivity && !store.today.date;
     ready = true;
+    appliedDay = today();
+    lastReadings = readings();
     rememberSwitches();
-    // Quiet balls already on at the very first run stays on for today.
+    // Foam balls already on at the very first run stays on for today.
     if (firstRun && snap.settings?.practiceMode === 'almost') {
       store = S.setToday(store, 'practice', { quiet: true }, today());
       save();

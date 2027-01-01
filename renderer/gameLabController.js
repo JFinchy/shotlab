@@ -1466,9 +1466,9 @@
           <div class="gl-vp-pill ${fl.outcome === 'water' ? 'water' : 'shot'} mono">
             <strong>${esc(fl.club)}</strong>
             <span>${esc(fl.carryYds)}y carry</span>
-            ${flTotalTxt ? `<span>${esc(flTotalTxt)}</span>` : ''}
-            <span>${esc(fl.apexFt)}ft apex</span>
-            ${flSpeedTxt ? `<span>${esc(flSpeedTxt)}</span>` : ''}
+            ${flTotalTxt ? `<span class="vp-extra">${esc(flTotalTxt)}</span>` : ''}
+            <span class="vp-extra">${esc(fl.apexFt)}ft apex</span>
+            ${flSpeedTxt ? `<span class="vp-extra">${esc(flSpeedTxt)}</span>` : ''}
             ${flOfflineTxt ? `<span>${esc(flOfflineTxt)}</span>` : ''}
             <span class="gl-vp-lie-badge ${esc(flLie)}">${esc(flLie.toUpperCase())}</span>
             ${flOutcomeTxt ? `<span class="vp-sub">${esc(flOutcomeTxt)}</span>` : ''}

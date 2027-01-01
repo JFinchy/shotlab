@@ -5523,7 +5523,7 @@
   function renderKeysModal() {
     const baseKeys = [
       ['H / Home', 'Start screen: what are you doing today? (arrows, Enter, 1–6, S save, Esc close)'],
-      ['T', 'Show / hide quick panel: views, sound, voice, quiet balls, replay'],
+      ['T', 'Show / hide quick panel: views, sound, voice, foam balls, replay'],
       ['V', 'Toggle Hands-Free Presentation Mode (Space Pause, ←/→ Slide, S Playlist)'],
       ['Z / Ctrl+Z', 'Undo & Remove Last Shot from Logs'],
       ['L', 'Toggle Recent Shots Log Popover (10/pg)'],

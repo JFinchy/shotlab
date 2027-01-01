@@ -87,7 +87,7 @@ test('switches are taken from the app the first time, once; quiet never becomes 
 test('chips: impact sound and grade chime are separate, Replay needs a companion, Kids Zone keeps one Sound', () => {
   const setup = S.builtinSetup('practice');
   const ids = (id, opts) => S.chipsFor(id, S.builtinSetup(id), opts).map((c) => c.id);
-  assert.deepEqual(S.chipsFor('practice', setup).filter((c) => c.group === 'session').map((c) => c.label), ['Impact sound', 'Grade chime', 'Voice', 'Quiet balls']);
+  assert.deepEqual(S.chipsFor('practice', setup).filter((c) => c.group === 'session').map((c) => c.label), ['Impact sound', 'Grade chime', 'Voice', 'Foam balls']);
   assert.ok(ids('practice', { replayAvailable: true }).includes('replay'));
   assert.deepEqual(ids('kids', { replayAvailable: true }), ['sound', 'voice']);
   assert.ok(ids('practice', { all: true }).includes('view:game_3d'), 'More views offers every other slide');
@@ -168,4 +168,88 @@ test('the renderer loads the start screen before app.js, with no inline handlers
   assert.ok(html.includes('href="start.css"'));
   for (const file of ['renderer/start.js', 'renderer/startArt.js']) assert.doesNotMatch(read(file), /\son[a-z]+="|<script/, file);
   assert.match(read('renderer/app.js'), /\['H \/ Home', /, 'listed in the shortcut help');
+});
+
+// ------------------------------------------------------------------ changes made outside the chips
+
+const readings = (over = {}) => ({
+  impact: true, chime: true, voice: false, quiet: false, kidsSound: true, kidsVoice: false,
+  views: ['range_3d', 'hero_kpis'], layout: 'full', anchor: 'game_3d', ...over,
+});
+
+test('only a setting that actually changed counts, so yesterday is not re-stamped after midnight', () => {
+  // Left running overnight with yesterday's sound off: nothing changed, so nothing is recorded for the new day.
+  const yesterday = readings({ impact: false, quiet: true });
+  assert.deepEqual(S.externalChanges(yesterday, { ...yesterday }, 'practice', { tv: true }), {});
+  assert.deepEqual(S.externalChanges(null, yesterday, 'practice', { tv: true }), {}, 'first look is only a baseline');
+  assert.deepEqual(S.externalChanges(yesterday, { ...yesterday, voice: true }, 'practice'), { voice: true });
+});
+
+test('an outside change belongs to the switches the activity has', () => {
+  const next = readings({ voice: true, kidsSound: false, quiet: true, views: ['hero_kpis'] });
+  assert.deepEqual(S.externalChanges(readings(), next, 'kids', { tv: true }), { sound: false, quiet: true });
+  assert.deepEqual(S.externalChanges(readings(), next, 'swing'), { voice: true, quiet: true });
+  assert.deepEqual(S.externalChanges(readings(), next, 'swing', { tv: true }), { voice: true, quiet: true, views: ['hero_kpis'] });
+});
+
+test('a choice made in Settings is kept for good, not just today', () => {
+  let state = S.seedToggles(fresh(), { impact: true, chime: true, voice: false, kidsSound: true, kidsVoice: false });
+  state = S.setToday(state, 'practice', { impact: true, voice: true }, DAY);
+  state = S.keepSwitches(state, { impact: false }, DAY);
+  for (const id of ['practice', 'swing', 'course', 'scramble', 'short']) {
+    assert.equal(S.effectiveSetup(state, id, DAY).impact, false, `${id} today`);
+    assert.equal(S.effectiveSetup(state, id, NEXT).impact, false, `${id} tomorrow`);
+  }
+  assert.equal(S.effectiveSetup(state, 'practice', DAY).voice, true, "today's other changes stay");
+  assert.equal(S.effectiveSetup(state, 'kids', DAY).sound, true);
+  state = S.keepSwitches(state, { sound: false }, DAY, ['kids']);
+  assert.equal(S.effectiveSetup(state, 'kids', NEXT).sound, false);
+});
+
+test('Replay is left alone until it is chosen, and a change today is undone tomorrow', () => {
+  assert.equal(S.builtinSetup('practice').replay, null);
+  // The chip was flipped off: the value from before the flip becomes the default first.
+  let state = S.seedToggles(fresh(), { replay: true });
+  state = S.setToday(state, 'practice', { replay: false }, DAY);
+  assert.equal(S.effectiveSetup(state, 'practice', NEXT).replay, true);
+  // With no default at all, a choice still offers "Save as my default".
+  const base = S.defaultSetup(fresh(), 'practice');
+  assert.equal(S.setupsDiffer(base, { ...base, replay: false }), true);
+  assert.equal(S.setupsDiffer({ ...base, replay: false }, base), false, '"unknown" is not a change');
+});
+
+test('six chips at most on a tile, the rest behind More', () => {
+  for (const a of S.ACTIVITIES) {
+    for (const replayAvailable of [false, true]) {
+      const setup = S.builtinSetup(a.id);
+      const all = S.chipsFor(a.id, setup, { replayAvailable });
+      const { top, rest } = S.tileChips(a.id, setup, { replayAvailable });
+      assert.ok(top.length <= 6, `${a.id}: ${top.length}`);
+      assert.equal(top.length, Math.min(6, all.length), `${a.id} fills the room it has`);
+      assert.deepEqual([...top, ...rest].map((c) => c.id).sort(), all.map((c) => c.id).sort(), `${a.id} loses nothing`);
+    }
+    for (const id of a.primary) assert.ok(id === 'replay' || S.chipsFor(a.id, S.builtinSetup(a.id), { replayAvailable: true }).some((c) => c.id === id), `${a.id}: ${id}`);
+  }
+  const top = (id, opts) => S.tileChips(id, S.builtinSetup(id), opts).top.map((c) => c.id);
+  assert.deepEqual(top('practice'), ['bigScreen', 'view:swing_video', 'impact', 'chime', 'voice', 'quiet']);
+  assert.ok(top('swing', { replayAvailable: true }).includes('replay'));
+  for (const id of ['practice', 'swing', 'course', 'scramble', 'short']) assert.ok(top(id).includes('quiet'), `${id}: foam balls in reach`);
+});
+
+test('labels a golfer reads at a glance', () => {
+  const labels = S.chipsFor('swing', S.builtinSetup('swing')).map((c) => c.label);
+  assert.ok(labels.includes('Foam balls') && labels.includes('Strike spot') && labels.includes('Club path'));
+  assert.ok(!labels.includes('Quiet balls'));
+});
+
+test('malformed saved data', () => {
+  for (const raw of [[], 'x', 7, true]) assert.equal(S.sanitizeStartState(raw).showAtLaunch, true);
+  const state = S.sanitizeStartState({ lastActivity: ['practice'], saved: [], today: { date: DAY, changes: 'all' } });
+  assert.equal(state.lastActivity, null);
+  assert.deepEqual([state.saved, state.today.changes], [{}, {}]);
+});
+
+test('Kids Zone is only the current activity while it is open', () => {
+  const ui = { kids: false, mode: 'review', sub: 'range', track: 'links', gameMode: 'solo' };
+  assert.equal(S.detectActivity(ui, 'kids'), 'practice');
 });
