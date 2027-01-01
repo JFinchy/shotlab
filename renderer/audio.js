@@ -663,101 +663,18 @@
   }
 
   // ==================== KIDS ZONE CHEERFUL AUDIO ====================
-  function playKidsStarChime(stars = 1) {
-    const ctx = getAudioContext();
-    if (!ctx) return false;
-    const count = Math.max(1, Math.min(3, Math.round(Number(stars) || 1)));
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    for (let i = 0; i < count + 1; i += 1) {
-      scheduleTone(ctx, notes[i] || 1046.5, i * 0.085, 0.22, { type: 'triangle', peakGain: 0.16 });
-    }
-    return true;
-  }
+  // The recipes and their soft output bus live in kidsSounds.js.
+  const kidsSounds = (typeof module !== 'undefined' && module.exports) ? require('./kidsSounds') : root.ShotLabKidsSounds;
 
-  function playKidsFanfare() {
-    const ctx = getAudioContext();
-    if (!ctx) return false;
-    const seq = [
-      { f: 523.25, t: 0, d: 0.14 },
-      { f: 659.25, t: 0.12, d: 0.14 },
-      { f: 783.99, t: 0.24, d: 0.14 },
-      { f: 1046.5, t: 0.36, d: 0.24 },
-      { f: 1318.51, t: 0.56, d: 0.38 },
-    ];
-    for (const s of seq) {
-      scheduleTone(ctx, s.f, s.t, s.d, { type: 'triangle', peakGain: 0.18 });
-    }
-    return true;
+  function playKidsSfx(name, options) {
+    const ctx = kidsSounds?.recipe(name, options) ? getAudioContext() : null;
+    return ctx ? kidsSounds.play(ctx, name, options) : false;
   }
-
-  function playKidsWhoosh() {
-    const ctx = getAudioContext();
-    if (!ctx) return false;
-    scheduleTone(ctx, 220, 0, 0.32, { type: 'sine', peakGain: 0.15, endFreq: 880 });
-    return true;
-  }
-
-  /** Gentle firework: soft rising whoosh, a pop, then a short crackle. size 1 (small) .. 3 (big). */
-  function playKidsFirework(size = 2) {
-    const ctx = getAudioContext();
-    if (!ctx) return false;
-    const sz = Math.max(1, Math.min(3, Math.round(Number(size) || 2)));
-    scheduleTone(ctx, 300, 0, 0.28, { type: 'sine', peakGain: 0.07, endFreq: 1100 });
-    scheduleTone(ctx, 180 - sz * 20, 0.3, 0.16, { type: 'triangle', peakGain: 0.09 + sz * 0.015, endFreq: 70 });
-    try {
-      const len = Math.floor(ctx.sampleRate * 0.35);
-      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      let seed = 12345 + sz;
-      for (let i = 0; i < len; i += 1) {
-        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-        const crackle = (seed % 97) < 3 ? 1 : 0;
-        data[i] = ((seed / 4294967296) * 2 - 1) * crackle * (1 - i / len);
-      }
-      const src = ctx.createBufferSource();
-      const gain = ctx.createGain();
-      src.buffer = buf;
-      gain.gain.value = 0.12;
-      src.connect(gain);
-      gain.connect(ctx.destination);
-      src.start(ctx.currentTime + 0.32);
-    } catch {
-      // ignore crackle failures; whoosh + pop already played
-    }
-    return true;
-  }
-
-  /** Short synth effects for the 3D Kids Zone. Everything stays soft; unknown names are ignored. */
-  const KIDS_SFX = {
-    hit: { tones: [[240, 0, 0.12, 'triangle', 0.18, 520]], noise: [[1800, 0, 0.06, 0.14]] },
-    hitBig: { tones: [[180, 0, 0.18, 'triangle', 0.2, 640], [660, 0.03, 0.2, 'sine', 0.1, 1320]], noise: [[2200, 0, 0.1, 0.16]] },
-    fuel: { tones: [[520, 0, 0.1, 'sine', 0.12, 1040], [780, 0.08, 0.14, 'sine', 0.1, 1560]] },
-    boing: { tones: [[200, 0, 0.28, 'sine', 0.18, 520], [420, 0.14, 0.2, 'sine', 0.08, 260]] },
-    giggle: { tones: [[520, 0, 0.09, 'triangle', 0.1, 700], [600, 0.11, 0.09, 'triangle', 0.1, 820], [700, 0.22, 0.12, 'triangle', 0.1, 900]] },
-    pop: { tones: [[900, 0, 0.07, 'sine', 0.13, 1500]] },
-    roar: { tones: [[150, 0, 0.55, 'sawtooth', 0.07, 95], [300, 0.05, 0.45, 'triangle', 0.08, 170]] },
-    cheer: { tones: [[523, 0, 0.14, 'triangle', 0.1], [659, 0.12, 0.14, 'triangle', 0.1], [988, 0.24, 0.3, 'triangle', 0.12]] },
-    chomp: { tones: [[210, 0, 0.09, 'square', 0.08, 90], [190, 0.17, 0.09, 'square', 0.07, 80], [230, 0.34, 0.1, 'square', 0.07, 100]], noise: [[900, 0, 0.07, 0.12]] },
-    burp: { tones: [[130, 0, 0.5, 'sawtooth', 0.08, 70], [95, 0.12, 0.4, 'triangle', 0.09, 60]] },
-    rumble: { tones: [[70, 0, 1.1, 'triangle', 0.16, 190]], noise: [[320, 0, 1.2, 0.18, 'lowpass', 900]] },
-    roll: { tones: [[95, 0, 0.9, 'triangle', 0.1, 130]], noise: [[260, 0, 0.9, 0.1, 'lowpass', 420]] },
-    pins: { tones: [[1200, 0, 0.08, 'triangle', 0.09, 700], [900, 0.05, 0.1, 'triangle', 0.09, 500], [1500, 0.1, 0.07, 'triangle', 0.07, 900]], noise: [[2400, 0, 0.18, 0.2], [1500, 0.09, 0.2, 0.14]] },
-    whistle: { tones: [[500, 0, 0.6, 'sine', 0.07, 1500]] },
-    boom: { tones: [[150, 0, 0.24, 'triangle', 0.15, 55]], noise: [[700, 0, 0.3, 0.14, 'lowpass', 180], [3800, 0.25, 0.4, 0.05]] },
-    boomBig: { tones: [[120, 0, 0.4, 'triangle', 0.18, 42]], noise: [[900, 0, 0.45, 0.17, 'lowpass', 150], [4200, 0.25, 0.6, 0.07]] },
-    ding: { tones: [[1320, 0, 0.12, 'sine', 0.08], [1980, 0.04, 0.16, 'sine', 0.06]] },
-  };
-
-  function playKidsSfx(name) {
-    if (name === 'chime') return playKidsStarChime(2);
-    if (name === 'fanfare') return playKidsFanfare();
-    const fx = Object.prototype.hasOwnProperty.call(KIDS_SFX, name) ? KIDS_SFX[name] : null;
-    const ctx = fx ? getAudioContext() : null;
-    if (!ctx) return false;
-    (fx.tones || []).forEach(([freq, at, dur, type, peakGain, endFreq]) => scheduleTone(ctx, freq, at, dur, { type, peakGain, endFreq: endFreq || null }));
-    (fx.noise || []).forEach(([freq, at, dur, gain, filterType, endFreq]) => scheduleNoiseBurst(ctx, freq, dur, gain, { startOffsetSec: at, Q: 0.9, filterType: filterType || 'bandpass', endFreq: endFreq || null }));
-    return true;
-  }
+  const playKidsStarChime = (stars = 1) => playKidsSfx('chime', { stars });
+  const playKidsFanfare = () => playKidsSfx('fanfare');
+  const playKidsWhoosh = () => playKidsSfx('whoosh');
+  /** Gentle firework: soft rising whistle, a pop, then a short crackle. size 1 (small) .. 3 (big). */
+  const playKidsFirework = (size = 2) => playKidsSfx('firework', { size });
 
   function speakKidsCheer(text) {
     if (typeof root === 'undefined' || !root.speechSynthesis || typeof root.SpeechSynthesisUtterance !== 'function') {
