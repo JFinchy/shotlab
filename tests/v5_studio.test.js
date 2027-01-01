@@ -1021,15 +1021,16 @@ test('Kids Zone analyzer, 4-layer Dad-Stats SQLite firewall, arcade engine, audi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  // 4. Kids Arcade Engine (all 4 games + SVG renders without NaN/undefined)
-  assert.equal(kidsArcadeMod.KIDS_GAMES.length, 4);
+  // 4. Kids Arcade Engine (every registered game + SVG renders without NaN/undefined)
+  assert.equal(kidsArcadeMod.KIDS_GAMES.length, 5);
   const arcade = kidsArcadeMod.createKidsArcadeState();
-  const rOut = kidsArcadeMod.applyKidsShotToGame(arcade, 'rocket', bigSwing, 'Emma');
-  assert.ok(rOut.starsEarned >= 3 && rOut.trophyWon === true);
+  const rOut = kidsArcadeMod.applyKidsShotToGame(arcade, 'rocket', bigSwing, 'Kid One');
+  // Personal scaling: no instant trophy before a player has 3 recorded hits.
+  assert.ok(rOut.starsEarned >= 2 && rOut.trophyWon === false);
 
   let rexOutcome = null;
   for (let i = 0; i < 6; i += 1) {
-    rexOutcome = kidsArcadeMod.applyKidsShotToGame(arcade, 'trex', roller, 'Leo');
+    rexOutcome = kidsArcadeMod.applyKidsShotToGame(arcade, 'trex', roller, 'Kid Two');
     if (rexOutcome.trophyWon) break;
   }
   assert.equal(rexOutcome.trophyWon, true);
@@ -1037,12 +1038,12 @@ test('Kids Zone analyzer, 4-layer Dad-Stats SQLite firewall, arcade engine, audi
 
   let monOutcome = null;
   for (let i = 0; i < 6; i += 1) {
-    monOutcome = kidsArcadeMod.applyKidsShotToGame(arcade, 'monster', roller, 'Leo');
+    monOutcome = kidsArcadeMod.applyKidsShotToGame(arcade, 'monster', roller, 'Kid Two');
     if (monOutcome.trophyWon) break;
   }
   assert.equal(monOutcome.trophyWon, true);
 
-  kidsArcadeMod.applyKidsShotToGame(arcade, 'bowling', bigSwing, 'Emma');
+  kidsArcadeMod.applyKidsShotToGame(arcade, 'bowling', bigSwing, 'Kid One');
   assert.ok(arcade.bowlingStrikes >= 1);
 
   for (const g of kidsArcadeMod.KIDS_GAMES) {

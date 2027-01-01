@@ -1,0 +1,75 @@
+/* ShotLab Kids Zone styles (additions to the base .kz-* rules in styles.css). */
+
+/* Kids Zone v2: players */
+.kz-kind-tog { display: inline-flex; gap: 2px; margin-top: 4px; }
+.kz-kind-btn { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted, #94a3b8); cursor: pointer; }
+.kz-kind-btn.on { background: rgba(56, 189, 248, 0.2); border-color: #38bdf8; color: #fff; font-weight: 800; }
+.kz-hint { font-size: 10.5px; color: #94a3b8; margin-top: 4px; }
+
+/* Kids Zone v2: bowling */
+.kz-bowl-fall { animation: kz-bowl-slide 0.6s ease-out both; }
+.kz-bowl-fall-l { --kz-bowl-dx: -14px; }
+.kz-bowl-fall-r { --kz-bowl-dx: 14px; }
+@keyframes kz-bowl-slide {
+  from { transform: translate(calc(var(--kz-bowl-dx) * -1), -6px); opacity: 0.2; }
+  to { transform: translate(0, 0); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kz-bowl-fall { animation: none; }
+}
+/* End Kids Zone v2: bowling */
+
+/* Kids Zone v2: fireworks */
+.kz-fw-burst { transform-box: fill-box; transform-origin: center; }
+.kz-fw-old { opacity: 0.55; }
+.kz-fw-new { animation: kz-fw-boom 1.1s ease-out both; }
+.kz-fw-d1 { animation-delay: 0.18s; }
+.kz-fw-d2 { animation-delay: 0.36s; }
+.kz-fw-d3 { animation-delay: 0.54s; }
+.kz-fw-d4 { animation-delay: 0.72s; }
+.kz-fw-spark { transform-box: fill-box; transform-origin: center; animation: kz-fw-flicker 0.6s ease-in-out infinite alternate; }
+@keyframes kz-fw-boom {
+  0% { transform: scale(0.1); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes kz-fw-flicker {
+  from { transform: scale(0.8); opacity: 0.7; }
+  to { transform: scale(1.25); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kz-fw-new, .kz-fw-spark { animation: none; }
+  .kz-fw-new { opacity: 1; }
+}
+
+/* Kids Zone v2: coach card + badges */
+.kz-coach-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kz-coach-pick { font-size: 11px; max-width: 150px; }
+.kz-coach-say { font-size: 20px; font-weight: 800; color: #6ee7b7; padding: 8px 10px; margin: 4px 0 8px; border-radius: 10px; background: rgba(110, 231, 183, 0.08); border: 1px solid rgba(110, 231, 183, 0.35); }
+.kz-coach-line { font-size: 11px; padding: 2px 0; }
+.kz-did-it { width: 100%; margin-top: 8px; background: rgba(250, 204, 21, 0.18); border-color: #facc15; color: #fef08a; }
+.kz-shelf-title { font-size: 10px; margin-top: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.kz-coach-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.kz-chip { font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px; border: 2px solid var(--border); background: transparent; color: #e2e8f0; cursor: pointer; }
+.kz-chip.on { border-color: #facc15; background: rgba(250, 204, 21, 0.2); color: #fef08a; }
+.kz-shelf-row { display: flex; align-items: center; gap: 4px; padding: 3px 0; flex-wrap: wrap; }
+.kz-shelf-name { font-size: 11px; min-width: 64px; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kz-sticker { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; font-size: 14px; border: 2px solid transparent; }
+.kz-sticker.earned { background: rgba(250, 204, 21, 0.25); border-color: #facc15; box-shadow: 0 0 6px rgba(250, 204, 21, 0.5); }
+.kz-sticker.locked { background: transparent; border-color: #4b5563; filter: grayscale(1); opacity: 0.4; }
+
+/* ---- parent panel: a few big things, the rest under "More" (kidsParent.js) ---- */
+.kzp-glance { display: flex; flex-direction: column; gap: 10px; }
+.kzp-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.kzp-head { justify-content: flex-end; }
+.kzp-head .btn { min-height: 44px; padding: 0 16px; font-size: 14px; }
+.kzp-who { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.kzp-face { min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 12px; border: 2px solid var(--border); background: rgba(255, 255, 255, 0.05); color: #fff; font-size: 17px; cursor: pointer; }
+.kzp-face strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; }
+.kzp-face span { font-size: 11.5px; opacity: 0.75; }
+.kzp-face.up { border-color: #fbbf24; background: rgba(245, 158, 11, 0.24); }
+.kzp-glance .kz-hit-btn { min-height: 64px; font-size: 14px; }
+.kzp-toggles > * { flex: 1 1 120px; min-height: 44px; justify-content: center; font-size: 13px !important; }
+.kzp-more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 10px; border: 1px solid var(--border); font-weight: 800; color: #fff; }
+.kzp-more > * + * { margin-top: 10px; }
+.kzp-more .kz-main-grid { grid-template-columns: minmax(0, 1fr); }

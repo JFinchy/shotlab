@@ -1,0 +1,155 @@
+/* ShotLab Kids Zone 3D: the full-screen stage, its picture-first HUD, the game picker and the parent drawer. */
+
+.k3 {
+  position: fixed; inset: 0; z-index: 95; overflow: hidden; background: #070b24; color: #fff;
+  font-family: "Arial Rounded MT Bold", "Segoe UI Black", ui-rounded, system-ui, sans-serif;
+  user-select: none;
+}
+.k3-canvas { display: block; width: 100%; height: 100%; }
+.k3-hud { position: absolute; inset: 0; pointer-events: none; }
+.k3-hud button { pointer-events: auto; }
+.k3.picking .k3-hud { display: none; }
+.k3 button { font-family: inherit; cursor: pointer; }
+.k3 button:focus-visible { outline: 5px solid #fff; outline-offset: 3px; }
+
+/* ---- whose turn ---- */
+.k3-who { position: absolute; top: 2.2vh; left: 1.6vw; display: flex; flex-direction: column; align-items: center; --face: #2563eb; }
+.k3-who-face {
+  width: min(9.6vw, 17vh); aspect-ratio: 1; border-radius: 50%; padding: 4px;
+  background: radial-gradient(circle at 50% 35%, #ffffff 0%, var(--face) 70%);
+  border: 6px solid #fff; box-shadow: 0 0 0 5px var(--face), 0 0 36px var(--face), 0 10px 24px rgba(0, 0, 0, 0.5);
+}
+.k3-who-name {
+  margin-top: -14px; max-width: 14vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 4px 18px; border-radius: 999px; font-size: clamp(16px, 1.45vw, 28px);
+  background: #fff; color: #15103d; box-shadow: 0 5px 0 var(--face);
+}
+.k3-who.pop { animation: k3-pop 0.45s cubic-bezier(0.34, 1.7, 0.64, 1); }
+
+/* ---- stars and trophies ---- */
+.k3-score { position: absolute; top: 2.4vh; right: 1.6vw; display: flex; gap: 1vw; }
+.k3-chip {
+  display: flex; align-items: center; gap: 8px; padding: 4px 22px 4px 8px; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(52, 40, 130, 0.92), rgba(22, 16, 66, 0.92));
+  border: 4px solid rgba(255, 255, 255, 0.9); box-shadow: 0 8px 0 rgba(10, 6, 40, 0.55), 0 0 26px rgba(139, 92, 246, 0.55);
+}
+.k3-chip-icon { width: min(4.4vw, 8vh); aspect-ratio: 1; }
+.k3-chip-num { font-size: clamp(28px, 3vw, 58px); min-width: 1.4em; text-align: center; font-variant-numeric: tabular-nums; }
+.k3-chip.bump { animation: k3-pop 0.35s cubic-bezier(0.34, 1.9, 0.64, 1); }
+
+/* ---- the big word ---- */
+.k3-word {
+  position: absolute; left: 0; right: 0; top: 5.5vh; text-align: center; line-height: 1;
+  font-size: clamp(46px, 6.4vw, 132px); letter-spacing: 0.01em; opacity: 0; transform: scale(0.3) rotate(-6deg);
+  -webkit-text-stroke: 0.16em #1b1260; paint-order: stroke fill;
+  filter: drop-shadow(0 0.09em 0 #0b0730) drop-shadow(0 0 0.35em var(--glow, #22e4ff));
+  transition: opacity 0.25s, transform 0.25s; white-space: nowrap;
+}
+.k3-word.show { opacity: 1; transform: scale(1) rotate(-2deg); animation: k3-word 0.55s cubic-bezier(0.34, 1.8, 0.64, 1); }
+.k3-word-nice { color: #8ff3ff; --glow: #12a8ff; }
+.k3-word-great { color: #ffe04a; --glow: #ff8a1f; }
+.k3-word-mega { color: #ff8fd0; --glow: #b44cff; font-size: clamp(54px, 6.6vw, 140px); }
+.k3-word-soft { color: #cfe0ff; --glow: #6a7cff; font-size: clamp(44px, 5.6vw, 110px); }
+
+/* ---- progress pips ---- */
+.k3-progress {
+  position: absolute; left: 50%; bottom: 2.4vh; transform: translateX(-50%); display: flex; gap: 0.7vw;
+  padding: 8px 14px; border-radius: 999px; background: rgba(16, 11, 54, 0.72); border: 3px solid rgba(255, 255, 255, 0.35);
+}
+.k3-progress.empty { display: none; }
+.k3-pip {
+  width: min(3.4vw, 6vh); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
+  font-size: min(1.9vw, 3.4vh); color: #fff; background: rgba(255, 255, 255, 0.1); filter: grayscale(1); opacity: 0.45;
+}
+.k3-pip.on { filter: none; opacity: 1; color: #8a2d00; background: radial-gradient(circle, #ffe98a, #ff9a1f); box-shadow: 0 0 18px #ffc82e; animation: k3-pop 0.5s cubic-bezier(0.34, 1.8, 0.64, 1); }
+
+/* ---- players ---- */
+.k3-roster { position: absolute; left: 1.6vw; bottom: 2.4vh; display: flex; gap: 0.9vw; align-items: flex-end; }
+.k3-face {
+  position: relative; width: min(5.6vw, 10vh); aspect-ratio: 1; padding: 0; border-radius: 50%; color: #fff;
+  background: radial-gradient(circle at 50% 35%, #ffffff 0%, var(--face) 72%); border: 4px solid rgba(255, 255, 255, 0.65);
+  transition: transform 0.35s cubic-bezier(0.34, 1.8, 0.64, 1); opacity: 0.82;
+}
+.k3-face img { width: 100%; height: 100%; display: block; }
+.k3-face:hover { transform: scale(1.1); opacity: 1; }
+.k3-face.up { opacity: 1; border-color: #ffe04a; box-shadow: 0 0 0 4px #ff9a1f, 0 0 28px #ffc82e; transform: scale(1.14); }
+.k3-face.up::after {
+  content: ""; position: absolute; left: 50%; top: -26px; margin-left: -14px;
+  border: 14px solid transparent; border-top: 18px solid #ffe04a; border-bottom: 0;
+  animation: k3-bob 0.8s ease-in-out infinite alternate;
+}
+.k3-face.adult { border-style: double; border-width: 6px; }
+.k3-face-name {
+  position: absolute; left: 50%; bottom: -12px; transform: translateX(-50%); max-width: 130%; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; font-size: clamp(10px, 0.8vw, 15px); padding: 1px 8px; border-radius: 999px; background: rgba(12, 8, 40, 0.85);
+}
+.k3-face-bear { --face: #2f7bff; }
+.k3-face-bunny { --face: #ff4fa8; }
+.k3-face-frog { --face: #8b5cf6; }
+.k3-face-cat { --face: #12b5d6; }
+.k3-face-owl { --face: #ff9a1f; }
+.k3-face-fox { --face: #16b981; }
+
+/* ---- small grown-up buttons ---- */
+.k3-parent { position: absolute; right: 1.2vw; bottom: 1.8vh; display: flex; gap: 6px; pointer-events: auto; }
+.k3-pbtn {
+  position: relative; min-width: 40px; height: 40px; padding: 0 10px; border-radius: 14px; color: #fff; font-size: 16px;
+  background: rgba(20, 14, 64, 0.7); border: 2px solid rgba(255, 255, 255, 0.28); opacity: 0.6; transition: opacity 0.2s, transform 0.2s;
+}
+.k3-pbtn:hover { opacity: 1; transform: translateY(-2px); }
+.k3-dot { position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: #ffc82e; box-shadow: 0 0 8px #ffc82e; }
+.k3-dot[hidden] { display: none; }
+
+/* ---- game picker ---- */
+.k3-picker { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 5vh; }
+.k3.picking .k3-picker { display: flex; background: radial-gradient(ellipse at 50% 45%, rgba(10, 6, 44, 0.12), rgba(8, 5, 34, 0.68)); }
+.k3-title {
+  margin: 0; font-size: clamp(44px, 6vw, 118px); line-height: 1; color: #ffe04a; font-weight: 900;
+  -webkit-text-stroke: 0.16em #2a1580; paint-order: stroke fill;
+  filter: drop-shadow(0 0.09em 0 #0b0730) drop-shadow(0 0 0.3em #ff3fa4);
+}
+.k3-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.3vw; width: min(95vw, 200vh); }
+.k3-card {
+  position: relative; display: flex; flex-direction: column; padding: 0; overflow: hidden; border-radius: 2vw;
+  color: #fff; background: var(--card); border: 6px solid var(--card); box-shadow: 0 14px 0 rgba(9, 5, 38, 0.6), 0 0 34px var(--card);
+  transition: transform 0.35s cubic-bezier(0.34, 1.9, 0.64, 1), filter 0.2s; animation: k3-card 0.6s cubic-bezier(0.34, 1.6, 0.64, 1) backwards;
+}
+.k3-card:nth-child(2) { animation-delay: 0.06s; }
+.k3-card:nth-child(3) { animation-delay: 0.12s; }
+.k3-card:nth-child(4) { animation-delay: 0.18s; }
+.k3-card:nth-child(5) { animation-delay: 0.24s; }
+.k3-card img { width: 100%; aspect-ratio: 520 / 400; object-fit: cover; display: block; border-radius: 1.4vw; background: #0d0a36; }
+.k3-card-name { padding: 1.4vh 6px 1.1vh; font-size: clamp(17px, 1.6vw, 32px); text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); white-space: nowrap; }
+.k3-card:hover, .k3-card:focus-visible { transform: translateY(-16px) scale(1.07); filter: brightness(1.12); z-index: 2; }
+.k3-card.last { border-color: #fff; transform: translateY(-10px); }
+.k3-card-rocket { --card: #1f7fe0; }
+.k3-card-trex { --card: #179c55; }
+.k3-card-monster { --card: #7c3fe4; }
+.k3-card-bowling { --card: #e0731a; }
+.k3-card-fireworks { --card: #d6307f; }
+.k3-roster-big { position: static; justify-content: center; gap: 2vw; min-height: 14vh; }
+.k3-roster-big .k3-face { width: min(8vw, 13vh); }
+.k3-roster-big .k3-face-name { font-size: clamp(13px, 1.1vw, 22px); }
+
+/* The parent panel is the regular Kids Zone page, slid in from the side over the 3D stage. */
+.kids-overlay.kz-drawer {
+  left: auto; width: min(600px, 94vw); z-index: 97; padding: 12px 14px 28px;
+  background: rgba(7, 10, 26, 0.97); border-left: 2px solid rgba(56, 189, 248, 0.45); box-shadow: -18px 0 48px rgba(0, 0, 0, 0.6);
+  transform: translateX(105%); visibility: hidden; transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s 0.3s;
+}
+.kids-overlay.kz-drawer.open { transform: none; visibility: visible; transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.kz-drawer .kz-main-grid, .kz-drawer .kz-team-bar, .kz-drawer .kz-safe-row { grid-template-columns: 1fr; }
+.kz-drawer .kz-game-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kz-drawer .kz-title { font-size: 18px; }
+.kz-drawer .kz-big-btns { grid-template-columns: 1fr; }
+
+@keyframes k3-pop { 0% { transform: scale(0.55); } 100% { transform: scale(1); } }
+@keyframes k3-word { 0% { transform: scale(0.2) rotate(-12deg); opacity: 0; } 100% { transform: scale(1) rotate(-2deg); opacity: 1; } }
+@keyframes k3-bob { from { transform: translateY(-6px); } to { transform: translateY(3px); } }
+@keyframes k3-card { from { transform: translateY(12vh) scale(0.7); opacity: 0; } }
+
+@media (max-width: 1200px) { .k3-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 88vw; } .k3-card img { aspect-ratio: 520 / 300; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .k3 *, .k3 *::after, .kids-overlay.kz-drawer { animation: none !important; transition: none !important; }
+}

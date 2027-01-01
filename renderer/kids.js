@@ -1,48 +1,19 @@
 /**
- * ShotLab — Kids Zone (Ages 4–5) Cooperative Arcade Engine & SVG Renderer.
+ * ShotLab — Kids Zone (Ages 3–6) Cooperative Arcade core: game registry, scoring, swinger detection.
  * Exposes `window.ShotLabKids` in Electron renderer and `module.exports` in Node.js.
+ *
+ * Each game lives in its own file under `renderer/kidsGames/<id>.js` and registers itself with
+ * `ShotLabKids.registerGame(def)`. In Node, `renderer/kidsGames/index.js` lists the game files.
  */
 (function (root) {
   'use strict';
 
-  const KIDS_GAMES = [
-    {
-      id: 'rocket',
-      icon: '🚀',
-      name: 'Volcano Rocket Launch',
-      short: 'Rocket Launch',
-      clubTip: '2" Tall Tee + Short Wedge (Rocket Tape)',
-      desc: 'Launch balls off a tall rubber tee to blast the rocket past the stars!',
-      goalLabel: '5 Launches or 35y+ Mega Blast = Trophy!',
-    },
-    {
-      id: 'trex',
-      icon: '🦖',
-      name: 'Defeat the Giant T-Rex',
-      short: 'Giant T-Rex',
-      clubTip: 'Tall Tee Wedge / Pool Noodle / Putter',
-      desc: 'Team up! Every swing knocks 1–2 hearts off the goofy T-Rex!',
-      goalLabel: 'Clear all 6 Dino Hearts together = Golden Trophy!',
-    },
-    {
-      id: 'monster',
-      icon: '🐊',
-      name: 'Feed the Hungry Monster',
-      short: 'Hungry Monster',
-      clubTip: 'Choked-Down Putter (Great for 2–20 mph rolls)',
-      desc: 'Roll putts or gentle chips straight into Chompy the Monster’s belly!',
-      goalLabel: 'Feed 6 Snacks together = Happy Monster Trophy!',
-    },
-    {
-      id: 'bowling',
-      icon: '🎳',
-      name: 'Strike Force Bowling',
-      short: 'Strike Bowling',
-      clubTip: 'Choked-Down Putter or Short Wedge Bump',
-      desc: 'Alternate turns and knock down all 10 bright arcade bowling pins as a team!',
-      goalLabel: 'Clear all 10 Pins together = Strike Trophy!',
-    },
-  ];
+  // Live, ordered list of registered game defs (mutated in place by registerGame so the exported
+  // reference stays valid). Registration order = tab order.
+  const KIDS_GAMES = [];
+
+  const GAME_ID_RE = /^[a-z0-9-]{1,24}$/;
+  const ADULT_SPEED_MPH = 45;
 
   const KIDS_ROUTINE_STEPS = [
     { id: 'warmup', mins: '2–3m', title: 'Animal Escape Warmup', hint: 'Bear Crawl · Frog Jump · Crab Walk · Frozen Flamingo' },
@@ -51,13 +22,11 @@
     { id: 'boss', mins: '2–3m', title: 'Boss Finale: Giant T-Rex + Stop High!', hint: 'Beat the T-Rex together & STOP while shouting "ONE MORE!"' },
   ];
 
-  const PARENT_CUES = [
-    { say: 'Hold the colorful Rocket Tape!', dont: 'Hold the club firmer / fix your grip' },
-    { say: 'Send that ball to the stars / monster mouth!', dont: 'Keep your head down & eye on the ball' },
-    { say: 'Show me your Superhero Statue for 3 seconds!', dont: 'Transfer your weight to your lead side' },
-    { say: 'Make a giant Tornado WHOOSH sound!', dont: 'Turn your hips before your arms' },
-    { say: 'Park the club sleeping on the grass!', dont: 'Hurry up, let your brother/sister hit' },
-  ];
+  // Derived from the skill ladder (renderer/kidsSkills.js): [{ say, dont }].
+  const SKILLS_MOD = (typeof module !== 'undefined' && module.exports)
+    ? require('./kidsSkills')
+    : root.ShotLabKidsSkills;
+  const PARENT_CUES = SKILLS_MOD ? SKILLS_MOD.deriveParentCues() : [];
 
   const HEAVY_CLUB_TIPS = [
     { icon: '🩹', title: 'NEVER Cut/Saw 5–8yo Shafts', body: 'Sawing shafts turns them into stiff rebar and ruins balance. Wrap bright Rocket Tape 3–5" down the grip instead—the butt end above their hands acts as an easy counterbalance!' },
@@ -75,279 +44,276 @@
       .replace(/'/g, '&#39;');
   }
 
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function finiteOr(v, fallback) {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  // ---------------------------------------------------------------- registry
+
+  /**
+   * Register (or replace, by id) a game definition:
+   * { id, icon, name, short, clubTip, desc, goalLabel, skillId,
+   *   init?(arcade), reset(arcade), apply(arcade, shot, ctx), render(arcade, lastShot, ctx) }
+   * `apply` returns { starsEarned, trophyWon, headline, subline }; `ctx` = { player, score, playerStats }.
+   */
+  function registerGame(def) {
+    if (!def || typeof def !== 'object' || !GAME_ID_RE.test(String(def.id || ''))) {
+      throw new Error('registerGame: def.id must match /^[a-z0-9-]{1,24}$/');
+    }
+    ['reset', 'apply', 'render'].forEach((fn) => {
+      if (typeof def[fn] !== 'function') throw new Error(`registerGame(${def.id}): missing ${fn}()`);
+    });
+    const idx = KIDS_GAMES.findIndex((g) => g.id === def.id);
+    if (idx >= 0) KIDS_GAMES[idx] = def;
+    else KIDS_GAMES.push(def);
+    return def;
+  }
+
+  function hasGame(id) {
+    return KIDS_GAMES.some((g) => g.id === id);
+  }
+
+  /** Game def for an id; unknown ids fall back to the first registered game (or null if none). */
+  function getGame(id) {
+    return KIDS_GAMES.find((g) => g.id === id) || KIDS_GAMES[0] || null;
+  }
+
+  function ensureGameInit(arcade, def) {
+    if (!def || typeof def.init !== 'function') return;
+    if (!arcade._inited) arcade._inited = {};
+    if (arcade._inited[def.id]) return;
+    arcade._inited[def.id] = true;
+    def.init(arcade);
+  }
+
   function createKidsArcadeState() {
-    return {
-      rocketBestYds: 0,
-      rocketLastPct: 16,
-      rocketLaunches: 0,
-      trexHp: 6,
-      trexMaxHp: 6,
-      trexWins: 0,
-      monsterSnacks: 0,
-      monsterGoal: 6,
-      monsterWins: 0,
-      pinsStanding: Array(10).fill(true),
-      bowlingFrames: 0,
-      bowlingStrikes: 0,
+    const arcade = {
+      players: {},
       lastBanner: 'Ready on Mission Control! Check safety boxes & blast off!',
       lastSubBanner: 'Tap +1 Star Hit anytime if a gentle swing misses Launch Pro.',
       lastShot: null,
+      _inited: {},
     };
+    KIDS_GAMES.forEach((g) => ensureGameInit(arcade, g));
+    return arcade;
   }
 
   function resetKidsGame(arcade, gameId) {
     if (!arcade || typeof arcade !== 'object') return arcade;
-    if (gameId === 'rocket') {
-      arcade.rocketLaunches = 0;
-      arcade.rocketLastPct = 16;
-      arcade.lastBanner = 'Rocket fueled on the pad! 3-2-1 BLASTOFF!';
-    } else if (gameId === 'trex') {
-      arcade.trexHp = arcade.trexMaxHp || 6;
-      arcade.lastBanner = 'A goofy Giant T-Rex appeared! 6 Hearts to beat!';
-    } else if (gameId === 'monster') {
-      arcade.monsterSnacks = 0;
-      arcade.lastBanner = 'Chompy is hungry! Roll 6 yummy snacks into his belly!';
-    } else if (gameId === 'bowling') {
-      arcade.pinsStanding = Array(10).fill(true);
-      arcade.bowlingFrames = 0;
-      arcade.lastBanner = 'Fresh 10-Pin Rack set! Aim straight down the middle!';
-    }
+    const def = getGame(gameId);
+    if (!def) return arcade;
+    ensureGameInit(arcade, def);
+    def.reset(arcade);
     return arcade;
   }
 
-  function applyKidsShotToGame(arcade, gameId, kidShot, playerName = 'Team') {
-    const a = arcade || createKidsArcadeState();
-    const s = kidShot || { ballSpeed: 18, carryYds: 10, totalYds: 15, apexFt: 4, hla: 0, starsEarned: 1, powerPct: 45, cheerLabel: 'NICE HIT!' };
-    const speed = Number.isFinite(Number(s.ballSpeed)) ? Number(s.ballSpeed) : 15;
-    const totalYds = Number.isFinite(Number(s.totalYds)) ? Number(s.totalYds) : 12;
-    const starsBase = Number.isFinite(Number(s.starsEarned)) ? Math.max(1, Math.min(3, Math.round(s.starsEarned))) : 1;
-    const hla = Number.isFinite(Number(s.hla)) ? Number(s.hla) : 0;
+  // ---------------------------------------------------------------- swinger detection
 
-    let starsEarned = starsBase;
-    let trophyWon = false;
-    let headline = `${playerName}: ${s.cheerLabel || 'NICE HIT!'}`;
-    let subline = `${Math.round(totalYds)}y total · ${Math.round(speed)} mph`;
-
-    if (gameId === 'rocket') {
-      const pct = Math.max(22, Math.min(96, Math.round(18 + (Math.max(totalYds, speed * 0.9) / 48) * 78)));
-      a.rocketLastPct = pct;
-      a.rocketLaunches += 1;
-      if (totalYds > a.rocketBestYds) {
-        a.rocketBestYds = Math.round(totalYds);
-        headline = `🚀 NEW RECORD! ${playerName} launched ${Math.round(totalYds)} yds!`;
-      } else {
-        headline = `🚀 ${playerName} BLASTOFF! ${Math.round(totalYds)} yds into space!`;
-      }
-      if (a.rocketLaunches >= 5 || totalYds >= 35) {
-        trophyWon = true;
-        starsEarned += 2;
-        a.rocketLaunches = 0;
-        subline = `MOON LANDING TROPHY UNLOCKED! +${starsEarned} Stars for the Team!`;
-      } else {
-        subline = `Rocket Launch ${a.rocketLaunches}/5 toward Team Moon Trophy! (+${starsEarned} ★)`;
-      }
-    } else if (gameId === 'trex') {
-      if (a.trexHp <= 0) a.trexHp = a.trexMaxHp || 6;
-      const dmg = starsBase >= 3 ? 2 : (totalYds >= 20 ? 2 : 1);
-      a.trexHp = Math.max(0, a.trexHp - dmg);
-      if (a.trexHp === 0) {
-        a.trexWins += 1;
-        trophyWon = true;
-        starsEarned += 3;
-        headline = `🦖 BOOM! ${playerName} & Team DEFEATED THE T-REX!`;
-        subline = `Golden Dino Trophy #${a.trexWins}! Stop & high-five or start a new Boss!`;
-      } else {
-        headline = `🔥 POW! -${dmg} Dino Heart${dmg > 1 ? 's' : ''}! (${a.trexHp} left!)`;
-        subline = `Countdown Captain get ready for the next fireball! (+${starsEarned} ★)`;
-      }
-    } else if (gameId === 'monster') {
-      if (a.monsterSnacks >= a.monsterGoal) a.monsterSnacks = 0;
-      const straightBonus = Math.abs(hla) <= 8 ? 1 : 0;
-      const snacks = starsBase >= 2 ? 2 : (1 + straightBonus >= 2 ? 2 : 1);
-      a.monsterSnacks = Math.min(a.monsterGoal, a.monsterSnacks + snacks);
-      if (a.monsterSnacks >= a.monsterGoal) {
-        a.monsterWins += 1;
-        trophyWon = true;
-        starsEarned += 2;
-        headline = `🐊 BURP!! ${playerName} filled Chompy’s tummy (6/6)!`;
-        subline = `Happy Monster Trophy #${a.monsterWins}! (+${starsEarned} ★)`;
-      } else {
-        headline = `🍪 YUM! Chompy ate +${snacks} snack${snacks > 1 ? 's' : ''}! (${a.monsterSnacks}/${a.monsterGoal})`;
-        subline = `${a.monsterGoal - a.monsterSnacks} more gentle rolls to fill his tummy! (+${starsEarned} ★)`;
-      }
-    } else if (gameId === 'bowling') {
-      const standingIdx = [];
-      a.pinsStanding.forEach((up, idx) => { if (up) standingIdx.push(idx); });
-      if (!standingIdx.length) {
-        a.pinsStanding = Array(10).fill(true);
-        a.bowlingFrames = 0;
-        for (let i = 0; i < 10; i += 1) standingIdx.push(i);
-      }
-      const straightFactor = Math.max(0.35, 1 - Math.abs(hla) / 28);
-      const speedFactor = Math.max(0.4, Math.min(1.0, (speed + totalYds) / 36));
-      let knockCount = Math.max(2, Math.min(standingIdx.length, Math.round(standingIdx.length * straightFactor * speedFactor)));
-      if (starsBase >= 3 || (speed >= 28 && Math.abs(hla) <= 4)) knockCount = standingIdx.length;
-      if (knockCount < standingIdx.length && standingIdx.length <= 3) knockCount = standingIdx.length; // generous spare!
-      for (let k = 0; k < knockCount; k += 1) {
-        a.pinsStanding[standingIdx[k]] = false;
-      }
-      a.bowlingFrames += 1;
-      const left = a.pinsStanding.filter(Boolean).length;
-      if (left === 0) {
-        a.bowlingStrikes += 1;
-        trophyWon = true;
-        starsEarned += 3;
-        headline = a.bowlingFrames === 1
-          ? `🎳 STRIKE!! ${playerName} knocked ALL 10 PINS DOWN!`
-          : `🎳 TEAM SPARE!! All 10 pins cleared together!`;
-        subline = `Strike Trophy #${a.bowlingStrikes}! Tap Reset Rack or swing again for a fresh rack!`;
-      } else {
-        headline = `🎳 CRASH! Toppled ${knockCount} pin${knockCount > 1 ? 's' : ''}! (${left} left)`;
-        subline = `Teammate’s turn to pick up the ${left}-pin spare! (+${starsEarned} ★)`;
-      }
-    }
-
-    a.lastShot = s;
-    a.lastBanner = headline;
-    a.lastSubBanner = subline;
-
-    return { starsEarned, trophyWon, headline, subline };
+  function shotSpeed(kidShot) {
+    return finiteOr(kidShot && kidShot.ballSpeed, 0);
   }
 
-  function renderKidsGameSvg(gameId, arcade = createKidsArcadeState(), lastShot = null) {
+  const isAdultP = (p) => Boolean(p && p.kind === 'adult');
+
+  /**
+   * Turn model. Turn order rotates among KID players only; grown-ups are credited by detection:
+   *  - a >= 45 mph shot credits a grown-up (the selected `adultUpId` if valid, else the first one);
+   *  - a slower shot credits the kid whose turn it is (so a young kid swinging out of turn is
+   *    still credited to a kid);
+   *  - if `adultUpId` is set (parent tapped a grown-up card) the NEXT shot, any speed, is credited
+   *    to that grown-up, then `clearAdultUp` tells the caller to reset it so the kid is up again.
+   * Manual hits credit the current up player (grown-up if `adultUpId` is set, else the current kid).
+   * Teams with no grown-up rotate among kids; teams with no kid rotate among grown-ups (no detection).
+   * @returns {{ index: number, turnIdx: number, player: object|null, adultHit: boolean, clearAdultUp: boolean }}
+   */
+  function resolveSwinger(players, turnIdx, kidShot, adultUpId) {
+    const list = Array.isArray(players) ? players : [];
+    if (!list.length) return { index: 0, turnIdx: 0, player: null, adultHit: false, clearAdultUp: false };
+    const kidIdxs = [];
+    const adultIdxs = [];
+    list.forEach((p, i) => { (isAdultP(p) ? adultIdxs : kidIdxs).push(i); });
+    let cur = ((Math.round(finiteOr(turnIdx, 0)) % list.length) + list.length) % list.length;
+    // The turn pointer lives on a kid whenever one exists (legacy state may point at a grown-up).
+    if (kidIdxs.length && isAdultP(list[cur])) {
+      cur = kidIdxs.find((i) => i > cur) ?? kidIdxs[0];
+    }
+    const result = (index, adultHit, clearAdultUp) => ({ index, turnIdx: cur, player: list[index], adultHit, clearAdultUp });
+    if (!kidIdxs.length || !adultIdxs.length) return result(cur, isAdultP(list[cur]), false);
+    const upIdx = adultUpId ? list.findIndex((p) => p && p.id === adultUpId && isAdultP(p)) : -1;
+    const manual = Boolean(kidShot && kidShot.source === 'manual');
+    if (upIdx >= 0) return result(upIdx, true, true);
+    if (!manual && shotSpeed(kidShot) >= ADULT_SPEED_MPH) return result(adultIdxs[0], true, false);
+    return result(cur, false, false);
+  }
+
+  /**
+   * Kid-turn pointer after a credited shot (`who` from resolveSwinger). Kid shots advance to the next
+   * kid when auto-rotate is on; grown-up shots never advance the kid turn (unless there are no kids,
+   * then they rotate among grown-ups).
+   */
+  function nextTurnIdx(players, who, autoRotate) {
+    const list = Array.isArray(players) ? players : [];
+    if (!list.length) return 0;
+    const w = who && typeof who === 'object' ? who : { index: finiteOr(who, 0), turnIdx: finiteOr(who, 0), adultHit: false };
+    const turn = clamp(Math.round(finiteOr(w.turnIdx, w.index)), 0, list.length - 1);
+    if (!autoRotate) return turn;
+    const hasKid = list.some((p) => !isAdultP(p));
+    if (w.adultHit && hasKid) return turn;
+    const group = list.map((p, i) => (isAdultP(p) === isAdultP(list[w.index]) ? i : -1)).filter((i) => i >= 0);
+    const pos = group.indexOf(clamp(Math.round(finiteOr(w.index, 0)), 0, list.length - 1));
+    return group[(pos + 1) % group.length];
+  }
+
+  // ---------------------------------------------------------------- personal scaling
+
+  function kidAgeFloorYds(age) {
+    const a = finiteOr(age, 4);
+    if (a <= 4) return 6;
+    if (a <= 6) return 12;
+    return 20;
+  }
+
+  function median(values) {
+    const v = values.filter((x) => Number.isFinite(x)).slice().sort((a, b) => a - b);
+    if (!v.length) return 0;
+    const mid = Math.floor(v.length / 2);
+    return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+  }
+
+  /** Personal median distance, falling back to the age floor until 3 hits exist. */
+  function personalMedian(playerStats, player) {
+    const recent = playerStats && Array.isArray(playerStats.recent) ? playerStats.recent : [];
+    if (recent.length >= 3) return Math.max(1, median(recent));
+    return kidAgeFloorYds(player && player.age);
+  }
+
+  /**
+   * Score one shot relative to the player's own recent hits.
+   * @returns {{ stars: 1|2|3, effort: number, isPersonalBest: boolean, tier: 'nice'|'great'|'mega' }}
+   */
+  function scoreHit(playerStats, shot, player) {
+    const s = shot || {};
+    const isAdult = Boolean(player && player.kind === 'adult');
+
+    if (s.source === 'manual') {
+      // Parent tap: a fixed friendly reward, never judged against distance.
+      const sup = s.tier === 'super' || finiteOr(s.starsEarned, 1) >= 2;
+      return sup
+        ? { stars: 2, effort: 1.0, isPersonalBest: false, tier: 'great' }
+        : { stars: 1, effort: 0.6, isPersonalBest: false, tier: 'nice' };
+    }
+
+    if (isAdult) {
+      const hla = Math.abs(finiteOr(s.hla, 0));
+      const stars = hla <= 2 ? 3 : hla <= 5 ? 2 : 1;
+      return {
+        stars,
+        effort: stars === 3 ? 1.1 : stars === 2 ? 0.8 : 0.5,
+        isPersonalBest: false,
+        tier: stars >= 2 ? 'great' : 'nice',
+      };
+    }
+
+    const yds = Math.max(0, finiteOr(s.totalYds, 0));
+    const recent = playerStats && Array.isArray(playerStats.recent) ? playerStats.recent : [];
+    const best = finiteOr(playerStats && playerStats.best, 0);
+    const med = personalMedian(playerStats, player);
+    const effort = clamp(yds / med, 0, 1.5);
+    const isPersonalBest = recent.length >= 3 && yds > best;
+    let stars = 1;
+    let tier = 'nice';
+    // No "mega" until a player has >= 3 recorded hits (personal scale isn't known yet).
+    const seasoned = recent.length >= 3;
+    if (seasoned && (isPersonalBest || yds >= med * 1.25)) {
+      stars = 3;
+      tier = 'mega';
+    } else if (yds >= med) {
+      stars = 2;
+      tier = 'great';
+    }
+    return { stars, effort: Math.round(effort * 1000) / 1000, isPersonalBest, tier };
+  }
+
+  function getPlayerStats(arcade, playerId) {
+    if (!arcade.players || typeof arcade.players !== 'object') arcade.players = {};
+    const id = String(playerId || 'team');
+    if (!arcade.players[id]) arcade.players[id] = { recent: [], best: 0 };
+    return arcade.players[id];
+  }
+
+  function recordHit(stats, shot, bestSeed) {
+    if (Number.isFinite(bestSeed) && bestSeed > stats.best) stats.best = bestSeed;
+    if (!shot || shot.source === 'manual') return;
+    const yds = Math.max(0, finiteOr(shot.totalYds, 0));
+    stats.recent.push(yds);
+    if (stats.recent.length > 10) stats.recent.splice(0, stats.recent.length - 10);
+    if (yds > stats.best) stats.best = Math.round(yds * 10) / 10;
+  }
+
+  // ---------------------------------------------------------------- shot application
+
+  const DEFAULT_SHOT = { ballSpeed: 18, carryYds: 10, totalYds: 15, apexFt: 4, hla: 0, starsEarned: 1, powerPct: 45, cheerLabel: 'NICE HIT!' };
+
+  /** NaN-free numeric view of a shot for game files. */
+  function normalizeShot(kidShot) {
+    const s = kidShot || DEFAULT_SHOT;
+    return {
+      shot: s,
+      speed: finiteOr(s.ballSpeed, 15),
+      totalYds: finiteOr(s.totalYds, 12),
+      hla: finiteOr(s.hla, 0),
+      offlineYds: finiteOr(s.offlineYds, 0),
+    };
+  }
+
+  /**
+   * Apply one shot to the active game. `player` is a player record `{id,name,age,kind}` or just a name
+   * string (legacy). `opts.playerBest` seeds the persisted personal best. Scores the hit against the
+   * player's own recent hits, records it, then dispatches to the game's apply().
+   * @returns {{ starsEarned, trophyWon, headline, subline, score, ctx, playerStats }}
+   */
+  function applyKidsShotToGame(arcade, gameId, kidShot, player = 'Team', opts = {}) {
     const a = arcade || createKidsArcadeState();
-    if (gameId === 'rocket') {
-      const pct = Math.max(14, Math.min(94, Number.isFinite(Number(a.rocketLastPct)) ? Number(a.rocketLastPct) : 18));
-      const ry = Math.round(255 - ((pct - 14) / 80) * 195);
-      const hasShot = Boolean(lastShot);
-      return `
-        <svg viewBox="0 0 640 310" class="kz-svg" role="img" aria-label="Volcano Rocket Launch Arena">
-          <defs>
-            <linearGradient id="kzSpace" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#080d26"/>
-              <stop offset="65%" stop-color="#15234b"/>
-              <stop offset="100%" stop-color="#2b193d"/>
-            </linearGradient>
-          </defs>
-          <rect width="640" height="310" rx="16" fill="url(#kzSpace)"/>
-          <circle cx="90" cy="52" r="2.5" fill="#fde68a"/><circle cx="170" cy="86" r="2" fill="#e2e8f0"/><circle cx="245" cy="40" r="3" fill="#7dd3fc"/>
-          <circle cx="485" cy="64" r="2.5" fill="#fde68a"/><circle cx="512" cy="112" r="2" fill="#e2e8f0"/><circle cx="395" cy="34" r="2" fill="#f9a8d4"/>
-          <circle cx="560" cy="56" r="26" fill="#fef08a" opacity="0.92"/>
-          <circle cx="552" cy="50" r="5" fill="#fde047" opacity="0.5"/>
-          <text x="560" y="96" fill="#fef08a" font-size="11" font-weight="800" text-anchor="middle">MOON GOAL</text>
-          <line x1="70" y1="215" x2="570" y2="215" stroke="#334155" stroke-dasharray="6 6"/>
-          <text x="74" y="210" fill="#94a3b8" font-size="11" font-weight="700">10y CLOUDS</text>
-          <line x1="70" y1="145" x2="570" y2="145" stroke="#334155" stroke-dasharray="6 6"/>
-          <text x="74" y="140" fill="#7dd3fc" font-size="11" font-weight="700">25y STARS</text>
-          <line x1="70" y1="75" x2="570" y2="75" stroke="#475569" stroke-dasharray="6 6"/>
-          <text x="74" y="70" fill="#fde047" font-size="11" font-weight="700">40y+ SUPERNOVA</text>
-          <path d="M220 310 L290 232 L350 232 L420 310 Z" fill="#57534e" stroke="#f97316" stroke-width="2"/>
-          <ellipse cx="320" cy="232" rx="30" ry="7" fill="#f97316"/>
-          ${hasShot ? `<line x1="320" y1="230" x2="320" y2="${ry + 28}" stroke="#38bdf8" stroke-width="5" stroke-dasharray="8 5" opacity="0.7"/>` : ''}
-          <g transform="translate(320, ${ry})">
-            <polygon points="0,-34 -16,0 16,0" fill="#ef4444" stroke="#fecaca" stroke-width="2"/>
-            <rect x="-15" y="0" width="30" height="32" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="2"/>
-            <circle cx="0" cy="14" r="8" fill="#38bdf8" stroke="#0284c7" stroke-width="2"/>
-            <polygon points="-15,18 -27,34 -15,32" fill="#f59e0b"/>
-            <polygon points="15,18 27,34 15,32" fill="#f59e0b"/>
-            <polygon points="-9,32 0,${hasShot ? 58 : 42} 9,32" fill="#facc15"/>
-          </g>
-          <text x="320" y="294" fill="#fed7aa" font-size="13" font-weight="800" text-anchor="middle">BEST ROCKET: ${esc(Math.round(a.rocketBestYds || 0))} YDS · LAUNCHES ${esc(a.rocketLaunches || 0)}/5</text>
-        </svg>`;
-    }
+    if (!a.players) a.players = {};
+    const def = getGame(gameId);
+    const s = kidShot || DEFAULT_SHOT;
+    const p = player && typeof player === 'object'
+      ? player
+      : { id: 'team', name: String(player || 'Team'), age: 4, kind: 'kid' };
+    const playerName = p.name || 'Team';
+    const stats = getPlayerStats(a, p.id);
+    const bestSeed = finiteOr(opts && opts.playerBest, 0);
+    if (bestSeed > stats.best) stats.best = bestSeed;
+    const score = scoreHit(stats, s, p);
+    const ctx = { player: { ...p, name: playerName }, score, playerStats: stats, players: Array.isArray(opts && opts.players) ? opts.players : null };
 
-    if (gameId === 'trex') {
-      const maxHp = a.trexMaxHp || 6;
-      const hp = Math.max(0, Math.min(maxHp, Number.isFinite(Number(a.trexHp)) ? Number(a.trexHp) : maxHp));
-      const hearts = Array.from({ length: maxHp }, (_, i) => {
-        const alive = i < hp;
-        const hx = 40 + i * 38;
-        return `<text x="${hx}" y="42" font-size="28" fill="${alive ? '#fb7185' : '#334155'}">${alive ? '♥' : '♡'}</text>`;
-      }).join('');
-      const defeated = hp <= 0;
-      return `
-        <svg viewBox="0 0 640 310" class="kz-svg" role="img" aria-label="Defeat the Giant T-Rex Arena">
-          <rect width="640" height="310" rx="16" fill="#0d1b2a"/>
-          <rect x="0" y="250" width="640" height="60" fill="#14532d"/>
-          ${hearts}
-          <text x="40" y="68" fill="#fda4af" font-size="12" font-weight="800">DINO BOSS HEARTS: ${hp}/${maxHp}</text>
-          ${lastShot && !defeated ? `<circle cx="290" cy="175" r="14" fill="#f97316" stroke="#fde047" stroke-width="3"/><text x="290" y="180" font-size="16" text-anchor="middle">🔥</text>` : ''}
-          <path d="M55 248 Q165 110 385 160" fill="none" stroke="#38bdf8" stroke-width="3" stroke-dasharray="7 6" opacity="0.55"/>
-          <circle cx="55" cy="248" r="9" fill="#ffffff" stroke="#38bdf8" stroke-width="2"/>
-          <rect x="49" y="257" width="12" height="14" rx="2" fill="#f43f5e"/>
-          <g transform="translate(${defeated ? 500 : 410}, ${defeated ? 105 : 70}) scale(${defeated ? 0.85 : 1})">
-            <rect x="35" y="75" width="90" height="85" rx="28" fill="#22c55e" stroke="#86efac" stroke-width="3"/>
-            <path d="M115 140 Q168 158 175 130 Q145 132 120 116 Z" fill="#16a34a"/>
-            <rect x="15" y="20" width="96" height="58" rx="18" fill="#22c55e" stroke="#86efac" stroke-width="3"/>
-            <rect x="18" y="64" width="62" height="12" rx="4" fill="#86efac"/>
-            <circle cx="48" cy="40" r="10" fill="#ffffff"/>
-            <circle cx="45" cy="40" r="5" fill="#0f172a"/>
-            <rect x="50" y="158" width="22" height="32" rx="6" fill="#16a34a"/>
-            <rect x="88" y="158" width="22" height="32" rx="6" fill="#16a34a"/>
-            <line x1="35" y1="108" x2="12" y2="118" stroke="#86efac" stroke-width="7" stroke-linecap="round"/>
-            ${defeated ? `<text x="60" y="10" fill="#fde047" font-size="22" font-weight="900" text-anchor="middle">💫 KO! 🏆</text>` : ''}
-          </g>
-          <text x="320" y="288" fill="#bbf7d0" font-size="14" font-weight="800" text-anchor="middle">${defeated ? 'VICTORY!! TEAM TROPHY UNLOCKED!' : 'AIM YOUR BALL TO ZAP THE GOOFY T-REX!'}</text>
-        </svg>`;
+    let result = { starsEarned: score.stars, trophyWon: false, headline: `${playerName}: ${s.cheerLabel || 'NICE HIT!'}`, subline: '' };
+    if (def) {
+      ensureGameInit(a, def);
+      const out = def.apply(a, s, ctx);
+      if (out && typeof out === 'object') result = { ...result, ...out };
     }
+    recordHit(stats, s, 0);
 
-    if (gameId === 'monster') {
-      const goal = a.monsterGoal || 6;
-      const snacks = Math.max(0, Math.min(goal, Number.isFinite(Number(a.monsterSnacks)) ? Number(a.monsterSnacks) : 0));
-      const full = snacks >= goal;
-      const cookies = Array.from({ length: goal }, (_, i) => {
-        const eaten = i < snacks;
-        const cx = 42 + i * 38;
-        return `<circle cx="${cx}" cy="46" r="14" fill="${eaten ? '#f59e0b' : '#1e293b'}" stroke="${eaten ? '#fde68a' : '#475569'}" stroke-width="2.5"/><text x="${cx}" y="51" font-size="14" text-anchor="middle">${eaten ? '🍪' : '·'}</text>`;
-      }).join('');
-      return `
-        <svg viewBox="0 0 640 310" class="kz-svg" role="img" aria-label="Feed the Hungry Monster Arena">
-          <rect width="640" height="310" rx="16" fill="#10172a"/>
-          <rect x="0" y="232" width="640" height="78" fill="#064e3b"/>
-          <line x1="65" y1="255" x2="415" y2="215" stroke="#34d399" stroke-width="5" stroke-dasharray="10 6" opacity="0.6"/>
-          <circle cx="65" cy="255" r="10" fill="#ffffff" stroke="#34d399" stroke-width="3"/>
-          ${cookies}
-          <text x="32" y="78" fill="#fde68a" font-size="12" font-weight="800">CHOMPY SNACK METER: ${snacks}/${goal}</text>
-          <g transform="translate(390, 68)">
-            <rect x="10" y="20" width="165" height="175" rx="52" fill="#8b5cf6" stroke="#ddd6fe" stroke-width="3"/>
-            <circle cx="58" cy="64" r="16" fill="#ffffff"/><circle cx="56" cy="64" r="7" fill="#0f172a"/>
-            <circle cx="118" cy="64" r="16" fill="#ffffff"/><circle cx="116" cy="64" r="7" fill="#0f172a"/>
-            <ellipse cx="92" cy="134" rx="54" ry="${full ? 24 : 34}" fill="#4c1d95" stroke="#fde047" stroke-width="3"/>
-            <polygon points="56,104 68,122 80,104" fill="#ffffff"/>
-            <polygon points="104,104 116,122 128,104" fill="#ffffff"/>
-            ${full ? `<text x="92" y="10" fill="#fde047" font-size="20" font-weight="900" text-anchor="middle">BURP!! YUM 🏆</text>` : ''}
-          </g>
-          <text x="320" y="290" fill="#a7f3d0" font-size="14" font-weight="800" text-anchor="middle">${full ? 'CHOMPY IS FULL & HAPPY! +TROPHY!' : 'ROLL PUTTS GENTLY RIGHT INTO CHOMPY’S MOUTH!'}</text>
-        </svg>`;
-    }
+    a.lastShot = s;
+    a.lastPlayerId = p.id || 'team';
+    a.lastBanner = result.headline;
+    a.lastSubBanner = result.subline;
+    return { ...result, score, ctx, playerStats: stats };
+  }
 
-    // bowling
-    const pins = Array.isArray(a.pinsStanding) && a.pinsStanding.length === 10 ? a.pinsStanding : Array(10).fill(true);
-    const coords = [
-      [320, 178],
-      [294, 148], [346, 148],
-      [268, 118], [320, 118], [372, 118],
-      [242, 88], [294, 88], [346, 88], [398, 88],
-    ];
-    const leftCount = pins.filter(Boolean).length;
-    const pinSvg = coords.map(([x, y], idx) => {
-      const up = Boolean(pins[idx]);
-      return up
-        ? `<g transform="translate(${x}, ${y})"><ellipse cx="0" cy="-16" rx="9" ry="18" fill="#f8fafc" stroke="#38bdf8" stroke-width="2"/><rect x="-7" y="-22" width="14" height="5" fill="#ef4444"/><text x="0" y="-8" fill="#0f172a" font-size="9" font-weight="900" text-anchor="middle">${idx + 1}</text></g>`
-        : `<g transform="translate(${x + 12}, ${y - 4}) rotate(72)" opacity="0.35"><ellipse cx="0" cy="-12" rx="7" ry="14" fill="#94a3b8"/></g>`;
-    }).join('');
-    const hla = lastShot && Number.isFinite(Number(lastShot.hla)) ? Number(lastShot.hla) : 0;
-    const endX = Math.max(160, Math.min(480, Math.round(320 + hla * 7)));
-    return `
-      <svg viewBox="0 0 640 310" class="kz-svg" role="img" aria-label="Strike Force Bowling Arena">
-        <rect width="640" height="310" rx="16" fill="#0f172a"/>
-        <polygon points="120,270 520,270 430,52 210,52" fill="#b45309" opacity="0.28" stroke="#f59e0b" stroke-width="2"/>
-        <line x1="320" y1="265" x2="${endX}" y2="115" stroke="#38bdf8" stroke-width="5" stroke-dasharray="9 6" opacity="0.75"/>
-        <circle cx="320" cy="264" r="14" fill="#06b6d4" stroke="#cffafe" stroke-width="3"/>
-        ${pinSvg}
-        <text x="320" y="34" fill="#fde047" font-size="16" font-weight="900" text-anchor="middle">${leftCount === 0 ? '🎉 ALL 10 PINS CLEARED!! TROPHY WON!' : `PINS STANDING: ${leftCount}/10`}</text>
-        <text x="320" y="296" fill="#bae6fd" font-size="13" font-weight="800" text-anchor="middle">ROLL PUTTS OR CHIP STRAIGHT TOWARD PIN #1!</text>
-      </svg>`;
+  function renderKidsGameSvg(gameId, arcade = createKidsArcadeState(), lastShot = null, ctx = null) {
+    const a = arcade || createKidsArcadeState();
+    const def = getGame(gameId);
+    if (!def) return '';
+    ensureGameInit(a, def);
+    return def.render(a, lastShot, ctx || { player: null, score: null, playerStats: null });
   }
 
   const api = {
@@ -355,14 +321,30 @@
     KIDS_ROUTINE_STEPS,
     PARENT_CUES,
     HEAVY_CLUB_TIPS,
+    ADULT_SPEED_MPH,
+    registerGame,
+    hasGame,
+    getGame,
     createKidsArcadeState,
     resetKidsGame,
     applyKidsShotToGame,
     renderKidsGameSvg,
+    resolveSwinger,
+    nextTurnIdx,
+    scoreHit,
+    personalMedian,
+    kidAgeFloorYds,
+    getPlayerStats,
+    normalizeShot,
+    esc,
+    clamp,
+    finiteOr,
   };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;
+    // Node only: load the game files (browsers use one <script> tag per game in index.html).
+    require('./kidsGames');
   }
   if (typeof root !== 'undefined' && root) {
     root.ShotLabKids = api;

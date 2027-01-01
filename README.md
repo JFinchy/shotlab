@@ -190,7 +190,7 @@ Click a heading to expand it.
 - **Track A (`ShotLab Links 3D Live`):** Nine-hole Three.js WebGL arcade + automatic 2.5D Canvas fallback, shot-axis Chase camera with 600ms landing hold & smooth polar orbital crane turn, 4-player Family Scramble with age-scaled tees, CTP-10, dry drop zones, and SQLite quarantine.
 - **Track B (`Unreal 5.8/5.9 MCP Bridge`):** Live inspector for the companion bridge (`:8765` SSE, shot-source status, GSPro club, rig state) plus a UE5 telemetry frame. The Unreal plugin and course scripts it mentions live in the companion repo, not in ShotLab.
 - **Track C (`GSPro Course OPCD Prep`):** 66-course / 8-category Drills Hub library, 5-stage OPCD v4 build tracker, 40–108y Wedge Matrix hole plan, and schema-validated course draft generator.
-- **Kids Zone (`[K]`) & Short Game ≤100y Suite:** Cooperative *Volcano Rocket Launch / Giant T-Rex / Hungry Monster / Strike Bowling* isolated by a 4-layer Dad-Stats SQLite firewall, plus Putting Gate, Fiberbuilt Mat-Fat Detector, and calibrated 4-clock Wedge Matrix.
+- **Kids Zone (`[K]`) & Short Game ≤100y Suite:** Cooperative *Rocket Launch / Giant T-Rex / Hungry Monster / Bowling / Fireworks* for kids and grown-ups, with personal scaling and skill badges ([docs/KIDS_ZONE.md](docs/KIDS_ZONE.md)), kept out of practice stats by a 4-layer SQLite firewall. Plus Putting Gate, Fiberbuilt Mat-Fat Detector, and calibrated 4-clock Wedge Matrix.
 - **P1–P10 Swing Video Replay:** In-app H.264 proxy playback with P1–P10 phase scrubbing/editing and a non-activating `TopMost` Replay Overlay (`http://127.0.0.1:8766`).
 
 </details>

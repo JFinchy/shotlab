@@ -663,39 +663,18 @@
   }
 
   // ==================== KIDS ZONE CHEERFUL AUDIO ====================
-  function playKidsStarChime(stars = 1) {
-    const ctx = getAudioContext();
-    if (!ctx) return false;
-    const count = Math.max(1, Math.min(3, Math.round(Number(stars) || 1)));
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    for (let i = 0; i < count + 1; i += 1) {
-      scheduleTone(ctx, notes[i] || 1046.5, i * 0.085, 0.22, { type: 'triangle', peakGain: 0.16 });
-    }
-    return true;
-  }
+  // The recipes and their soft output bus live in kidsSounds.js.
+  const kidsSounds = (typeof module !== 'undefined' && module.exports) ? require('./kidsSounds') : root.ShotLabKidsSounds;
 
-  function playKidsFanfare() {
-    const ctx = getAudioContext();
-    if (!ctx) return false;
-    const seq = [
-      { f: 523.25, t: 0, d: 0.14 },
-      { f: 659.25, t: 0.12, d: 0.14 },
-      { f: 783.99, t: 0.24, d: 0.14 },
-      { f: 1046.5, t: 0.36, d: 0.24 },
-      { f: 1318.51, t: 0.56, d: 0.38 },
-    ];
-    for (const s of seq) {
-      scheduleTone(ctx, s.f, s.t, s.d, { type: 'triangle', peakGain: 0.18 });
-    }
-    return true;
+  function playKidsSfx(name, options) {
+    const ctx = kidsSounds?.recipe(name, options) ? getAudioContext() : null;
+    return ctx ? kidsSounds.play(ctx, name, options) : false;
   }
-
-  function playKidsWhoosh() {
-    const ctx = getAudioContext();
-    if (!ctx) return false;
-    scheduleTone(ctx, 220, 0, 0.32, { type: 'sine', peakGain: 0.15, endFreq: 880 });
-    return true;
-  }
+  const playKidsStarChime = (stars = 1) => playKidsSfx('chime', { stars });
+  const playKidsFanfare = () => playKidsSfx('fanfare');
+  const playKidsWhoosh = () => playKidsSfx('whoosh');
+  /** Gentle firework: soft rising whistle, a pop, then a short crackle. size 1 (small) .. 3 (big). */
+  const playKidsFirework = (size = 2) => playKidsSfx('firework', { size });
 
   function speakKidsCheer(text) {
     if (typeof root === 'undefined' || !root.speechSynthesis || typeof root.SpeechSynthesisUtterance !== 'function') {
@@ -890,6 +869,8 @@
     playKidsStarChime,
     playKidsFanfare,
     playKidsWhoosh,
+    playKidsFirework,
+    playKidsSfx,
     speakKidsCheer,
     startTempo,
     stopTempo,
