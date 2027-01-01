@@ -1320,6 +1320,7 @@
     else if (mode === 'review') loadReviewTab();
     else if (mode === 'bag') loadBagTab();
     else if (mode === 'gamelab') gameLabCtrl?.render(state);
+    syncUndoButton();
   }
 
   function populateClubFilterSelect(sel, includeAll = true) {
@@ -1464,15 +1465,7 @@
         sesLbl.textContent = 'New Session';
       }
     }
-    const undoBtn = $('btn-undo-shot');
-    const lastShot = realTapeShots[0] || null;
-    if (undoBtn) {
-      const canUndo = Boolean(lastShot || (actSes && actSes.shotCount > 0));
-      undoBtn.disabled = !canUndo;
-      undoBtn.title = lastShot
-        ? `Undo last shot: ${lastShot.activeClub} · ${Math.round(lastShot.flight?.carryYds ?? 0)}y [Z]`
-        : 'Undo & remove last shot from logs [Z]';
-    }
+    syncUndoButton();
     const slCount = $('shot-log-count');
     if (slCount) slCount.textContent = String(sesCount);
 
@@ -5407,27 +5400,86 @@
     }
   }
 
+  /** The Game Lab course is what the player is looking at, on the desktop or the big screen. */
+  function gameOnScreen() {
+    if (kidsZoneOpen || matGlanceOpen) return false;
+    if (presentationCtrl?.isOpen?.()) return Boolean($('present-overlay')?.querySelector('.links-canvas-wrap'));
+    return activeMode === 'gamelab';
+  }
+
+  function syncUndoButton() {
+    const btn = $('btn-undo-shot');
+    if (!btn) return;
+    const game = gameOnScreen() ? gameLabCtrl?.undoableShot?.() : null;
+    const newest = (state?.shots || []).find((s) => !s.isPreviewSeed) || null;
+    btn.disabled = !(game || newest || state?.activeSession?.shotCount > 0);
+    if (game) btn.title = 'Undo the last stroke: turn, score and lie go back [Z]';
+    else {
+      btn.title = newest
+        ? `Undo last shot: ${newest.activeClub} · ${Math.round(newest.flight?.carryYds ?? 0)}y [Z]`
+        : 'Undo & remove last shot from logs [Z]';
+    }
+    if ($('shot-log-undo-btn')) $('shot-log-undo-btn').disabled = btn.disabled;
+  }
+
+  function afterUndo(text, restore) {
+    const refresh = () => {
+      if (shotLogState.open) refreshShotLogPopover();
+      if (activeMode === 'bag') loadBagTab();
+      else if (activeMode === 'review') loadReviewTab();
+      syncUndoButton();
+    };
+    refresh();
+    showToast(text, {
+      actionLabel: 'Restore',
+      onAction: async () => {
+        await restore();
+        refresh();
+        showToast('Restored shot');
+      },
+    });
+  }
+
+  const shotText = (club, carryYds) => `${club || 'shot'} · ${typeof carryYds === 'number' ? `${Math.round(carryYds)}y` : '—'}`;
+
+  /**
+   * Undo. Looking at the game, it takes back the stroke on screen (and that ball's session record, if it has
+   * one). Anywhere else it removes the session's newest shot, and the game's stroke too when it is the same ball.
+   */
   async function undoLastShot() {
     if (!api.undoLastShot) return;
+    const tape = (state?.shots || []).filter((s) => !s.isPreviewSeed);
+    const stroke = gameLabCtrl?.undoableShot?.() || null;
+    // A ball hit after the hole was over never became a stroke: undo that ball, not the stroke before it.
+    const onStroke = gameOnScreen() && stroke && !gameLabCtrl.isUnscoredShot(tape[0]?.id);
+
+    if (onStroke) {
+      const recorded = Boolean(stroke.shotId) && tape.some((s) => s.id === stroke.shotId);
+      if (recorded) await api.deleteShot(stroke.shotId);
+      gameLabCtrl.undoShot();
+      afterUndo(`Undid ${stroke.player ? `${stroke.player} · ` : ''}${shotText(stroke.club, stroke.carryYds)}`, async () => {
+        if (recorded) await api.restoreShot(stroke.shotId);
+        gameLabCtrl.redoShot();
+      });
+      return;
+    }
+    // Scramble and Closest to Pin balls are never session shots: Undo there must not remove a practice shot.
+    if (gameOnScreen() && state?.shotRoutingMode === 'gamelab_arcade') {
+      showToast('No stroke in this game to undo.');
+      return;
+    }
+
     const res = await api.undoLastShot({ allowDbFallback: false });
     if (!res?.ok) {
       showToast('No shot in this session to undo.');
       return;
     }
     const s = res.shot || {};
-    const carryTxt = typeof s.carryYds === 'number' ? `${Math.round(s.carryYds)}y` : '—';
-    if (shotLogState.open) refreshShotLogPopover();
-    if (activeMode === 'bag') loadBagTab();
-    else if (activeMode === 'review') loadReviewTab();
-    showToast(`Undid ${s.club || 'shot'} · ${carryTxt}`, {
-      actionLabel: 'Restore',
-      onAction: async () => {
-        if (api.restoreShot && s.id) await api.restoreShot(s.id);
-        if (shotLogState.open) refreshShotLogPopover();
-        if (activeMode === 'bag') loadBagTab();
-        else if (activeMode === 'review') loadReviewTab();
-        showToast('Restored shot');
-      },
+    const sameBall = Boolean(stroke?.shotId) && stroke.shotId === s.id;
+    if (sameBall) gameLabCtrl.undoShot();
+    afterUndo(`Undid ${shotText(s.club, s.carryYds)}`, async () => {
+      if (api.restoreShot && s.id) await api.restoreShot(s.id);
+      if (sameBall) gameLabCtrl.redoShot();
     });
   }
 
@@ -5526,7 +5578,7 @@
       ['T', 'Show / hide quick panel: views, sound, voice, foam balls, replay'],
       ['V', 'Toggle Hands-Free Presentation Mode (Space Pause, ←/→ Slide, S Playlist)'],
       ['Arrows / Enter', 'On the course, big screen too: aim (Shift for fine steps); Enter for the next hole'],
-      ['Z / Ctrl+Z', 'Undo & Remove Last Shot from Logs'],
+      ['Z / Ctrl+Z', 'Undo the last shot (in Game Lab also the stroke: turn, score and lie)'],
       ['L', 'Toggle Recent Shots Log Popover (10/pg)'],
       ['M', 'Toggle 10-Ft Mat Glance'],
       ['K', 'Toggle Kids Zone (Ages 4–5)'],
@@ -6032,6 +6084,7 @@
     renderPractice(snap);
     if (activeMode === 'plan') renderPlan();
     if (gameViewVisible) gameLabCtrl?.render(snap, gameLabShotApplied);
+    if (gameViewVisible) syncUndoButton(); // the game may just have scored this shot
     if (matGlanceOpen) renderMatGlance(snap);
 
     const shotLogSig = `${snap.activeSession?.id || ''}|${snap.activeSession?.shotCount || 0}|${snap.deletedCount || 0}|${snap.currentShot?.id || ''}|${snap.currentShot?.activeClub || ''}|${(snap.shots || []).length}`;
@@ -6949,8 +7002,9 @@
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (presentationCtrl?.isOpen?.()) {
       if (ev.key === 'Escape') { ev.preventDefault(); presentationCtrl.close(); return; }
-      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
       const pk = ev.key.toLowerCase();
+      if (pk === 'z' && !ev.altKey && !ev.shiftKey && !ev.repeat && gameOnScreen()) { ev.preventDefault(); undoLastShot(); return; }
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
       if (pk === 'v') { ev.preventDefault(); presentationCtrl.close(); return; }
       if (ev.key === ' ') { ev.preventDefault(); presentationCtrl.togglePause(); return; }
       if (ev.key === 'ArrowRight') { ev.preventDefault(); presentationCtrl.nextSlide(); return; }
@@ -6970,7 +7024,7 @@
     }
     const k = ev.key.toLowerCase();
     if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && k === 'z') {
-      if (!ev.repeat && !kidsZoneOpen && !matGlanceOpen && state?.shotRoutingMode !== 'gamelab_arcade') {
+      if (!ev.repeat && !kidsZoneOpen && !matGlanceOpen && (state?.shotRoutingMode !== 'gamelab_arcade' || gameOnScreen())) {
         ev.preventDefault();
         undoLastShot();
       }
@@ -6987,7 +7041,7 @@
     }
     if (k === 'm') { $('btn-mat-glance').click(); }
     else if (k === 'v') { $('btn-present-mode')?.click(); }
-    else if (k === 'z') { if (!ev.repeat && state?.shotRoutingMode !== 'gamelab_arcade') undoLastShot(); }
+    else if (k === 'z') { if (!ev.repeat && (state?.shotRoutingMode !== 'gamelab_arcade' || gameOnScreen())) undoLastShot(); }
     else if (k === 'l') { $('btn-shot-log')?.click(); }
     else if (k === 'k') { openKidsZone(); }
     else if (k === 'd') { $('btn-drills').click(); }
@@ -7017,6 +7071,7 @@
         if (presentationCtrl?.isOpen?.()) presentationCtrl.onShotArrived(shot);
         const applied = Boolean(gameLabCtrl?.handleIncomingShot(shot));
         gameLabCtrl?.render(state, applied);
+        syncUndoButton();
       }
     });
     api.onAutoSwitch?.((info) => {

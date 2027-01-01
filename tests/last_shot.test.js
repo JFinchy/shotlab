@@ -498,6 +498,88 @@ test('controller: arrows aim the course on the big screen, and Enter starts the 
   });
 });
 
+test('undo gives back the turn, score, lie and card; redo puts them back', () => {
+  const store = scrambleStore();
+  assert.equal(store.lastUndoable(), null);
+  const view = () => JSON.parse(JSON.stringify({
+    ...store.state, shotSeq: 0,
+  }));
+  const states = [view()];
+  store.nudgeAimTarget(-5, 0);
+  states[0] = view();
+  store.applyShot({ ...iron(120), id: 's1' });
+  states.push(view());
+  store.applyShot({ ...iron(126, -1), id: 's2' }); // completes the best-ball cycle: stroke counted
+  states.push(view());
+  assert.ok(store.state.strokeNum > 0, 'setup: the team stroke is counted');
+
+  assert.equal(store.lastUndoable().shotId, 's2');
+  assert.equal(store.undoShot().player, 'Player 2');
+  assert.deepEqual(view(), states[1]);
+  assert.equal(store.undoShot().shotId, 's1');
+  assert.deepEqual(view(), states[0], 'aim and all');
+  assert.equal(store.undoShot(), null);
+
+  assert.equal(store.redoShot().shotId, 's1');
+  assert.deepEqual(view(), states[1]);
+  assert.equal(store.redoShot().shotId, 's2');
+  assert.deepEqual(view(), states[2]);
+  assert.equal(store.redoShot(), null);
+});
+
+test('undo is forgotten once the round moves on by hand', () => {
+  for (const moveOn of [
+    (s) => s.nextHole(), (s) => s.loadHole(3), (s) => s.resetRound(), (s) => s.setGameMode('solo'),
+    (s) => s.setPlayers([{ name: 'A' }, { name: 'B' }]), (s) => s.setTeePreset('forward'), (s) => s.useDropZone(),
+  ]) {
+    const store = scrambleStore();
+    store.applyShot(iron(120));
+    moveOn(store);
+    assert.equal(store.lastUndoable(), null, String(moveOn));
+    assert.equal(store.undoShot(), null);
+  }
+});
+
+test('undo holds across Closest-to-Pin holes and a finished solo hole', () => {
+  const ctp = golf.createGolfGameStore('shotlab_links');
+  ctp.setGameMode('ctp');
+  ctp.applyShot(iron(120));
+  const hole = ctp.state.holeIdx;
+  ctp.applyShot(iron(110)); // moves to the next CTP hole first
+  assert.notEqual(ctp.state.holeIdx, hole);
+  const second = ctp.state.holeIdx;
+  ctp.undoShot();
+  assert.deepEqual([ctp.state.holeIdx, ctp.state.ctpAttempts, ctp.state.ctpResults.length], [second, 1, 1]);
+
+  const solo = golf.createGolfGameStore('shotlab_links');
+  for (let i = 0; i < 6 && solo.state.lie !== 'holed'; i += 1) solo.applyShot(iron(solo.state.remainingYds - 1, 0));
+  assert.equal(solo.state.lie, 'holed', 'setup: the hole is finished');
+  solo.undoShot();
+  assert.notEqual(solo.state.lie, 'holed');
+  assert.equal(solo.state.holeScores[0], null);
+});
+
+test('controller: undo drops the stroke, its flight and its card; a re-send does not bring it back', () => {
+  withController(({ ctrl, store, log, hit }) => {
+    hit({ ...iron(120), id: 'u1' });
+    log.flights[0].done();
+    hit({ ...iron(90), id: 'u2' });
+    assert.equal(ctrl.undoableShot().shotId, 'u2');
+    ctrl.undoShot(); // while u2 is still in the air
+    assert.equal(store.state.activePlayerIdx, 1);
+    assert.equal(ctrl.isFlightAnimating(), false);
+    assert.equal(log.card.shot.flight.shotId, 'u1');
+    log.flights[1].done(); // the dropped flight finishing late changes nothing
+    assert.equal(log.card.shot.flight.shotId, 'u1');
+    assert.equal(hit({ ...iron(90), id: 'u2' }), false);
+    ctrl.redoShot();
+    assert.equal(log.card.shot.flight.shotId, 'u2');
+    ctrl.undoShot();
+    ctrl.undoShot();
+    assert.equal(log.card, null);
+  });
+});
+
 /* ------------------------------------------------------------------ yards from a moved tee */
 
 test('a tee moved out of the water reports the distance it really plays', () => {

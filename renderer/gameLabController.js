@@ -137,6 +137,7 @@
     let replay2dTimer = null;
     let flightDone = null; // completion of the 3D flight in the air
     const handledShotIds = new Set();
+    let unscoredShotId = null; // a ball the game ignored (hole already over): Undo leaves the game alone
     let syncedFromStudio = false;
     let initialized = false;
 
@@ -2557,7 +2558,38 @@
         }
         return true;
       }
+      unscoredShotId = shotId || null;
       return false;
+    }
+
+    /** The stroke Undo would take back in the game, or null. */
+    function undoableShot() {
+      return activeTrack === 'links' ? golfGameStore?.lastUndoable?.() || null : null;
+    }
+
+    /** Undo (or redo) a stroke in the game and bring the screen back in line with it. */
+    function rewind(step) {
+      if (!golfGameStore?.[step]) return null;
+      // Anything still moving belongs to a turn that is about to change.
+      cancelReplay();
+      if (ctpAdvanceTimer) {
+        clearTimeout(ctpAdvanceTimer);
+        ctpAdvanceTimer = null;
+      }
+      stop2dLinksAnim();
+      links3d?.cancelAnimations?.();
+      flight3dActive = false;
+      flightDone = null;
+      const shot = golfGameStore[step]();
+      if (!shot) return null;
+      pendingShot = null;
+      shownShot = null;
+      minimapAimTarget = null;
+      linksAnimFlightRef = golfGameStore.state.lastFlight;
+      animatedFlightRef3d = golfGameStore.state.lastFlight;
+      loadedHoleKey3d = null; // reload, so the undone tracer goes too
+      renderLinks(getState(), false);
+      return shot;
     }
 
     function goToNextHole() {
@@ -3167,6 +3199,10 @@
       toggleReplay,
       cancelReplay,
       isReplaying: () => replaying,
+      undoableShot,
+      undoShot: () => rewind('undoShot'),
+      redoShot: () => rewind('redoShot'),
+      isUnscoredShot: (id) => Boolean(unscoredShotId) && id === unscoredShotId,
       getLastShotShown: () => shownShot,
       ensureLinksTrack: () => {
         if (activeTrack !== 'links') activeTrack = 'links';

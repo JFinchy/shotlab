@@ -2609,6 +2609,55 @@
       };
     }
 
+    /* Undo: the game as it was before each scored shot. Only good while nothing else has moved the round on,
+       so changing the hole, mode, players, tee or conditions empties it. */
+    const UNDO_LIMIT = 30;
+    const MUTATED_IN_PLACE = ['holeScores', 'shotLog', 'scrambleCandidates', 'ctpResults', 'match', 'stadium', 'shapeResults'];
+    const undoStack = [];
+    const redoStack = [];
+
+    function snapshot() {
+      const copy = { ...state };
+      for (const key of MUTATED_IN_PLACE) copy[key] = structuredClone(state[key]);
+      return copy;
+    }
+
+    function restore(copy) {
+      // The shot counter only goes up, so a redrawn card never takes a new shot for an old one.
+      const { shotSeq } = state;
+      Object.assign(state, copy, { shotSeq });
+      for (const key of MUTATED_IN_PLACE) state[key] = structuredClone(copy[key]);
+    }
+
+    function forgetHistory() {
+      undoStack.length = 0;
+      redoStack.length = 0;
+    }
+
+    /** What Undo would take back: the last scored shot, or null. */
+    function lastUndoable() {
+      const top = undoStack[undoStack.length - 1];
+      return top ? { ...top.shot } : null;
+    }
+
+    /** Take the last scored shot back: turn, score, lie, ball and aim return to how they were before it. */
+    function undoShot() {
+      const entry = undoStack.pop();
+      if (!entry) return null;
+      redoStack.push({ ...entry, after: snapshot() });
+      restore(entry.before);
+      return { ...entry.shot };
+    }
+
+    /** Put back the shot just undone (the toast's Restore). */
+    function redoShot() {
+      const entry = redoStack.pop();
+      if (!entry) return null;
+      undoStack.push({ shot: entry.shot, before: snapshot() });
+      restore(entry.after);
+      return { ...entry.shot };
+    }
+
     /**
      * Score a shot for whoever is up right now (synchronously: nothing on screen can delay or re-assign it),
      * then remember it for the "Last shot" card and replay.
@@ -2616,6 +2665,9 @@
     function applyShot(shotOrRaw) {
       const up = state.gameMode === 'scramble' ? (state.players[state.activePlayerIdx] || state.players[0]) : null;
       const player = up ? { id: up.id, name: up.name, color: up.color } : null;
+      // Closest-to-Pin still waiting on the last hole: move on first, so Undo comes back to this one.
+      if (state.gameMode === 'ctp' && !state.ctpComplete && state.ctpPendingNextHole !== null) advanceCtpHole();
+      const before = snapshot();
       const res = scoreShot(shotOrRaw);
       if (res?.recorded && res.flight) {
         const flight = res.flight;
@@ -2635,6 +2687,12 @@
           verdict: res.verdict || '',
           cycleComplete: Boolean(res.scrambleCycleComplete),
         };
+        undoStack.push({
+          before,
+          shot: { shotId: flight.shotId, player: player?.name || '', club: flight.club, carryYds: flight.carryYds },
+        });
+        if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+        redoStack.length = 0;
       }
       return res;
     }
@@ -3309,13 +3367,22 @@
       loadHole((state.holeIdx + 1) % holes.length);
     }
 
+    /** For the ways a player moves the round on by hand: what was scored before can no longer be undone. */
+    const movingOn = (fn) => (...args) => {
+      forgetHistory();
+      return fn(...args);
+    };
+
     return {
       state,
       currentHole,
-      loadHole,
-      selectHole: loadHole,
-      resetRound,
-      setCourse,
+      lastUndoable,
+      undoShot,
+      redoShot,
+      loadHole: movingOn(loadHole),
+      selectHole: movingOn(loadHole),
+      resetRound: movingOn(resetRound),
+      setCourse: movingOn(setCourse),
       getCourse: () => activeCourse(),
       getCourses,
       getCourseHoles: (cid) => getCourseHoles(cid || state.courseId),
@@ -3327,23 +3394,23 @@
       setAimLateralYards,
       nudgeAimTarget,
       setGimmeFt,
-      setTeePreset,
-      setGameMode,
-      setMode: setGameMode,
-      setGhostMode,
-      setConditions,
-      resetStadiumRack,
+      setTeePreset: movingOn(setTeePreset),
+      setGameMode: movingOn(setGameMode),
+      setMode: movingOn(setGameMode),
+      setGhostMode: movingOn(setGhostMode),
+      setConditions: movingOn(setConditions),
+      resetStadiumRack: movingOn(resetStadiumRack),
       getEffectiveHole: () => currentHole(),
-      setPlayers,
+      setPlayers: movingOn(setPlayers),
       setShapeOptions,
-      useDropZone,
+      useDropZone: movingOn(useDropZone),
       getScorecardSummary,
       applyShot,
       advanceCtpHole,
       simulateTestSwing,
       simulateShapeDemo,
-      nextHole,
-      advanceHole: nextHole,
+      nextHole: movingOn(nextHole),
+      advanceHole: movingOn(nextHole),
     };
   }
 
